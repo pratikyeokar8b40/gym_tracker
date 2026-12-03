@@ -1,0 +1,105 @@
+import { createContext, useContext, useEffect, useState } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
+import type { Me, ProgressEntry, Session } from '../shared/types'
+import { THEMES, type Theme } from '../shared/config'
+
+export async function api<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, init)
+  const body = (await response.json().catch(() => {
+    throw new Error('Could not reach the server. Please try again.')
+  })) as T & { error?: string }
+  if (!response.ok)
+    throw new Error(body.error || 'The request failed. Please try again.')
+  return body
+}
+
+export function send<T>(url: string, method: string, body?: unknown): Promise<T> {
+  return api<T>(url, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })
+}
+
+export type AppState = {
+  session: Session | null
+  me: Me | null
+  progress: ProgressEntry[]
+  reload: () => Promise<void>
+}
+
+export const AppContext = createContext<AppState>({
+  session: null,
+  me: null,
+  progress: [],
+  reload: async () => {},
+})
+
+export const useApp = () => useContext(AppContext)
+
+export function navigate(to: string) {
+  if (to === window.location.pathname) return
+  window.history.pushState(null, '', to)
+  window.dispatchEvent(new PopStateEvent('popstate'))
+  window.scrollTo({ top: 0 })
+}
+
+export function usePath(): string {
+  const [path, setPath] = useState(window.location.pathname)
+  useEffect(() => {
+    const update = () => setPath(window.location.pathname)
+    window.addEventListener('popstate', update)
+    return () => window.removeEventListener('popstate', update)
+  }, [])
+  return path
+}
+
+export function Link({
+  href,
+  className,
+  children,
+}: {
+  href: string
+  className?: string
+  children: ReactNode
+}) {
+  const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
+    event.preventDefault()
+    navigate(href)
+  }
+  return (
+    <a href={href} className={className} onClick={onClick}>
+      {children}
+    </a>
+  )
+}
+
+export function useTheme(): [Theme, (theme: Theme) => void] {
+  const [theme, setTheme] = useState<Theme>(() => {
+    const saved = localStorage.getItem('ironhouse-theme')
+    return (THEMES as readonly string[]).includes(saved ?? '')
+      ? (saved as Theme)
+      : 'iron'
+  })
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    localStorage.setItem('ironhouse-theme', theme)
+  }, [theme])
+  return [theme, setTheme]
+}
+
+export function timeAgo(at: number): string {
+  const minutes = Math.round((Date.now() - at) / 60000)
+  if (minutes < 1) return 'just now'
+  if (minutes < 60) return `${minutes} min ago`
+  const hours = Math.round(minutes / 60)
+  if (hours < 24) return `${hours} h ago`
+  return `${Math.round(hours / 24)} d ago`
+}
+
+export function elapsed(at: number): string {
+  const minutes = Math.max(0, Math.round((Date.now() - at) / 60000))
+  if (minutes < 60) return `${minutes} min`
+  return `${Math.floor(minutes / 60)} h ${minutes % 60} min`
+}

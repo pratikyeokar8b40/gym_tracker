@@ -1,0 +1,321 @@
+import { useCallback, useEffect, useState } from 'react'
+import type { FormEvent } from 'react'
+import type { AdminMember } from '../../shared/types'
+import { api, elapsed, send, useApp } from '../core'
+import { AdminDiet } from './AdminDiet'
+
+type Inside = {
+  visitId: string
+  since: number
+  name: string
+  nickname: string
+  plan: string
+}
+
+export function AdminPage() {
+  const { me } = useApp()
+  const [members, setMembers] = useState<AdminMember[]>([])
+  const [inside, setInside] = useState<Inside[]>([])
+  const [query, setQuery] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [flash, setFlash] = useState('')
+  const [form, setForm] = useState({
+    name: '',
+    nickname: '',
+    phone: '',
+    email: '',
+    plan: 'monthly',
+  })
+
+  const load = useCallback(async () => {
+    try {
+      const [list, live] = await Promise.all([
+        api<{ members: AdminMember[] }>('/api/admin/members'),
+        api<{ inside: Inside[] }>('/api/admin/live'),
+      ])
+      setMembers(list.members)
+      setInside(live.inside)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not load the member desk.')
+    }
+  }, [])
+
+  useEffect(() => {
+    void load()
+    const timer = window.setInterval(() => void load(), 15000)
+    return () => window.clearInterval(timer)
+  }, [load])
+
+  async function act(run: () => Promise<unknown>, message?: string) {
+    setBusy(true)
+    setError('')
+    setFlash('')
+    try {
+      await run()
+      await load()
+      if (message) setFlash(message)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'That action failed.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function add(event: FormEvent) {
+    event.preventDefault()
+    if (!form.name.trim()) return setError('Enter the member name.')
+    await act(async () => {
+      await send('/api/admin/members', 'POST', form)
+      setForm({ name: '', nickname: '', phone: '', email: '', plan: 'monthly' })
+    }, 'Member added.')
+  }
+
+  if (me?.role !== 'admin')
+    return (
+      <main className="wrap section">
+        <p className="notice">This area is for gym staff only.</p>
+      </main>
+    )
+
+  const needle = query.trim().toLowerCase()
+  const shown = members.filter(
+    (member) =>
+      !needle ||
+      member.name.toLowerCase().includes(needle) ||
+      member.nickname.toLowerCase().includes(needle) ||
+      member.phone.includes(needle) ||
+      member.email.includes(needle),
+  )
+
+  return (
+    <main className="wrap section">
+      <header className="page-head split">
+        <div>
+          <span className="eyebrow">Staff only</span>
+          <h1>Member desk</h1>
+          <p className="lede">
+            {members.length} members, {inside.length} on the floor right now.
+            Contact details never leave this page.
+          </p>
+        </div>
+        <input
+          className="input"
+          type="search"
+          placeholder="Search name, phone or email"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          aria-label="Search members"
+        />
+      </header>
+
+      {flash && <p className="notice">{flash}</p>}
+      {error && <p className="error">{error}</p>}
+
+      <section className="panel">
+        <div className="section-head tight">
+          <h2>On the floor</h2>
+          <button className="btn ghost small" onClick={() => void load()} disabled={busy}>
+            Refresh
+          </button>
+        </div>
+        {inside.length ? (
+          <ul className="inside-list">
+            {inside.map((person) => (
+              <li key={person.visitId}>
+                <div>
+                  <strong>{person.name}</strong>
+                  <span className="muted small">
+                    {person.nickname} · {person.plan} · in for {elapsed(person.since)}
+                  </span>
+                </div>
+                <button
+                  className="btn ghost small"
+                  disabled={busy}
+                  onClick={() =>
+                    void act(() =>
+                      send(`/api/admin/visits/${person.visitId}/checkout`, 'POST'),
+                    )
+                  }
+                >
+                  Check out
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="empty">Nobody is checked in.</p>
+        )}
+      </section>
+
+      <section className="panel">
+        <div className="section-head tight">
+          <h2>Add a member</h2>
+        </div>
+        <form className="form inline" onSubmit={add}>
+          <label className="field">
+            <span>Full name</span>
+            <input
+              className="input"
+              value={form.name}
+              onChange={(event) => setForm({ ...form, name: event.target.value })}
+              required
+            />
+          </label>
+          <label className="field">
+            <span>Nickname (public)</span>
+            <input
+              className="input"
+              value={form.nickname}
+              maxLength={24}
+              onChange={(event) => setForm({ ...form, nickname: event.target.value })}
+            />
+          </label>
+          <label className="field">
+            <span>Phone</span>
+            <input
+              className="input"
+              value={form.phone}
+              maxLength={20}
+              onChange={(event) => setForm({ ...form, phone: event.target.value })}
+            />
+          </label>
+          <label className="field">
+            <span>Email</span>
+            <input
+              className="input"
+              type="email"
+              value={form.email}
+              maxLength={120}
+              onChange={(event) => setForm({ ...form, email: event.target.value })}
+            />
+          </label>
+          <label className="field">
+            <span>Plan</span>
+            <select
+              className="input"
+              value={form.plan}
+              onChange={(event) => setForm({ ...form, plan: event.target.value })}
+            >
+              <option value="monthly">Monthly</option>
+              <option value="quarterly">Quarterly</option>
+              <option value="annual">Annual</option>
+              <option value="day pass">Day pass</option>
+            </select>
+          </label>
+          <button className="btn" disabled={busy}>
+            Add member
+          </button>
+        </form>
+      </section>
+
+      <section className="panel">
+        <div className="section-head tight">
+          <h2>Members</h2>
+          <span className="muted small">{shown.length} shown</span>
+        </div>
+        <div className="table-wrap flat">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Member</th>
+                <th>Plan</th>
+                <th>Contact</th>
+                <th className="right">Points</th>
+                <th>Status</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((member) => (
+                <tr key={member.id}>
+                  <td>
+                    <strong>{member.name}</strong>
+                    <span className="muted small block">
+                      {member.nickname}
+                      {!member.claimed && ' · not signed in yet'}
+                    </span>
+                  </td>
+                  <td>{member.plan}</td>
+                  <td>
+                    <span className="small">{member.phone || '—'}</span>
+                    <span className="muted small block">{member.email || '—'}</span>
+                  </td>
+                  <td className="right points">{member.points}</td>
+                  <td>
+                    {member.inside ? (
+                      <span className="tag on">inside</span>
+                    ) : member.active ? (
+                      <span className="tag">active</span>
+                    ) : (
+                      <span className="tag off">pending</span>
+                    )}
+                  </td>
+                  <td className="actions">
+                    {member.inside ? (
+                      <button
+                        className="btn ghost small"
+                        disabled={busy}
+                        onClick={() =>
+                          void act(() =>
+                            send(`/api/admin/members/${member.id}/checkin`, 'POST'),
+                          )
+                        }
+                        title="Already inside"
+                      >
+                        In
+                      </button>
+                    ) : (
+                      <button
+                        className="btn ghost small"
+                        disabled={busy}
+                        onClick={() =>
+                          void act(() =>
+                            send(`/api/admin/members/${member.id}/checkin`, 'POST'),
+                          )
+                        }
+                      >
+                        Check in
+                      </button>
+                    )}
+                    <button
+                      className="btn ghost small"
+                      disabled={busy}
+                      onClick={() =>
+                        void act(
+                          () =>
+                            send(`/api/admin/members/${member.id}`, 'PATCH', {
+                              active: !member.active,
+                            }),
+                          member.active ? 'Membership paused.' : 'Membership active.',
+                        )
+                      }
+                    >
+                      {member.active ? 'Pause' : 'Activate'}
+                    </button>
+                    <button
+                      className="btn ghost small danger"
+                      disabled={busy}
+                      onClick={() => {
+                        if (!confirm(`Delete ${member.name} and their history?`)) return
+                        void act(
+                          () => send(`/api/admin/members/${member.id}`, 'DELETE'),
+                          'Member deleted.',
+                        )
+                      }}
+                    >
+                      Delete
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!shown.length && <p className="empty">No members match that search.</p>}
+        </div>
+      </section>
+
+      <AdminDiet />
+    </main>
+  )
+}

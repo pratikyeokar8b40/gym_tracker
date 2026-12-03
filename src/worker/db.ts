@@ -1,0 +1,527 @@
+import type {
+  AdminMember,
+  LeaderRow,
+  Me,
+  ProgressEntry,
+  Role,
+} from '../shared/types'
+import { POINTS } from '../shared/config'
+import { dietSchema } from './diet'
+
+export const WINDOW_MS = 30 * 24 * 60 * 60 * 1000
+/** A visit left open longer than this is treated as stale for occupancy. */
+export const OPEN_MS = 5 * 60 * 60 * 1000
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+const schema = [
+  `CREATE TABLE IF NOT EXISTS members (
+    id TEXT PRIMARY KEY,
+    user_sub TEXT UNIQUE,
+    name TEXT NOT NULL,
+    nickname TEXT NOT NULL,
+    phone TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    plan TEXT NOT NULL DEFAULT 'monthly',
+    role TEXT NOT NULL DEFAULT 'member',
+    active INTEGER NOT NULL DEFAULT 1,
+    joined_at INTEGER NOT NULL
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS members_nickname ON members(nickname COLLATE NOCASE)`,
+  `CREATE INDEX IF NOT EXISTS members_email ON members(email)`,
+  `CREATE TABLE IF NOT EXISTS visits (
+    id TEXT PRIMARY KEY,
+    member_id TEXT NOT NULL,
+    checked_in_at INTEGER NOT NULL,
+    checked_out_at INTEGER
+  )`,
+  `CREATE INDEX IF NOT EXISTS visits_member ON visits(member_id, checked_in_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS visits_open ON visits(member_id, checked_out_at)`,
+  `CREATE TABLE IF NOT EXISTS progress (
+    id TEXT PRIMARY KEY,
+    member_id TEXT NOT NULL,
+    logged_at INTEGER NOT NULL,
+    bodyweight_kg REAL,
+    workout TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT ''
+  )`,
+  `CREATE INDEX IF NOT EXISTS progress_member ON progress(member_id, logged_at DESC)`,
+  ...dietSchema,
+]
+
+const ready = new WeakMap<D1Database, Promise<void>>()
+
+export function ensureSchema(db: D1Database): Promise<void> {
+  let pending = ready.get(db)
+  if (!pending) {
+    pending = db
+      .batch(schema.map((sql) => db.prepare(sql)))
+      .then(() => undefined)
+      .catch((error) => {
+        ready.delete(db)
+        throw error
+      })
+    ready.set(db, pending)
+  }
+  return pending
+}
+
+export type MemberRow = {
+  id: string
+  user_sub: string | null
+  name: string
+  nickname: string
+  phone: string
+  email: string
+  plan: string
+  role: Role
+  active: number
+  joined_at: number
+}
+
+export async function loadMember(
+  db: D1Database,
+  sub: string,
+): Promise<MemberRow | null> {
+  return db
+    .prepare('SELECT * FROM members WHERE user_sub = ?')
+    .bind(sub)
+    .first<MemberRow>()
+}
+
+/**
+ * Resolves the signed-in account to a member row. The first account on a fresh
+ * database becomes the admin; an admin-created row with a matching email is
+ * claimed on first sign-in; anyone else joins pending approval.
+ */
+export async function bootstrapMember(
+  db: D1Database,
+  user: { sub: string; name?: string; email?: string },
+): Promise<MemberRow> {
+  const existing = await loadMember(db, user.sub)
+  if (existing) return existing
+  const now = Date.now()
+  const email = (user.email || '').trim().toLowerCase()
+  if (email) {
+    const pending = await db
+      .prepare(
+        'SELECT * FROM members WHERE user_sub IS NULL AND email = ? AND email != ? LIMIT 1',
+      )
+      .bind(email, '')
+      .first<MemberRow>()
+    if (pending) {
+      await db
+        .prepare('UPDATE members SET user_sub = ? WHERE id = ?')
+        .bind(user.sub, pending.id)
+        .run()
+      return { ...pending, user_sub: user.sub }
+    }
+  }
+  const admins = await db
+    .prepare("SELECT COUNT(*) AS n FROM members WHERE role = 'admin'")
+    .first<{ n: number }>()
+  const isFirst = (admins?.n ?? 0) === 0
+  const label = (user.name || user.email || 'New member').trim()
+  const row: MemberRow = {
+    id: crypto.randomUUID(),
+    user_sub: user.sub,
+    name: label,
+    nickname: isFirst ? 'Owner' : label.split(/\s+/)[0]!.slice(0, 24),
+    phone: '',
+    email,
+    plan: 'monthly',
+    role: isFirst ? 'admin' : 'member',
+    active: isFirst ? 1 : 0,
+    joined_at: now,
+  }
+  try {
+    await db
+      .prepare(
+        'INSERT INTO members (id, user_sub, name, nickname, phone, email, plan, role, active, joined_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .bind(
+        row.id,
+        row.user_sub,
+        row.name,
+        row.nickname,
+        row.phone,
+        row.email,
+        row.plan,
+        row.role,
+        row.active,
+        row.joined_at,
+      )
+      .run()
+    return row
+  } catch {
+    // A duplicate nickname is the only realistic conflict; retry once with a suffix.
+    row.nickname = `${row.nickname}-${row.id.slice(0, 4)}`
+    await db
+      .prepare(
+        'INSERT INTO members (id, user_sub, name, nickname, phone, email, plan, role, active, joined_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .bind(
+        row.id,
+        row.user_sub,
+        row.name,
+        row.nickname,
+        row.phone,
+        row.email,
+        row.plan,
+        row.role,
+        row.active,
+        row.joined_at,
+      )
+      .run()
+    return row
+  }
+}
+
+type Stats = {
+  visits: number
+  logs: number
+  diet_days: number
+  open_since: number | null
+}
+
+/** Day strings use the gym's IST calendar, matching `today()` in diet.ts. */
+export const istDay = (at: number) =>
+  new Date(at + 330 * 60 * 1000).toISOString().slice(0, 10)
+
+export async function memberStats(db: D1Database, id: string): Promise<Stats> {
+  const since = Date.now() - WINDOW_MS
+  const row = await db
+    .prepare(
+      `SELECT
+        (SELECT COUNT(*) FROM visits WHERE member_id = ?1 AND checked_in_at >= ?2) AS visits,
+        (SELECT COUNT(*) FROM progress WHERE member_id = ?1 AND logged_at >= ?2) AS logs,
+        (SELECT COUNT(*) FROM diet_bonus WHERE member_id = ?1 AND day >= ?4) AS diet_days,
+        (SELECT checked_in_at FROM visits
+          WHERE member_id = ?1 AND checked_out_at IS NULL AND checked_in_at >= ?3
+          ORDER BY checked_in_at DESC LIMIT 1) AS open_since`,
+    )
+    .bind(id, since, Date.now() - OPEN_MS, istDay(since))
+    .first<Stats>()
+  return row ?? { visits: 0, logs: 0, diet_days: 0, open_since: null }
+}
+
+async function streakDays(db: D1Database, id: string): Promise<number> {
+  const rows = await db
+    .prepare(
+      `SELECT DISTINCT date(checked_in_at / 1000, 'unixepoch') AS d
+       FROM visits WHERE member_id = ? AND checked_in_at >= ?
+       ORDER BY d DESC`,
+    )
+    .bind(id, Date.now() - 90 * DAY_MS)
+    .all<{ d: string }>()
+  const seen = new Set(rows.results.map((r) => r.d))
+  const key = (offset: number) =>
+    new Date(Date.now() - offset * DAY_MS).toISOString().slice(0, 10)
+  const start = seen.has(key(0)) ? 0 : seen.has(key(1)) ? 1 : -1
+  if (start < 0) return 0
+  let streak = 0
+  while (seen.has(key(start + streak))) streak += 1
+  return streak
+}
+
+export async function toMe(db: D1Database, row: MemberRow): Promise<Me> {
+  const stats = await memberStats(db, row.id)
+  return {
+    id: row.id,
+    name: row.name,
+    nickname: row.nickname,
+    role: row.role,
+    plan: row.plan,
+    active: row.active === 1,
+    points:
+      stats.visits * POINTS.visit +
+      stats.logs * POINTS.log +
+      stats.diet_days * POINTS.diet,
+    visits30: stats.visits,
+    logs30: stats.logs,
+    dietDays30: stats.diet_days,
+    streak: await streakDays(db, row.id),
+    inside: stats.open_since !== null,
+    since: stats.open_since,
+  }
+}
+
+type LeaderRaw = {
+  nickname: string
+  visits: number
+  logs: number
+  protein_days: number
+  inside: number
+}
+
+export async function leaderboard(
+  db: D1Database,
+  limit = 50,
+): Promise<LeaderRow[]> {
+  const since = Date.now() - WINDOW_MS
+  const open = Date.now() - OPEN_MS
+  const rows = await db
+    .prepare(
+      `SELECT m.nickname,
+        (SELECT COUNT(*) FROM visits v WHERE v.member_id = m.id AND v.checked_in_at >= ?1) AS visits,
+        (SELECT COUNT(*) FROM progress p WHERE p.member_id = m.id AND p.logged_at >= ?1) AS logs,
+        (SELECT COUNT(*) FROM diet_bonus b WHERE b.member_id = m.id AND b.day >= ?3) AS protein_days,
+        ((SELECT COUNT(*) FROM visits v WHERE v.member_id = m.id AND v.checked_out_at IS NULL
+          AND v.checked_in_at >= ?2) > 0) AS inside
+       FROM members m WHERE m.active = 1`,
+    )
+    .bind(since, open, istDay(since))
+    .all<LeaderRaw>()
+  return rows.results
+    .map((row) => ({
+      nickname: row.nickname,
+      points:
+        row.visits * POINTS.visit +
+        row.logs * POINTS.log +
+        row.protein_days * POINTS.diet,
+      visits: row.visits,
+      logs: row.logs,
+      proteinDays: row.protein_days,
+      inside: Boolean(row.inside),
+    }))
+    .filter((row) => row.points > 0)
+    .sort((a, b) => b.points - a.points || b.visits - a.visits)
+    .slice(0, limit)
+    .map((row, index) => ({ rank: index + 1, ...row }))
+}
+
+export async function occupancy(db: D1Database): Promise<number> {
+  const row = await db
+    .prepare(
+      'SELECT COUNT(DISTINCT member_id) AS n FROM visits WHERE checked_out_at IS NULL AND checked_in_at >= ?',
+    )
+    .bind(Date.now() - OPEN_MS)
+    .first<{ n: number }>()
+  return row?.n ?? 0
+}
+
+export async function sessionsThisWeek(db: D1Database): Promise<number> {
+  const row = await db
+    .prepare('SELECT COUNT(*) AS n FROM visits WHERE checked_in_at >= ?')
+    .bind(Date.now() - 7 * DAY_MS)
+    .first<{ n: number }>()
+  return row?.n ?? 0
+}
+
+type AdminRaw = {
+  id: string
+  name: string
+  nickname: string
+  plan: string
+  phone: string
+  email: string
+  role: Role
+  active: number
+  joined_at: number
+  user_sub: string | null
+  visits: number
+  logs: number
+  protein_days: number
+  inside: number
+}
+
+export async function listMembers(db: D1Database): Promise<AdminMember[]> {
+  const since = Date.now() - WINDOW_MS
+  const open = Date.now() - OPEN_MS
+  const rows = await db
+    .prepare(
+      `SELECT m.id, m.name, m.nickname, m.plan, m.phone, m.email, m.role,
+              m.active, m.joined_at, m.user_sub,
+        (SELECT COUNT(*) FROM visits v WHERE v.member_id = m.id AND v.checked_in_at >= ?1) AS visits,
+        (SELECT COUNT(*) FROM progress p WHERE p.member_id = m.id AND p.logged_at >= ?1) AS logs,
+        (SELECT COUNT(*) FROM diet_bonus b WHERE b.member_id = m.id AND b.day >= ?3) AS protein_days,
+        ((SELECT COUNT(*) FROM visits v WHERE v.member_id = m.id AND v.checked_out_at IS NULL
+          AND v.checked_in_at >= ?2) > 0) AS inside
+       FROM members m ORDER BY m.active DESC, m.name COLLATE NOCASE`,
+    )
+    .bind(since, open, istDay(since))
+    .all<AdminRaw>()
+  return rows.results.map((row) => ({
+    id: row.id,
+    name: row.name,
+    nickname: row.nickname,
+    plan: row.plan,
+    phone: row.phone,
+    email: row.email,
+    role: row.role,
+    active: row.active === 1,
+    joinedAt: row.joined_at,
+    claimed: row.user_sub !== null,
+    points:
+      row.visits * POINTS.visit +
+      row.logs * POINTS.log +
+      row.protein_days * POINTS.diet,
+    visits30: row.visits,
+    logs30: row.logs,
+    inside: Boolean(row.inside),
+  }))
+}
+
+type ProgressRaw = {
+  id: string
+  logged_at: number
+  bodyweight_kg: number | null
+  workout: string
+  note: string
+}
+
+export async function memberProgress(
+  db: D1Database,
+  id: string,
+  limit = 40,
+): Promise<ProgressEntry[]> {
+  const rows = await db
+    .prepare(
+      'SELECT id, logged_at, bodyweight_kg, workout, note FROM progress WHERE member_id = ? ORDER BY logged_at DESC LIMIT ?',
+    )
+    .bind(id, limit)
+    .all<ProgressRaw>()
+  return rows.results.map((row) => ({
+    id: row.id,
+    loggedAt: row.logged_at,
+    bodyweightKg: row.bodyweight_kg,
+    workout: row.workout,
+    note: row.note,
+  }))
+}
+
+/** Demo rows only ever exist on a loopback preview, never on a hosted origin. */
+export async function ensureLocalDemo(db: D1Database, sub: string) {
+  const count = await db
+    .prepare('SELECT COUNT(*) AS n FROM members')
+    .first<{ n: number }>()
+  if ((count?.n ?? 0) > 0) return
+  const now = Date.now()
+  const statements: D1PreparedStatement[] = []
+  const addMember = (
+    id: string,
+    name: string,
+    nickname: string,
+    phone: string,
+    email: string,
+    plan: string,
+    role: Role,
+    active: number,
+    joined: number,
+  ) =>
+    statements.push(
+      db
+        .prepare(
+          'INSERT INTO members (id, user_sub, name, nickname, phone, email, plan, role, active, joined_at) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)',
+        )
+        .bind(id, name, nickname, phone, email, plan, role, active, joined),
+    )
+  const ownerId = 'demo-owner'
+  statements.push(
+    db
+      .prepare(
+        'INSERT INTO members (id, user_sub, name, nickname, phone, email, plan, role, active, joined_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .bind(
+        ownerId,
+        sub,
+        'Gym owner',
+        'Owner',
+        '',
+        '',
+        'staff',
+        'admin',
+        1,
+        now - 400 * DAY_MS,
+      ),
+  )
+  const names = [
+    'Aarav Mehta',
+    'Meera Nair',
+    'Rohan Kulkarni',
+    'Ishita Bose',
+    'Kabir Sethi',
+    'Ananya Rao',
+    'Dev Patel',
+    'Sara Fernandes',
+    'Nikhil Joshi',
+    'Priya Desai',
+    'Arjun Verma',
+    'Tara Iyer',
+    'Vikram Singh',
+    'Neha Kapoor',
+    'Aditya Menon',
+    'Riya Shah',
+    'Manav Gupta',
+    'Zoya Khan',
+  ]
+  const plans = ['monthly', 'quarterly', 'annual', 'day pass']
+  const random = (seed: number) => {
+    const x = Math.sin(seed * 12.9898) * 43758.5453
+    return x - Math.floor(x)
+  }
+  names.forEach((name, index) => {
+    const id = `demo-${index}`
+    addMember(
+      id,
+      name,
+      name.split(' ')[0]!,
+      `+91 90000 ${10000 + index}`,
+      '',
+      plans[index % plans.length]!,
+      'member',
+      1,
+      now - Math.round(random(index + 1) * 300) * DAY_MS,
+    )
+    const visits = 2 + Math.round(random(index + 2) * 20)
+    for (let v = 0; v < visits; v += 1) {
+      const day = Math.round(random(index * 31 + v + 3) * 29)
+      const hour = 6 + Math.round(random(index * 17 + v + 4) * 14)
+      const at = now - day * DAY_MS - (24 - hour) * 60 * 60 * 1000
+      statements.push(
+        db
+          .prepare(
+            'INSERT INTO visits (id, member_id, checked_in_at, checked_out_at) VALUES (?, ?, ?, ?)',
+          )
+          .bind(
+            crypto.randomUUID(),
+            id,
+            at,
+            at + (45 + Math.round(random(v + index) * 60)) * 60 * 1000,
+          ),
+      )
+    }
+    const logs = 1 + Math.round(random(index + 9) * 5)
+    for (let l = 0; l < logs; l += 1) {
+      statements.push(
+        db
+          .prepare(
+            'INSERT INTO progress (id, member_id, logged_at, bodyweight_kg, workout, note) VALUES (?, ?, ?, ?, ?, ?)',
+          )
+          .bind(
+            crypto.randomUUID(),
+            id,
+            now - Math.round(random(index * 7 + l + 5) * 28) * DAY_MS,
+            Math.round((58 + random(index * 13 + l + 6) * 34) * 10) / 10,
+            ['Push day', 'Pull day', 'Legs', 'Conditioning', 'Full body'][
+              (index + l) % 5
+            ],
+            'Felt strong.',
+          ),
+      )
+    }
+  })
+  // Three people are on the floor right now.
+  for (let i = 0; i < 3; i += 1) {
+    statements.push(
+      db
+        .prepare(
+          'INSERT INTO visits (id, member_id, checked_in_at, checked_out_at) VALUES (?, ?, ?, NULL)',
+        )
+        .bind(crypto.randomUUID(), `demo-${i}`, now - (12 + i * 23) * 60 * 1000),
+    )
+  }
+  for (let i = 0; i < statements.length; i += 40) {
+    await db.batch(statements.slice(i, i + 40))
+  }
+}

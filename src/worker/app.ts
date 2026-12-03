@@ -1,0 +1,711 @@
+import { isSameOriginRequest } from '@freebuff/auth'
+import type { FreebuffUser } from '@freebuff/auth'
+import { Hono, type Context } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
+import { appOrigin, currentUser, isLocalPreview, type Env } from './auth'
+import {
+  bootstrapMember,
+  ensureLocalDemo,
+  ensureSchema,
+  leaderboard,
+  listMembers,
+  memberProgress,
+  memberStats,
+  occupancy,
+  sessionsThisWeek,
+  toMe,
+  type MemberRow,
+} from './db'
+import {
+  adminDietRows,
+  customFoods,
+  dietDay,
+  ensureFoods,
+  evaluateProteinBonus,
+  isDay,
+  isGoal,
+  isMeal,
+  saveTargets,
+  searchFoods,
+  today,
+} from './diet'
+import type { DietGoal } from '../shared/types'
+
+type AppContext = { Bindings: Env }
+type Authenticate = (request: Request, env: Env) => Promise<FreebuffUser | null>
+type Ctx = Context<AppContext>
+
+type Resolved = { error: Response } | { user: FreebuffUser; db: D1Database; member: MemberRow }
+
+function bad(c: Ctx, message: string) {
+  return c.json({ error: message }, 400)
+}
+
+async function resolve(c: Ctx, authenticate: Authenticate): Promise<Resolved> {
+  const user = await authenticate(c.req.raw, c.env)
+  if (!user) return { error: c.json({ error: 'Sign in required.' }, 401) }
+  if (!['GET', 'HEAD'].includes(c.req.method)) {
+    const origin = appOrigin(c.req.raw, c.env)
+    if (!origin || !isSameOriginRequest(c.req.raw, origin))
+      return { error: c.json({ error: 'Cross-origin request refused.' }, 403) }
+  }
+  const db = c.env.DB
+  if (!db)
+    return {
+      error: c.json(
+        { error: 'This app is still being set up. Please try again later.' },
+        503,
+      ),
+    }
+  await ensureSchema(db)
+  if (isLocalPreview(c.req.raw, c.env)) await ensureLocalDemo(db, user.sub)
+  const member = await bootstrapMember(db, user)
+  return { user, db, member }
+}
+
+const text = (value: unknown, max: number) =>
+  typeof value === 'string' ? value.trim().slice(0, max) : ''
+
+export function createApp(authenticate: Authenticate = currentUser) {
+  const app = new Hono<AppContext>()
+  app.get('/api/health', (c) => c.json({ ok: true }))
+  app.use('/api/*', async (c, next) => {
+    c.header('Cache-Control', 'private, no-store')
+    await next()
+  })
+  app.use(
+    '/api/*',
+    bodyLimit({
+      maxSize: 16 * 1024,
+      onError: (c) => c.json({ error: 'Request is too large.' }, 413),
+    }),
+  )
+
+  app.get('/api/session', async (c) =>
+    c.json({
+      user: await authenticate(c.req.raw, c.env),
+      mode: isLocalPreview(c.req.raw, c.env)
+        ? 'local'
+        : c.env.FREEBUFF_CLIENT_ID && c.env.APP_ORIGIN
+          ? 'freebuff'
+          : 'setup',
+      database: Boolean(c.env.DB),
+    }),
+  )
+
+  /** Public floor status. No member identity beyond a nickname leaves this route. */
+  app.get('/api/public/summary', async (c) => {
+    const db = c.env.DB
+    if (!db)
+      return c.json(
+        { error: 'This app is still being set up. Please try again later.' },
+        503,
+      )
+    await ensureSchema(db)
+    const [inside, board, week] = await Promise.all([
+      occupancy(db),
+      leaderboard(db, 50),
+      sessionsThisWeek(db),
+    ])
+    const total = await db
+      .prepare('SELECT COUNT(*) AS n FROM members WHERE active = 1')
+      .first<{ n: number }>()
+    return c.json({
+      occupancy: inside,
+      members: total?.n ?? 0,
+      sessionsWeek: week,
+      leaderboard: board,
+    })
+  })
+
+  app.get('/api/me', async (c) => {
+    const base = await resolve(c, authenticate)
+    if ('error' in base) return base.error
+    const stats = await memberStats(base.db, base.member.id)
+    return c.json({
+      me: await toMe(base.db, base.member),
+      progress: await memberProgress(base.db, base.member.id),
+      openSince: stats.open_since,
+    })
+  })
+
+  app.post('/api/me/checkin', async (c) => {
+    const base = await resolve(c, authenticate)
+    if ('error' in base) return base.error
+    if (base.member.active !== 1)
+      return c.json({ error: 'Your membership is not active yet.' }, 403)
+    const stats = await memberStats(base.db, base.member.id)
+    if (stats.open_since !== null)
+      return c.json({ since: stats.open_since })
+    const since = Date.now()
+    await base.db
+      .prepare(
+        'INSERT INTO visits (id, member_id, checked_in_at, checked_out_at) VALUES (?, ?, ?, NULL)',
+      )
+      .bind(crypto.randomUUID(), base.member.id, since)
+      .run()
+    return c.json({ since })
+  })
+
+  app.post('/api/me/checkout', async (c) => {
+    const base = await resolve(c, authenticate)
+    if ('error' in base) return base.error
+    const closed = await base.db
+      .prepare(
+        "UPDATE visits SET checked_out_at = ? WHERE member_id = ? AND checked_out_at IS NULL RETURNING id",
+      )
+      .bind(Date.now(), base.member.id)
+      .first()
+    return closed ? c.json({ ok: true }) : c.json({ error: 'No open visit.' }, 409)
+  })
+
+  app.post('/api/me/progress', async (c) => {
+    const base = await resolve(c, authenticate)
+    if ('error' in base) return base.error
+    if (base.member.active !== 1)
+      return c.json({ error: 'Your membership is not active yet.' }, 403)
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return bad(c, 'Send a bodyweight, a workout or a note.')
+    const raw = body as Record<string, unknown>
+    const allowed = ['bodyweightKg', 'workout', 'note']
+    if (Object.keys(raw).some((key) => !allowed.includes(key)))
+      return bad(c, 'Unexpected field in the request.')
+    let bodyweight: number | null = null
+    if (raw.bodyweightKg !== undefined && raw.bodyweightKg !== null) {
+      if (
+        typeof raw.bodyweightKg !== 'number' ||
+        !Number.isFinite(raw.bodyweightKg) ||
+        raw.bodyweightKg < 20 ||
+        raw.bodyweightKg > 400
+      )
+        return bad(c, 'Bodyweight must be between 20 and 400 kg.')
+      bodyweight = Math.round(raw.bodyweightKg * 10) / 10
+    }
+    const workout = text(raw.workout, 120)
+    const note = text(raw.note, 500)
+    if (bodyweight === null && !workout && !note)
+      return bad(c, 'Add a bodyweight, a workout or a note.')
+    const entry = {
+      id: crypto.randomUUID(),
+      loggedAt: Date.now(),
+      bodyweightKg: bodyweight,
+      workout,
+      note,
+    }
+    await base.db
+      .prepare(
+        'INSERT INTO progress (id, member_id, logged_at, bodyweight_kg, workout, note) VALUES (?, ?, ?, ?, ?, ?)',
+      )
+      .bind(
+        entry.id,
+        base.member.id,
+        entry.loggedAt,
+        entry.bodyweightKg,
+        entry.workout,
+        entry.note,
+      )
+      .run()
+    return c.json({ entry }, 201)
+  })
+
+  /** Diet features are for signed-in members whose membership is active. */
+  async function activeMember(c: Ctx) {
+    const base = await resolve(c, authenticate)
+    if ('error' in base) return base
+    if (base.member.active !== 1)
+      return { error: c.json({ error: 'Your membership is not active yet.' }, 403) as Response }
+    return base
+  }
+
+  const numberOf = (value: unknown, min: number, max: number) =>
+    typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max
+      ? Math.round(value * 10) / 10
+      : null
+
+  function readTargets(raw: Record<string, unknown>) {
+    const goal: DietGoal | null = isGoal(raw.goal) ? raw.goal : null
+    const calories = numberOf(raw.calories, 500, 8000)
+    const protein = numberOf(raw.protein, 0, 500)
+    const carbs = numberOf(raw.carbs, 0, 1000)
+    const fat = numberOf(raw.fat, 0, 300)
+    if (goal === null || calories === null || protein === null || carbs === null || fat === null)
+      return null
+    return { goal, calories, protein, carbs, fat }
+  }
+
+  const dayParam = (c: Ctx) => {
+    const value = c.req.query('date')
+    return isDay(value) ? value : today()
+  }
+
+  app.get('/api/foods', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    // D1 caps LIKE patterns at 50 bytes; trim multi-byte names instead of failing.
+    let term = text(c.req.query('q'), 40)
+    while (new TextEncoder().encode(term).length > 48) term = term.slice(0, -1)
+    if (term.length < 2) return c.json({ foods: [] })
+    await ensureFoods(base.db)
+    return c.json({ foods: await searchFoods(base.db, term) })
+  })
+
+  app.get('/api/diet', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    return c.json(await dietDay(base.db, base.member.id, dayParam(c)))
+  })
+
+  app.put('/api/diet/targets', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return bad(c, 'Send your daily targets.')
+    const targets = readTargets(body as Record<string, unknown>)
+    if (!targets) return bad(c, 'Check the goal and target numbers.')
+    await saveTargets(base.db, base.member.id, targets)
+    return c.json({ targets })
+  })
+
+  app.post('/api/diet/logs', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return bad(c, 'Send the food and quantity.')
+    const raw = body as Record<string, unknown>
+    const meal = isMeal(raw.meal) ? raw.meal : null
+    if (!meal) return bad(c, 'Choose breakfast, lunch, pre/post-workout or dinner.')
+    const day = raw.date === undefined ? today() : raw.date
+    if (!isDay(day)) return bad(c, 'Use a calendar date (YYYY-MM-DD).')
+    const oldest = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+    if (day > today() || day < oldest)
+      return bad(c, 'Log a meal from the last seven days.')
+    const quantity = numberOf(raw.quantity, 0.1, 5000)
+    if (quantity === null) return bad(c, 'Enter a quantity between 0.1 and 5000.')
+
+    let name = ''
+    let servingUnit = 'g'
+    let servingGrams = 100
+    let per100: { calories: number; protein: number; carbs: number; fat: number; fiber: number }
+    let foodId: string | null = null
+    let customId: string | null = null
+    if (typeof raw.foodId === 'string' && raw.foodId) {
+      const food = await base.db
+        .prepare('SELECT * FROM foods WHERE id = ?')
+        .bind(raw.foodId)
+        .first<Record<string, unknown>>()
+      if (!food) return c.json({ error: 'That food is no longer listed.' }, 404)
+      foodId = String(food.id)
+      name = String(food.name)
+      servingUnit = String(food.serving_unit ?? 'g')
+      servingGrams = Number(food.serving_grams ?? 100)
+      per100 = {
+        calories: Number(food.calories),
+        protein: Number(food.protein_g),
+        carbs: Number(food.carbs_g),
+        fat: Number(food.fat_g),
+        fiber: Number(food.fiber_g),
+      }
+    } else if (typeof raw.customFoodId === 'string' && raw.customFoodId) {
+      const food = await base.db
+        .prepare('SELECT * FROM custom_foods WHERE id = ? AND member_id = ?')
+        .bind(raw.customFoodId, base.member.id)
+        .first<Record<string, unknown>>()
+      if (!food) return c.json({ error: 'That custom food was not found.' }, 404)
+      customId = String(food.id)
+      foodId = customId
+      name = String(food.name)
+      servingUnit = String(food.serving_unit)
+      servingGrams = Number(food.serving_grams)
+      per100 = {
+        calories: Number(food.calories),
+        protein: Number(food.protein_g),
+        carbs: Number(food.carbs_g),
+        fat: Number(food.fat_g),
+        fiber: Number(food.fiber_g),
+      }
+    } else {
+      return bad(c, 'Pick a food from the database or one of your custom foods.')
+    }
+
+    const unit = raw.unit === undefined ? 'g' : raw.unit
+    if (typeof unit !== 'string') return bad(c, 'Choose grams or a serving unit.')
+    if (unit !== 'g' && unit !== servingUnit)
+      return bad(c, `This food is measured in grams or ${servingUnit}.`)
+    const grams = unit === 'g' ? quantity : quantity * (servingGrams || 100)
+    if (grams < 1 || grams > 3000) return bad(c, 'Keep a single serving under 3000 g.')
+    const factor = grams / 100
+    const log = {
+      id: crypto.randomUUID(),
+      memberId: base.member.id,
+      day,
+      meal,
+      foodId,
+      name,
+      quantity,
+      unit,
+      grams: Math.round(grams * 10) / 10,
+      calories: Math.round(per100.calories * factor),
+      protein: Math.round(per100.protein * factor * 10) / 10,
+      carbs: Math.round(per100.carbs * factor * 10) / 10,
+      fat: Math.round(per100.fat * factor * 10) / 10,
+      fiber: Math.round(per100.fiber * factor * 10) / 10,
+      createdAt: Date.now(),
+    }
+    await base.db
+      .prepare(
+        `INSERT INTO diet_logs (id, member_id, day, meal, food_id, name, quantity, unit, grams,
+          calories, protein_g, carbs_g, fat_g, fiber_g, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        log.id,
+        log.memberId,
+        log.day,
+        log.meal,
+        log.foodId,
+        log.name,
+        log.quantity,
+        log.unit,
+        log.grams,
+        log.calories,
+        log.protein,
+        log.carbs,
+        log.fat,
+        log.fiber,
+        log.createdAt,
+      )
+      .run()
+    const awarded = await evaluateProteinBonus(base.db, base.member.id, day)
+    const dayData = await dietDay(base.db, base.member.id, day)
+    return c.json({ log, day: dayData, awarded }, 201)
+  })
+
+  app.delete('/api/diet/logs/:id', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    // The member id is part of the predicate: no member can delete another's log.
+    const deleted = await base.db
+      .prepare('DELETE FROM diet_logs WHERE id = ? AND member_id = ? RETURNING day')
+      .bind(c.req.param('id'), base.member.id)
+      .first<{ day: string }>()
+    if (!deleted) return c.json({ error: 'That log entry was not found.' }, 404)
+    return c.json({ ok: true, day: deleted.day })
+  })
+
+  app.get('/api/diet/custom-foods', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    return c.json({ customFoods: await customFoods(base.db, base.member.id) })
+  })
+
+  app.post('/api/diet/custom-foods', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return bad(c, 'Send the custom food details.')
+    const raw = body as Record<string, unknown>
+    const name = text(raw.name, 80)
+    if (name.length < 2) return bad(c, 'Give the dish a name.')
+    const servingUnit = text(raw.servingUnit, 12).toLowerCase() || 'katori'
+    if (!['g', 'katori', 'piece', 'serving'].includes(servingUnit))
+      return bad(c, 'Use g, katori, piece or serving as the unit.')
+    const servingGrams = numberOf(raw.servingGrams, 1, 2000)
+    const calories = numberOf(raw.calories, 0, 900)
+    const protein = numberOf(raw.protein, 0, 100)
+    const carbs = numberOf(raw.carbs, 0, 100)
+    const fat = numberOf(raw.fat, 0, 100)
+    const fiber = numberOf(raw.fiber, 0, 100)
+    if (
+      servingGrams === null ||
+      calories === null ||
+      protein === null ||
+      carbs === null ||
+      fat === null ||
+      fiber === null
+    )
+      return bad(c, 'Serve size must be 1-2000 g; macros are per 100 g.')
+    const food = {
+      id: crypto.randomUUID(),
+      name,
+      servingUnit,
+      servingGrams,
+      calories,
+      protein,
+      carbs,
+      fat,
+      fiber,
+    }
+    await base.db
+      .prepare(
+        `INSERT INTO custom_foods (id, member_id, name, serving_unit, serving_grams,
+          calories, protein_g, carbs_g, fat_g, fiber_g, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        food.id,
+        base.member.id,
+        food.name,
+        food.servingUnit,
+        food.servingGrams,
+        food.calories,
+        food.protein,
+        food.carbs,
+        food.fat,
+        food.fiber,
+        Date.now(),
+      )
+      .run()
+    return c.json({ customFood: { ...food } }, 201)
+  })
+
+  async function adminOnly(c: Ctx) {
+    const base = await resolve(c, authenticate)
+    if ('error' in base) return base
+    if (base.member.role !== 'admin')
+      return { error: c.json({ error: 'Admin access required.' }, 403) as Response }
+    return base
+  }
+
+  app.get('/api/admin/members', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    return c.json({ members: await listMembers(base.db) })
+  })
+
+  app.post('/api/admin/members', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return bad(c, 'Send the member details.')
+    const raw = body as Record<string, unknown>
+    const name = text(raw.name, 80)
+    if (name.length < 2) return bad(c, 'Enter the member name.')
+    const nickname = text(raw.nickname, 24) || name.split(/\s+/)[0]!
+    const row = {
+      id: crypto.randomUUID(),
+      name,
+      nickname,
+      phone: text(raw.phone, 20),
+      email: text(raw.email, 120).toLowerCase(),
+      plan: text(raw.plan, 20) || 'monthly',
+    }
+    if (row.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(row.email))
+      return bad(c, 'That email address does not look right.')
+    try {
+      await base.db
+        .prepare(
+          "INSERT INTO members (id, user_sub, name, nickname, phone, email, plan, role, active, joined_at) VALUES (?, NULL, ?, ?, ?, ?, ?, 'member', 1, ?)",
+        )
+        .bind(
+          row.id,
+          row.name,
+          row.nickname,
+          row.phone,
+          row.email,
+          row.plan,
+          Date.now(),
+        )
+        .run()
+    } catch {
+      return c.json({ error: 'That nickname is already taken.' }, 409)
+    }
+    return c.json({ member: row }, 201)
+  })
+
+  app.patch('/api/admin/members/:id', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return bad(c, 'Nothing to update.')
+    const raw = body as Record<string, unknown>
+    const id = c.req.param('id')
+    const target = await base.db
+      .prepare('SELECT * FROM members WHERE id = ?')
+      .bind(id)
+      .first<MemberRow>()
+    if (!target) return c.json({ error: 'Member not found.' }, 404)
+    if (target.id === base.member.id && raw.role && raw.role !== 'admin')
+      return bad(c, 'You cannot remove your own admin access.')
+    const active =
+      raw.active === undefined ? target.active : raw.active ? 1 : 0
+    const plan = raw.plan === undefined ? target.plan : text(raw.plan, 20)
+    const role = raw.role === undefined ? target.role : text(raw.role, 10)
+    if (role !== 'admin' && role !== 'member')
+      return bad(c, 'Role must be admin or member.')
+    await base.db
+      .prepare('UPDATE members SET active = ?, plan = ?, role = ? WHERE id = ?')
+      .bind(active, plan, role, id)
+      .run()
+    return c.json({ ok: true })
+  })
+
+  app.delete('/api/admin/members/:id', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    const id = c.req.param('id')
+    if (id === base.member.id)
+      return bad(c, 'You cannot delete your own admin account.')
+    const exists = await base.db
+      .prepare('SELECT id FROM members WHERE id = ?')
+      .bind(id)
+      .first()
+    if (!exists) return c.json({ error: 'Member not found.' }, 404)
+    await base.db.batch([
+      base.db.prepare('DELETE FROM visits WHERE member_id = ?').bind(id),
+      base.db.prepare('DELETE FROM progress WHERE member_id = ?').bind(id),
+      base.db.prepare('DELETE FROM diet_logs WHERE member_id = ?').bind(id),
+      base.db.prepare('DELETE FROM custom_foods WHERE member_id = ?').bind(id),
+      base.db.prepare('DELETE FROM diet_targets WHERE member_id = ?').bind(id),
+      base.db.prepare('DELETE FROM diet_plans WHERE member_id = ?').bind(id),
+      base.db.prepare('DELETE FROM diet_bonus WHERE member_id = ?').bind(id),
+      base.db.prepare('DELETE FROM members WHERE id = ?').bind(id),
+    ])
+    return c.json({ ok: true })
+  })
+
+  app.post('/api/admin/members/:id/checkin', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    const id = c.req.param('id')
+    const member = await base.db
+      .prepare('SELECT id FROM members WHERE id = ?')
+      .bind(id)
+      .first()
+    if (!member) return c.json({ error: 'Member not found.' }, 404)
+    const open = await base.db
+      .prepare(
+        'SELECT id FROM visits WHERE member_id = ? AND checked_out_at IS NULL AND checked_in_at >= ?',
+      )
+      .bind(id, Date.now() - 5 * 60 * 60 * 1000)
+      .first()
+    if (open) return c.json({ error: 'Already inside.' }, 409)
+    await base.db
+      .prepare(
+        'INSERT INTO visits (id, member_id, checked_in_at, checked_out_at) VALUES (?, ?, ?, NULL)',
+      )
+      .bind(crypto.randomUUID(), id, Date.now())
+      .run()
+    return c.json({ ok: true })
+  })
+
+  app.post('/api/admin/visits/:id/checkout', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    const closed = await base.db
+      .prepare(
+        'UPDATE visits SET checked_out_at = ? WHERE id = ? AND checked_out_at IS NULL RETURNING member_id',
+      )
+      .bind(Date.now(), c.req.param('id'))
+      .first()
+    return closed ? c.json({ ok: true }) : c.json({ error: 'Visit not found.' }, 404)
+  })
+
+  app.get('/api/admin/live', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    const rows = await base.db
+      .prepare(
+        `SELECT v.id, v.checked_in_at, m.name, m.nickname, m.plan
+         FROM visits v JOIN members m ON m.id = v.member_id
+         WHERE v.checked_out_at IS NULL AND v.checked_in_at >= ?
+         ORDER BY v.checked_in_at`,
+      )
+      .bind(Date.now() - 5 * 60 * 60 * 1000)
+      .all<{
+        id: string
+        checked_in_at: number
+        name: string
+        nickname: string
+        plan: string
+      }>()
+    return c.json({
+      inside: rows.results.map((row) => ({
+        visitId: row.id,
+        since: row.checked_in_at,
+        name: row.name,
+        nickname: row.nickname,
+        plan: row.plan,
+      })),
+    })
+  })
+
+  app.get('/api/admin/diet', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    const day = dayParam(c)
+    return c.json({ date: day, members: await adminDietRows(base.db, day) })
+  })
+
+  app.get('/api/admin/members/:id/diet', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    const id = c.req.param('id')
+    const member = await base.db
+      .prepare('SELECT id, name, nickname FROM members WHERE id = ?')
+      .bind(id)
+      .first<{ id: string; name: string; nickname: string }>()
+    if (!member) return c.json({ error: 'Member not found.' }, 404)
+    const day = dayParam(c)
+    return c.json({ member, day: await dietDay(base.db, id, day) })
+  })
+
+  app.post('/api/admin/members/:id/diet-plan', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    const id = c.req.param('id')
+    const member = await base.db
+      .prepare('SELECT id FROM members WHERE id = ?')
+      .bind(id)
+      .first()
+    if (!member) return c.json({ error: 'Member not found.' }, 404)
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return bad(c, 'Send the plan targets.')
+    const raw = body as Record<string, unknown>
+    const targets = readTargets(raw)
+    if (!targets) return bad(c, 'Check the goal and plan numbers.')
+    const notes = text(raw.notes, 500)
+    const plan = { ...targets, notes, assignedAt: Date.now() }
+    await base.db
+      .prepare(
+        `INSERT INTO diet_plans (id, member_id, assigned_by, goal, calories, protein_g,
+          carbs_g, fat_g, notes, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        crypto.randomUUID(),
+        id,
+        base.member.id,
+        plan.goal,
+        plan.calories,
+        plan.protein,
+        plan.carbs,
+        plan.fat,
+        plan.notes,
+        plan.assignedAt,
+      )
+      .run()
+    // An assigned plan becomes the member's target until they change it.
+    await saveTargets(base.db, id, targets)
+    return c.json({ plan }, 201)
+  })
+
+  app.notFound((c) =>
+    c.req.path === '/api' || c.req.path.startsWith('/api/')
+      ? c.json({ error: 'Endpoint not found.' }, 404)
+      : c.env.ASSETS.fetch(c.req.raw),
+  )
+  app.onError(() =>
+    Response.json(
+      { error: 'Something went wrong. Please try again.' },
+      { status: 500, headers: { 'Cache-Control': 'private, no-store' } },
+    ),
+  )
+  return app
+}
