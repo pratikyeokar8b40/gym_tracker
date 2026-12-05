@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Trophy } from 'lucide-react'
 import type { PublicSummary } from '../../shared/types'
 import { api } from '../core'
 
@@ -21,14 +22,26 @@ export function LeaderboardPage() {
   return (
     <main className="wrap section">
       <header className="page-head">
-        <span className="eyebrow">Last 30 days</span>
-        <h1>Member leaderboard</h1>
+        <span className="eyebrow">30-day standings · Public</span>
+        <h1>Active roster</h1>
         <p className="lede">
           Ten points per visit and per protein day, five per logged session. A
-          protein day means logging meals and reaching 90% of your daily protein
-          target. Only nicknames and scores are public.
+          protein day means meals logged and 90% of the daily protein target.
+          Only nickname and score are public.
         </p>
       </header>
+
+      <ul className="scoring">
+        <li>
+          <strong>10</strong> per visit
+        </li>
+        <li>
+          <strong>10</strong> per protein day
+        </li>
+        <li>
+          <strong>5</strong> per session logged
+        </li>
+      </ul>
 
       {error && <p className="error">{error}</p>}
       {!summary && !error && <p className="muted">Loading the board…</p>}
@@ -49,7 +62,12 @@ export function LeaderboardPage() {
             <tbody>
               {summary.leaderboard.map((row) => (
                 <tr key={row.nickname} className={row.rank <= 3 ? 'top' : ''}>
-                  <td className="rank">{row.rank}</td>
+                  <td className={row.rank === 1 ? 'rank first' : 'rank'}>
+                    {row.rank === 1 && (
+                      <Trophy size={13} strokeWidth={1.5} aria-hidden="true" />
+                    )}
+                    {row.rank}
+                  </td>
                   <td>
                     {row.nickname}
                     {row.inside && <span className="live-dot" title="Inside now" />}

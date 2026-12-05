@@ -1,10 +1,18 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
 import type { Me, ProgressEntry, Session } from '../shared/types'
-import { THEMES, type Theme } from '../shared/config'
+import { apiUrl } from './native'
+import { authHeaders } from './supabase'
 
 export async function api<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init)
+  const headers = new Headers(init?.headers)
+  try {
+    for (const [name, value] of Object.entries(await authHeaders()))
+      headers.set(name, value)
+  } catch {
+    // Sign-in is optional; the server answers 401 when a session is required.
+  }
+  const response = await fetch(apiUrl(url), { ...init, headers })
   const body = (await response.json().catch(() => {
     throw new Error('Could not reach the server. Please try again.')
   })) as T & { error?: string }
@@ -73,20 +81,6 @@ export function Link({
       {children}
     </a>
   )
-}
-
-export function useTheme(): [Theme, (theme: Theme) => void] {
-  const [theme, setTheme] = useState<Theme>(() => {
-    const saved = localStorage.getItem('ironhouse-theme')
-    return (THEMES as readonly string[]).includes(saved ?? '')
-      ? (saved as Theme)
-      : 'iron'
-  })
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme
-    localStorage.setItem('ironhouse-theme', theme)
-  }, [theme])
-  return [theme, setTheme]
 }
 
 export function timeAgo(at: number): string {

@@ -1,46 +1,137 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { ChevronDown, Mic, Search, X } from 'lucide-react'
 import type { Exercise } from '../../shared/types'
 import { Link } from '../core'
+import { searchExercises, type ExerciseSearch } from '../exerciseSearch'
+import { Anatomy } from '../components/Anatomy'
+import { MovementMedia } from '../components/MovementMedia'
+import { sortByPopularity } from '../popularity'
 
 let cache: Exercise[] | null = null
+let pending: Promise<Exercise[]> | null = null
 
-export async function loadExercises(): Promise<Exercise[]> {
-  if (!cache) {
-    const response = await fetch('/exercises.json')
-    if (!response.ok) throw new Error('Could not load the exercise library.')
-    cache = (await response.json()) as Exercise[]
+const CATALOG_CACHE = 'ironhouse-catalog-v2'
+
+async function fetchCatalog(): Promise<Exercise[]> {
+  try {
+    if (typeof caches !== 'undefined') {
+      const store = await caches.open(CATALOG_CACHE)
+      const hit = await store.match('/exercises.json')
+      if (hit) return (await hit.json()) as Exercise[]
+      const response = await fetch('/exercises.json')
+      if (!response.ok) throw new Error('Could not load the exercise library.')
+      const copy = response.clone()
+      const data = (await response.json()) as Exercise[]
+      void store.put('/exercises.json', copy).catch(() => undefined)
+      return data
+    }
+  } catch {
+    // Cache Storage is unavailable in some privacy modes; use the network.
   }
-  return cache
+  const response = await fetch('/exercises.json')
+  if (!response.ok) throw new Error('Could not load the exercise library.')
+  return (await response.json()) as Exercise[]
 }
 
-export const imageUrl = (path: string) =>
-  `https://cdn.jsdelivr.net/gh/yuhonas/free-exercise-db@main/exercises/${path}`
+/**
+ * One shared catalog for the whole session, persisted in Cache Storage so a
+ * reload or a second tab does not download the 876-exercise list again.
+ * Filters and searches always run against this local list.
+ */
+export async function loadExercises(): Promise<Exercise[]> {
+  if (cache) return cache
+  if (!pending) {
+    pending = fetchCatalog()
+      .then((data) => {
+        cache = data
+        return data
+      })
+      .catch((error: unknown) => {
+        pending = null
+        throw error
+      })
+  }
+  return pending
+}
 
 export const titleCase = (value: string) =>
   value.replace(/(^|\s)\S/g, (match) => match.toUpperCase())
 
-/**
- * The dataset has two form photos per exercise, not video. Stacking them and
- * looping the pair shows the movement far better than a single still.
- */
-export function ExerciseThumb({ exercise }: { exercise: Exercise }) {
-  const [broken, setBroken] = useState(false)
-  if (!exercise.images.length || broken)
-    return <div className="ex-thumb empty-thumb" aria-hidden="true" />
-  const [start, finish] = exercise.images
+type VoiceResult = { transcript: string }
+type VoiceEvent = {
+  results: { length: number; [index: number]: { [index: number]: VoiceResult } }
+}
+type VoiceRecognition = {
+  lang: string
+  interimResults: boolean
+  maxAlternatives: number
+  start: () => void
+  stop: () => void
+  abort: () => void
+  onresult: ((event: VoiceEvent) => void) | null
+  onerror: ((event: { error?: string }) => void) | null
+  onend: (() => void) | null
+}
+type VoiceWindow = {
+  SpeechRecognition?: new () => VoiceRecognition
+  webkitSpeechRecognition?: new () => VoiceRecognition
+}
+
+function LibraryCard({ exercise }: { exercise: Exercise }) {
+  const [open, setOpen] = useState(false)
+  const drawerId = `description-${exercise.id}`
+
   return (
-    <div className="ex-thumb form-stack">
-      <img
-        src={imageUrl(start!)}
-        alt=""
-        loading="lazy"
-        decoding="async"
-        onError={() => setBroken(true)}
-      />
-      {finish && (
-        <img className="b" src={imageUrl(finish)} alt="" loading="lazy" decoding="async" />
-      )}
-    </div>
+    <article className="lib-card">
+      <div className="lib-visuals">
+        <div className="lib-form">
+          <MovementMedia exercise={exercise} variant="card" />
+        </div>
+        <Anatomy exercise={exercise} variant="card" showLegend />
+      </div>
+      <Link
+        href={`/library/${encodeURIComponent(exercise.id)}`}
+        className="lib-meta"
+      >
+        <h3>{exercise.name}</h3>
+        <p className="muted small">
+          {titleCase(exercise.primaryMuscles[0] ?? 'full body')} ·{' '}
+          {exercise.equipment === 'body only'
+            ? 'Bodyweight'
+            : titleCase(exercise.equipment ?? 'Any')}
+        </p>
+        <div className="chips">
+          <span className={`chip level-${exercise.level}`}>{exercise.level}</span>
+          {exercise.mechanic && (
+            <span className="chip">{exercise.mechanic}</span>
+          )}
+        </div>
+      </Link>
+      <div className="lib-drawer">
+        <button
+          type="button"
+          className="lib-drawer-toggle"
+          aria-expanded={open}
+          aria-controls={drawerId}
+          onClick={() => setOpen((current) => !current)}
+        >
+          <span>Description</span>
+          <ChevronDown size={15} strokeWidth={1.5} aria-hidden="true" />
+        </button>
+        {open && (
+          <div className="lib-drawer-body" id={drawerId}>
+            <ol className="cues">
+              {exercise.instructions.map((step, index) => (
+                <li key={index}>
+                  <span>{index + 1}</span>
+                  <p>{step}</p>
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
+      </div>
+    </article>
   )
 }
 
@@ -52,6 +143,10 @@ export function LibraryPage() {
   const [muscle, setMuscle] = useState('all')
   const [level, setLevel] = useState('all')
   const [visible, setVisible] = useState(48)
+  const [listening, setListening] = useState(false)
+  const [voiceNote, setVoiceNote] = useState('')
+  const recognitionRef = useRef<VoiceRecognition | null>(null)
+  const countRef = useRef<HTMLParagraphElement | null>(null)
 
   useEffect(() => {
     let live = true
@@ -62,6 +157,14 @@ export function LibraryPage() {
       live = false
     }
   }, [])
+
+  useEffect(
+    () => () => {
+      recognitionRef.current?.abort()
+      recognitionRef.current = null
+    },
+    [],
+  )
 
   const equipmentOptions = useMemo(() => {
     const set = new Set<string>()
@@ -76,44 +179,161 @@ export function LibraryPage() {
     return [...set].sort()
   }, [all])
 
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase()
-    return (all ?? []).filter((exercise) => {
-      if (equipment !== 'all' && exercise.equipment !== equipment) return false
-      if (muscle !== 'all' && !exercise.primaryMuscles.includes(muscle)) return false
-      if (level !== 'all' && exercise.level !== level) return false
-      if (!needle) return true
-      return (
-        exercise.name.toLowerCase().includes(needle) ||
-        exercise.primaryMuscles.some((m) => m.includes(needle)) ||
-        (exercise.equipment ?? '').includes(needle)
-      )
-    })
+  const search = useMemo((): ExerciseSearch & { widened?: boolean } => {
+    const base = sortByPopularity(
+      (all ?? []).filter((exercise) => {
+        if (equipment !== 'all' && exercise.equipment !== equipment) return false
+        if (muscle !== 'all' && !exercise.primaryMuscles.includes(muscle))
+          return false
+        if (level !== 'all' && exercise.level !== level) return false
+        return true
+      }),
+    )
+    if (!query.trim())
+      return {
+        items: base,
+        exact: true,
+        fallback: false,
+        suggestions: [],
+      }
+    const narrow = searchExercises(base, query)
+    if (narrow.items.length || !base.length) return narrow
+    // The selects emptied the list: search the whole library instead of a dead end.
+    return { ...searchExercises(all ?? [], query), widened: true }
   }, [all, query, equipment, muscle, level])
 
+  const filtered = search.items
+
   useEffect(() => setVisible(48), [query, equipment, muscle, level])
+
+  const pick = (name: string) =>
+    setMuscle((current) => (current === name ? 'all' : name))
+
+  const toggleVoice = () => {
+    if (listening) {
+      recognitionRef.current?.stop()
+      setListening(false)
+      return
+    }
+    const voiceWindow = window as unknown as VoiceWindow
+    const Recognition =
+      voiceWindow.SpeechRecognition ?? voiceWindow.webkitSpeechRecognition
+    if (!Recognition) {
+      setVoiceNote('Voice search needs Chrome, Edge or Safari. Type the name instead.')
+      return
+    }
+    const recognition = recognitionRef.current ?? new Recognition()
+    recognitionRef.current = recognition
+    recognition.lang = 'en-US'
+    recognition.interimResults = false
+    recognition.maxAlternatives = 1
+    recognition.onresult = (event) => {
+      const said = event.results?.[0]?.[0]?.transcript?.trim() ?? ''
+      if (said) {
+        setQuery(said)
+        setVoiceNote('')
+        window.setTimeout(
+          () => countRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+          60,
+        )
+      }
+    }
+    recognition.onerror = (event) => {
+      setVoiceNote(
+        event.error === 'not-allowed'
+          ? 'Microphone access was blocked. Allow it in your browser settings.'
+          : 'Could not hear that. Try again or type the name.',
+      )
+    }
+    recognition.onend = () => setListening(false)
+    try {
+      recognition.start()
+      setListening(true)
+      setVoiceNote('')
+    } catch {
+      setListening(false)
+      setVoiceNote('Voice search is busy. Try again in a moment.')
+    }
+  }
 
   return (
     <main className="wrap section">
       <header className="page-head">
-        <span className="eyebrow">Free exercise library</span>
-        <h1>876 exercises, with the form.</h1>
+        <span className="eyebrow">Movement library</span>
+        <h1>Exercise library</h1>
         <p className="lede">
-          Every lift mapped to its equipment, target muscles, difficulty and
-          step-by-step setup, with start and finish photos. Public domain data
-          from free-exercise-db.
+          Every movement with start and finish photos, step-by-step cues and a
+          front-and-back anatomy map that lights up the muscles it trains.
+          Filter by tapping the body or by equipment. Public domain data from
+          free-exercise-db.
         </p>
       </header>
 
-      <div className="filters">
-        <input
-          className="input"
-          type="search"
-          placeholder="Search bench, squat, abdominals…"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          aria-label="Search exercises"
+      <form
+        className="lib-search"
+        role="search"
+        onSubmit={(event) => {
+          event.preventDefault()
+          countRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        }}
+      >
+        <label className="search-field">
+          <Search size={16} strokeWidth={1.5} aria-hidden="true" />
+          <input
+            type="search"
+            placeholder="Search bench, squat, abdominals…"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            aria-label="Search exercises"
+          />
+        </label>
+        <button type="submit" className="btn">
+          <Search size={15} strokeWidth={1.5} aria-hidden="true" />
+          Search
+        </button>
+        <button
+          type="button"
+          className={`btn ghost${listening ? ' is-listening' : ''}`}
+          onClick={toggleVoice}
+          aria-pressed={listening}
+          aria-label={listening ? 'Stop voice search' : 'Search by voice'}
+        >
+          <Mic size={16} strokeWidth={1.5} aria-hidden="true" />
+          {listening ? 'Listening…' : 'Speak'}
+        </button>
+      </form>
+      {voiceNote && <p className="muted small lib-search-note">{voiceNote}</p>}
+
+      <section className="body-filter">
+        <div className="body-filter-copy">
+          <span className="eyebrow">Filter by body part</span>
+          <h2>Tap a muscle.</h2>
+          <p className="muted small">
+            Tap any muscle on the front or back map to list every exercise that
+            targets it. Tap it again to clear.
+          </p>
+          <p className="body-filter-pick">
+            {muscle === 'all'
+              ? 'No body part selected'
+              : `${titleCase(muscle)} · ${filtered.length} ${
+                  filtered.length === 1 ? 'exercise' : 'exercises'
+                }`}
+          </p>
+          {muscle !== 'all' && (
+            <button className="btn ghost small" onClick={() => setMuscle('all')}>
+              <X size={14} strokeWidth={1.5} aria-hidden="true" />
+              Clear body filter
+            </button>
+          )}
+        </div>
+        <Anatomy
+          variant="filter"
+          selected={muscle === 'all' ? [] : [muscle]}
+          onPick={pick}
         />
+      </section>
+
+      <div className="filters">
         <select
           className="select"
           value={equipment}
@@ -158,37 +378,47 @@ export function LibraryPage() {
 
       {all && (
         <>
-          <p className="muted small count">
-            {filtered.length} of {all.length} exercises
+          <p className="muted small count" ref={countRef}>
+            {filtered.length} of {all.length}{' '}
+            {query.trim() ? 'matches' : 'exercises'} · most searched first
           </p>
+          {query.trim() && !search.exact && filtered.length > 0 && (
+            <div className="search-fallback">
+              <p className="notice">
+                {search.fallback
+                  ? `No close match for “${query.trim()}”. Showing popular movements instead.`
+                  : `Showing similar matches for “${query.trim()}”.`}
+              </p>
+              {search.suggestions.length > 0 && (
+                <div className="search-chips">
+                  {search.suggestions.map((word) => (
+                    <button
+                      key={word}
+                      type="button"
+                      className="chip-btn"
+                      onClick={() => setQuery(word)}
+                    >
+                      {word}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          {search.widened && (
+            <p className="muted small">
+              No movements match those filters — searching the whole library.
+            </p>
+          )}
           <div className="lib-grid">
             {filtered.slice(0, visible).map((exercise) => (
-              <Link
-                key={exercise.id}
-                href={`/library/${encodeURIComponent(exercise.id)}`}
-                className="lib-card"
-              >
-                <ExerciseThumb exercise={exercise} />
-                <div className="lib-meta">
-                  <h3>{exercise.name}</h3>
-                  <p className="muted small">
-                    {titleCase(exercise.primaryMuscles[0] ?? 'full body')} ·{' '}
-                    {exercise.equipment === 'body only'
-                      ? 'Bodyweight'
-                      : titleCase(exercise.equipment ?? 'Any')}
-                  </p>
-                  <div className="chips">
-                    <span className={`chip level-${exercise.level}`}>
-                      {exercise.level}
-                    </span>
-                  </div>
-                </div>
-              </Link>
+              <LibraryCard key={exercise.id} exercise={exercise} />
             ))}
           </div>
           {filtered.length > visible && (
             <div className="more">
               <button className="btn ghost" onClick={() => setVisible((n) => n + 48)}>
+                <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" />
                 Show more ({filtered.length - visible} left)
               </button>
             </div>

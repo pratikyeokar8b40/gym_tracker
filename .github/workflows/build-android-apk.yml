@@ -1,0 +1,104 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: Web build, Capacitor sync, Gradle APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      VITE_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || vars.NEXT_PUBLIC_SUPABASE_URL || vars.VITE_SUPABASE_URL }}
+      VITE_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || vars.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || vars.VITE_SUPABASE_ANON_KEY }}
+      VITE_API_ORIGIN: ${{ vars.VITE_API_ORIGIN }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up the Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept the Android SDK licenses
+        run: yes | sdkmanager --licenses > /dev/null 2>&1 || true
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build the web app
+        run: bun run build
+
+      - name: Sync Capacitor Android
+        run: bunx cap sync android
+
+      - name: Make the Gradle wrapper executable
+        run: chmod +x android/gradlew
+
+      - name: Assemble the debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Upload the debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: gym-tracker-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      # Optional: a signed release APK, ready to install, when the signing
+      # secrets exist. Without them this step prints a note and exits cleanly.
+      - name: Sign the release APK (optional)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "No ANDROID_KEYSTORE_BASE64 secret: skipping the signed release build."
+            exit 0
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/release.keystore
+          cd android
+          ./gradlew assembleRelease --no-daemon
+          BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          UNSIGNED="app/build/outputs/apk/release/app-release-unsigned.apk"
+          "$BUILD_TOOLS/zipalign" -f -p 4 "$UNSIGNED" app-release-aligned.apk
+          printf '%s' "${ANDROID_KEYSTORE_PASSWORD:-}" > "$RUNNER_TEMP/ks-pass.txt"
+          printf '%s' "${ANDROID_KEY_PASSWORD:-${ANDROID_KEYSTORE_PASSWORD:-}}" > "$RUNNER_TEMP/key-pass.txt"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks app/release.keystore \
+            --ks-key-alias "${ANDROID_KEY_ALIAS:-gymtracker}" \
+            --ks-pass "file:$RUNNER_TEMP/ks-pass.txt" \
+            --key-pass "file:$RUNNER_TEMP/key-pass.txt" \
+            --out app-release-signed.apk app-release-aligned.apk
+
+      - name: Upload the signed release APK (optional)
+        uses: actions/upload-artifact@v4
+        with:
+          name: gym-tracker-release-apk
+          path: android/app-release-signed.apk
+          if-no-files-found: ignore
+          retention-days: 30

@@ -1,9 +1,9 @@
 /** Your gym. Change these strings and nothing else needs to move. */
 export const GYM = {
   name: 'IRONHOUSE',
-  tagline: 'Train. Track. Rank.',
+  tagline: 'Floor. Roster. Progression.',
   blurb:
-    'One place for the floor: who is training right now, who is climbing the board, and 876 exercises with the form to match.',
+    'Live floor occupancy, the active roster, and 876 movements with start and finish form. Log sets, track estimated 1RM and keep your best on record.',
   city: 'Pune',
   capacity: 60,
   openHours: '5:30 am - 11:00 pm',
@@ -35,6 +35,3 @@ export type MealKey = (typeof MEALS)[number]['id']
 
 /** A protein day counts for the board at 90% of the daily target. */
 export const PROTEIN_TARGET_RATIO = 0.9
-
-export const THEMES = ['iron', 'ember', 'ice'] as const
-export type Theme = (typeof THEMES)[number]

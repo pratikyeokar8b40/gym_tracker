@@ -21,7 +21,8 @@
       "3_4_Sit-Up/0.jpg",
       "3_4_Sit-Up/1.jpg"
     ],
-    "id": "3_4_Sit-Up"
+    "id": "3_4_Sit-Up",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/3-4-sit-up.gif"
   },
   {
     "name": "90/90 Hamstring",
@@ -191,7 +192,8 @@
       "Air_Bike/0.jpg",
       "Air_Bike/1.jpg"
     ],
-    "id": "Air_Bike"
+    "id": "Air_Bike",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/air-bike.gif"
   },
   {
     "name": "All Fours Quad Stretch",
@@ -266,7 +268,8 @@
       "Alternate_Heel_Touchers/0.jpg",
       "Alternate_Heel_Touchers/1.jpg"
     ],
-    "id": "Alternate_Heel_Touchers"
+    "id": "Alternate_Heel_Touchers",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/alternate-heel-touchers.gif"
   },
   {
     "name": "Alternate Incline Dumbbell Curl",
@@ -525,7 +528,8 @@
       "Ankle_Circles/0.jpg",
       "Ankle_Circles/1.jpg"
     ],
-    "id": "Ankle_Circles"
+    "id": "Ankle_Circles",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/calves/ankle-circles.gif"
   },
   {
     "name": "Ankle On The Knee",
@@ -865,7 +869,8 @@
       "Balance_Board/0.jpg",
       "Balance_Board/1.jpg"
     ],
-    "id": "Balance_Board"
+    "id": "Balance_Board",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/quads/balance-board.gif"
   },
   {
     "name": "Ball Leg Curl",
@@ -919,7 +924,8 @@
       "Band_Assisted_Pull-Up/0.jpg",
       "Band_Assisted_Pull-Up/1.jpg"
     ],
-    "id": "Band_Assisted_Pull-Up"
+    "id": "Band_Assisted_Pull-Up",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/lats/band-assisted-pull-up.gif"
   },
   {
     "name": "Band Good Morning",
@@ -1147,7 +1153,8 @@
       "Barbell_Curl/0.jpg",
       "Barbell_Curl/1.jpg"
     ],
-    "id": "Barbell_Curl"
+    "id": "Barbell_Curl",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/biceps/barbell-curl.gif"
   },
   {
     "name": "Barbell Curls Lying Against An Incline",
@@ -1203,7 +1210,8 @@
       "Barbell_Deadlift/0.jpg",
       "Barbell_Deadlift/1.jpg"
     ],
-    "id": "Barbell_Deadlift"
+    "id": "Barbell_Deadlift",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/glutes/barbell-deadlift.gif"
   },
   {
     "name": "Barbell Full Squat",
@@ -1233,7 +1241,8 @@
       "Barbell_Full_Squat/0.jpg",
       "Barbell_Full_Squat/1.jpg"
     ],
-    "id": "Barbell_Full_Squat"
+    "id": "Barbell_Full_Squat",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/glutes/barbell-full-squat.gif"
   },
   {
     "name": "Barbell Glute Bridge",
@@ -1258,7 +1267,8 @@
       "Barbell_Glute_Bridge/0.jpg",
       "Barbell_Glute_Bridge/1.jpg"
     ],
-    "id": "Barbell_Glute_Bridge"
+    "id": "Barbell_Glute_Bridge",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/glutes/barbell-glute-bridge.gif"
   },
   {
     "name": "Barbell Guillotine Bench Press",
@@ -1285,7 +1295,8 @@
       "Barbell_Guillotine_Bench_Press/0.jpg",
       "Barbell_Guillotine_Bench_Press/1.jpg"
     ],
-    "id": "Barbell_Guillotine_Bench_Press"
+    "id": "Barbell_Guillotine_Bench_Press",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/pectorals/barbell-guillotine-bench-press.gif"
   },
   {
     "name": "Barbell Hack Squat",
@@ -1312,7 +1323,8 @@
       "Barbell_Hack_Squat/0.jpg",
       "Barbell_Hack_Squat/1.jpg"
     ],
-    "id": "Barbell_Hack_Squat"
+    "id": "Barbell_Hack_Squat",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/glutes/barbell-hack-squat.gif"
   },
   {
     "name": "Barbell Hip Thrust",
@@ -1389,7 +1401,8 @@
       "Barbell_Incline_Shoulder_Raise/0.jpg",
       "Barbell_Incline_Shoulder_Raise/1.jpg"
     ],
-    "id": "Barbell_Incline_Shoulder_Raise"
+    "id": "Barbell_Incline_Shoulder_Raise",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/serratus-anterior/barbell-incline-shoulder-raise.gif"
   },
   {
     "name": "Barbell Lunge",
@@ -1417,7 +1430,8 @@
       "Barbell_Lunge/0.jpg",
       "Barbell_Lunge/1.jpg"
     ],
-    "id": "Barbell_Lunge"
+    "id": "Barbell_Lunge",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/glutes/barbell-lunge.gif"
   },
   {
     "name": "Barbell Rear Delt Row",
@@ -1445,7 +1459,8 @@
       "Barbell_Rear_Delt_Row/0.jpg",
       "Barbell_Rear_Delt_Row/1.jpg"
     ],
-    "id": "Barbell_Rear_Delt_Row"
+    "id": "Barbell_Rear_Delt_Row",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/delts/barbell-rear-delt-row.gif"
   },
   {
     "name": "Barbell Rollout from Bench",
@@ -1497,7 +1512,8 @@
       "Barbell_Seated_Calf_Raise/0.jpg",
       "Barbell_Seated_Calf_Raise/1.jpg"
     ],
-    "id": "Barbell_Seated_Calf_Raise"
+    "id": "Barbell_Seated_Calf_Raise",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/calves/barbell-seated-calf-raise.gif"
   },
   {
     "name": "Barbell Shoulder Press",
@@ -1547,7 +1563,8 @@
       "Barbell_Shrug/0.jpg",
       "Barbell_Shrug/1.jpg"
     ],
-    "id": "Barbell_Shrug"
+    "id": "Barbell_Shrug",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/traps/barbell-shrug.gif"
   },
   {
     "name": "Barbell Shrug Behind The Back",
@@ -1625,7 +1642,8 @@
       "Barbell_Side_Split_Squat/0.jpg",
       "Barbell_Side_Split_Squat/1.jpg"
     ],
-    "id": "Barbell_Side_Split_Squat"
+    "id": "Barbell_Side_Split_Squat",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/quads/barbell-side-split-squat.gif"
   },
   {
     "name": "Barbell Squat",
@@ -1768,7 +1786,8 @@
       "Battling_Ropes/0.jpg",
       "Battling_Ropes/1.jpg"
     ],
-    "id": "Battling_Ropes"
+    "id": "Battling_Ropes",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/delts/battling-ropes.gif"
   },
   {
     "name": "Bear Crawl Sled Drags",
@@ -1818,7 +1837,8 @@
       "Behind_Head_Chest_Stretch/0.jpg",
       "Behind_Head_Chest_Stretch/1.jpg"
     ],
-    "id": "Behind_Head_Chest_Stretch"
+    "id": "Behind_Head_Chest_Stretch",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/pectorals/behind-head-chest-stretch.gif"
   },
   {
     "name": "Bench Dips",
@@ -2387,7 +2407,8 @@
       "Body-Up/0.jpg",
       "Body-Up/1.jpg"
     ],
-    "id": "Body-Up"
+    "id": "Body-Up",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/triceps/body-up.gif"
   },
   {
     "name": "Body Tricep Press",
@@ -2591,7 +2612,8 @@
       "Bottoms_Up/0.jpg",
       "Bottoms_Up/1.jpg"
     ],
-    "id": "Bottoms_Up"
+    "id": "Bottoms_Up",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/bottoms-up.gif"
   },
   {
     "name": "Box Jump (Multiple Response)",
@@ -2811,7 +2833,8 @@
       "Butt-Ups/0.jpg",
       "Butt-Ups/1.jpg"
     ],
-    "id": "Butt-Ups"
+    "id": "Butt-Ups",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/butt-ups.gif"
   },
   {
     "name": "Butt Lift (Bridge)",
@@ -3015,7 +3038,8 @@
       "Cable_Hip_Adduction/0.jpg",
       "Cable_Hip_Adduction/1.jpg"
     ],
-    "id": "Cable_Hip_Adduction"
+    "id": "Cable_Hip_Adduction",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/adductors/cable-hip-adduction.gif"
   },
   {
     "name": "Cable Incline Pushdown",
@@ -3039,7 +3063,8 @@
       "Cable_Incline_Pushdown/0.jpg",
       "Cable_Incline_Pushdown/1.jpg"
     ],
-    "id": "Cable_Incline_Pushdown"
+    "id": "Cable_Incline_Pushdown",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/lats/cable-incline-pushdown.gif"
   },
   {
     "name": "Cable Incline Triceps Extension",
@@ -3063,7 +3088,8 @@
       "Cable_Incline_Triceps_Extension/0.jpg",
       "Cable_Incline_Triceps_Extension/1.jpg"
     ],
-    "id": "Cable_Incline_Triceps_Extension"
+    "id": "Cable_Incline_Triceps_Extension",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/triceps/cable-incline-triceps-extension.gif"
   },
   {
     "name": "Cable Internal Rotation",
@@ -3135,7 +3161,8 @@
       "Cable_Judo_Flip/0.jpg",
       "Cable_Judo_Flip/1.jpg"
     ],
-    "id": "Cable_Judo_Flip"
+    "id": "Cable_Judo_Flip",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/cable-judo-flip.gif"
   },
   {
     "name": "Cable Lying Triceps Extension",
@@ -3212,7 +3239,8 @@
       "Cable_Preacher_Curl/0.jpg",
       "Cable_Preacher_Curl/1.jpg"
     ],
-    "id": "Cable_Preacher_Curl"
+    "id": "Cable_Preacher_Curl",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/biceps/cable-preacher-curl.gif"
   },
   {
     "name": "Cable Rear Delt Fly",
@@ -3260,7 +3288,8 @@
       "Cable_Reverse_Crunch/0.jpg",
       "Cable_Reverse_Crunch/1.jpg"
     ],
-    "id": "Cable_Reverse_Crunch"
+    "id": "Cable_Reverse_Crunch",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/cable-reverse-crunch.gif"
   },
   {
     "name": "Cable Rope Overhead Triceps Extension",
@@ -3362,7 +3391,8 @@
       "Cable_Seated_Crunch/0.jpg",
       "Cable_Seated_Crunch/1.jpg"
     ],
-    "id": "Cable_Seated_Crunch"
+    "id": "Cable_Seated_Crunch",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/cable-seated-crunch.gif"
   },
   {
     "name": "Cable Seated Lateral Raise",
@@ -3416,7 +3446,8 @@
       "Cable_Shoulder_Press/0.jpg",
       "Cable_Shoulder_Press/1.jpg"
     ],
-    "id": "Cable_Shoulder_Press"
+    "id": "Cable_Shoulder_Press",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/delts/cable-shoulder-press.gif"
   },
   {
     "name": "Cable Shrugs",
@@ -3465,7 +3496,8 @@
       "Cable_Wrist_Curl/0.jpg",
       "Cable_Wrist_Curl/1.jpg"
     ],
-    "id": "Cable_Wrist_Curl"
+    "id": "Cable_Wrist_Curl",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/forearms/cable-wrist-curl.gif"
   },
   {
     "name": "Calf-Machine Shoulder Shrug",
@@ -3854,7 +3886,8 @@
       "Chair_Leg_Extended_Stretch/0.jpg",
       "Chair_Leg_Extended_Stretch/1.jpg"
     ],
-    "id": "Chair_Leg_Extended_Stretch"
+    "id": "Chair_Leg_Extended_Stretch",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/quads/chair-leg-extended-stretch.gif"
   },
   {
     "name": "Chair Lower Back Stretch",
@@ -3955,7 +3988,8 @@
       "Chest_And_Front_Of_Shoulder_Stretch/0.jpg",
       "Chest_And_Front_Of_Shoulder_Stretch/1.jpg"
     ],
-    "id": "Chest_And_Front_Of_Shoulder_Stretch"
+    "id": "Chest_And_Front_Of_Shoulder_Stretch",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/pectorals/chest-and-front-of-shoulder-stretch.gif"
   },
   {
     "name": "Chest Push from 3 point stance",
@@ -4135,7 +4169,8 @@
       "Chin-Up/0.jpg",
       "Chin-Up/1.jpg"
     ],
-    "id": "Chin-Up"
+    "id": "Chin-Up",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/lats/chin-up.gif"
   },
   {
     "name": "Chin To Chest Stretch",
@@ -4431,7 +4466,8 @@
       "Clock_Push-Up/0.jpg",
       "Clock_Push-Up/1.jpg"
     ],
-    "id": "Clock_Push-Up"
+    "id": "Clock_Push-Up",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/pectorals/clock-push-up.gif"
   },
   {
     "name": "Close-Grip Barbell Bench Press",
@@ -4668,7 +4704,8 @@
       "Cocoons/0.jpg",
       "Cocoons/1.jpg"
     ],
-    "id": "Cocoons"
+    "id": "Cocoons",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/cocoons.gif"
   },
   {
     "name": "Conan's Wheel",
@@ -4747,7 +4784,8 @@
       "Cross-Body_Crunch/0.jpg",
       "Cross-Body_Crunch/1.jpg"
     ],
-    "id": "Cross-Body_Crunch"
+    "id": "Cross-Body_Crunch",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/cross-body-crunch.gif"
   },
   {
     "name": "Cross Body Hammer Curl",
@@ -4875,7 +4913,8 @@
       "Crunch_-_Hands_Overhead/0.jpg",
       "Crunch_-_Hands_Overhead/1.jpg"
     ],
-    "id": "Crunch_-_Hands_Overhead"
+    "id": "Crunch_-_Hands_Overhead",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/crunch-hands-overhead.gif"
   },
   {
     "name": "Crunch - Legs On Exercise Ball",
@@ -5004,7 +5043,8 @@
       "Dead_Bug/0.jpg",
       "Dead_Bug/1.jpg"
     ],
-    "id": "Dead_Bug"
+    "id": "Dead_Bug",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/dead-bug.gif"
   },
   {
     "name": "Deadlift with Bands",
@@ -5145,7 +5185,8 @@
       "Decline_Crunch/0.jpg",
       "Decline_Crunch/1.jpg"
     ],
-    "id": "Decline_Crunch"
+    "id": "Decline_Crunch",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/decline-crunch.gif"
   },
   {
     "name": "Decline Dumbbell Bench Press",
@@ -5296,7 +5337,8 @@
       "Decline_Push-Up/0.jpg",
       "Decline_Push-Up/1.jpg"
     ],
-    "id": "Decline_Push-Up"
+    "id": "Decline_Push-Up",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/pectorals/decline-push-up.gif"
   },
   {
     "name": "Decline Reverse Crunch",
@@ -5804,7 +5846,8 @@
       "Dumbbell_Bench_Press/0.jpg",
       "Dumbbell_Bench_Press/1.jpg"
     ],
-    "id": "Dumbbell_Bench_Press"
+    "id": "Dumbbell_Bench_Press",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/pectorals/dumbbell-bench-press.gif"
   },
   {
     "name": "Dumbbell Bench Press with Neutral Grip",
@@ -5887,7 +5930,8 @@
       "Dumbbell_Clean/0.jpg",
       "Dumbbell_Clean/1.jpg"
     ],
-    "id": "Dumbbell_Clean"
+    "id": "Dumbbell_Clean",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/glutes/dumbbell-clean.gif"
   },
   {
     "name": "Dumbbell Floor Press",
@@ -5964,7 +6008,8 @@
       "Dumbbell_Incline_Row/0.jpg",
       "Dumbbell_Incline_Row/1.jpg"
     ],
-    "id": "Dumbbell_Incline_Row"
+    "id": "Dumbbell_Incline_Row",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/upper-back/dumbbell-incline-row.gif"
   },
   {
     "name": "Dumbbell Incline Shoulder Raise",
@@ -5990,7 +6035,8 @@
       "Dumbbell_Incline_Shoulder_Raise/0.jpg",
       "Dumbbell_Incline_Shoulder_Raise/1.jpg"
     ],
-    "id": "Dumbbell_Incline_Shoulder_Raise"
+    "id": "Dumbbell_Incline_Shoulder_Raise",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/serratus-anterior/dumbbell-incline-shoulder-raise.gif"
   },
   {
     "name": "Dumbbell Lunges",
@@ -6043,7 +6089,8 @@
       "Dumbbell_Lying_One-Arm_Rear_Lateral_Raise/0.jpg",
       "Dumbbell_Lying_One-Arm_Rear_Lateral_Raise/1.jpg"
     ],
-    "id": "Dumbbell_Lying_One-Arm_Rear_Lateral_Raise"
+    "id": "Dumbbell_Lying_One-Arm_Rear_Lateral_Raise",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/delts/dumbbell-lying-one-arm-rear-lateral-raise.gif"
   },
   {
     "name": "Dumbbell Lying Pronation",
@@ -6068,7 +6115,8 @@
       "Dumbbell_Lying_Pronation/0.jpg",
       "Dumbbell_Lying_Pronation/1.jpg"
     ],
-    "id": "Dumbbell_Lying_Pronation"
+    "id": "Dumbbell_Lying_Pronation",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/forearms/dumbbell-lying-pronation.gif"
   },
   {
     "name": "Dumbbell Lying Rear Lateral Raise",
@@ -6092,7 +6140,8 @@
       "Dumbbell_Lying_Rear_Lateral_Raise/0.jpg",
       "Dumbbell_Lying_Rear_Lateral_Raise/1.jpg"
     ],
-    "id": "Dumbbell_Lying_Rear_Lateral_Raise"
+    "id": "Dumbbell_Lying_Rear_Lateral_Raise",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/delts/dumbbell-lying-rear-lateral-raise.gif"
   },
   {
     "name": "Dumbbell Lying Supination",
@@ -6117,7 +6166,8 @@
       "Dumbbell_Lying_Supination/0.jpg",
       "Dumbbell_Lying_Supination/1.jpg"
     ],
-    "id": "Dumbbell_Lying_Supination"
+    "id": "Dumbbell_Lying_Supination",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/forearms/dumbbell-lying-supination.gif"
   },
   {
     "name": "Dumbbell One-Arm Shoulder Press",
@@ -6144,7 +6194,8 @@
       "Dumbbell_One-Arm_Shoulder_Press/0.jpg",
       "Dumbbell_One-Arm_Shoulder_Press/1.jpg"
     ],
-    "id": "Dumbbell_One-Arm_Shoulder_Press"
+    "id": "Dumbbell_One-Arm_Shoulder_Press",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/delts/dumbbell-one-arm-shoulder-press.gif"
   },
   {
     "name": "Dumbbell One-Arm Triceps Extension",
@@ -6196,7 +6247,8 @@
       "Dumbbell_One-Arm_Upright_Row/0.jpg",
       "Dumbbell_One-Arm_Upright_Row/1.jpg"
     ],
-    "id": "Dumbbell_One-Arm_Upright_Row"
+    "id": "Dumbbell_One-Arm_Upright_Row",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/delts/dumbbell-one-arm-upright-row.gif"
   },
   {
     "name": "Dumbbell Prone Incline Curl",
@@ -6221,7 +6273,8 @@
       "Dumbbell_Prone_Incline_Curl/0.jpg",
       "Dumbbell_Prone_Incline_Curl/1.jpg"
     ],
-    "id": "Dumbbell_Prone_Incline_Curl"
+    "id": "Dumbbell_Prone_Incline_Curl",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/biceps/dumbbell-prone-incline-curl.gif"
   },
   {
     "name": "Dumbbell Raise",
@@ -6246,7 +6299,8 @@
       "Dumbbell_Raise/0.jpg",
       "Dumbbell_Raise/1.jpg"
     ],
-    "id": "Dumbbell_Raise"
+    "id": "Dumbbell_Raise",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/delts/dumbbell-raise.gif"
   },
   {
     "name": "Dumbbell Rear Lunge",
@@ -6273,7 +6327,8 @@
       "Dumbbell_Rear_Lunge/0.jpg",
       "Dumbbell_Rear_Lunge/1.jpg"
     ],
-    "id": "Dumbbell_Rear_Lunge"
+    "id": "Dumbbell_Rear_Lunge",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/glutes/dumbbell-rear-lunge.gif"
   },
   {
     "name": "Dumbbell Scaption",
@@ -6349,7 +6404,8 @@
       "Dumbbell_Seated_One-Leg_Calf_Raise/0.jpg",
       "Dumbbell_Seated_One-Leg_Calf_Raise/1.jpg"
     ],
-    "id": "Dumbbell_Seated_One-Leg_Calf_Raise"
+    "id": "Dumbbell_Seated_One-Leg_Calf_Raise",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/calves/dumbbell-seated-one-leg-calf-raise.gif"
   },
   {
     "name": "Dumbbell Shoulder Press",
@@ -6399,7 +6455,8 @@
       "Dumbbell_Shrug/0.jpg",
       "Dumbbell_Shrug/1.jpg"
     ],
-    "id": "Dumbbell_Shrug"
+    "id": "Dumbbell_Shrug",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/traps/dumbbell-shrug.gif"
   },
   {
     "name": "Dumbbell Side Bend",
@@ -6422,7 +6479,8 @@
       "Dumbbell_Side_Bend/0.jpg",
       "Dumbbell_Side_Bend/1.jpg"
     ],
-    "id": "Dumbbell_Side_Bend"
+    "id": "Dumbbell_Side_Bend",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/dumbbell-side-bend.gif"
   },
   {
     "name": "Dumbbell Squat",
@@ -6451,7 +6509,8 @@
       "Dumbbell_Squat/0.jpg",
       "Dumbbell_Squat/1.jpg"
     ],
-    "id": "Dumbbell_Squat"
+    "id": "Dumbbell_Squat",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/glutes/dumbbell-squat.gif"
   },
   {
     "name": "Dumbbell Squat To A Bench",
@@ -6669,7 +6728,8 @@
       "Elbow_to_Knee/0.jpg",
       "Elbow_to_Knee/1.jpg"
     ],
-    "id": "Elbow_to_Knee"
+    "id": "Elbow_to_Knee",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/elbow-to-knee.gif"
   },
   {
     "name": "Elbows Back",
@@ -6968,7 +7028,8 @@
       "Farmers_Walk/0.jpg",
       "Farmers_Walk/1.jpg"
     ],
-    "id": "Farmers_Walk"
+    "id": "Farmers_Walk",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/quads/farmers-walk.gif"
   },
   {
     "name": "Fast Skipping",
@@ -7019,7 +7080,8 @@
       "Finger_Curls/0.jpg",
       "Finger_Curls/1.jpg"
     ],
-    "id": "Finger_Curls"
+    "id": "Finger_Curls",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/forearms/finger-curls.gif"
   },
   {
     "name": "Flat Bench Cable Flyes",
@@ -7220,7 +7282,8 @@
       "Flutter_Kicks/0.jpg",
       "Flutter_Kicks/1.jpg"
     ],
-    "id": "Flutter_Kicks"
+    "id": "Flutter_Kicks",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/glutes/flutter-kicks.gif"
   },
   {
     "name": "Foot-SMR",
@@ -7297,7 +7360,8 @@
       "Frankenstein_Squat/0.jpg",
       "Frankenstein_Squat/1.jpg"
     ],
-    "id": "Frankenstein_Squat"
+    "id": "Frankenstein_Squat",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/glutes/frankenstein-squat.gif"
   },
   {
     "name": "Freehand Jump Squat",
@@ -7790,7 +7854,8 @@
       "Glute_Ham_Raise/0.jpg",
       "Glute_Ham_Raise/1.jpg"
     ],
-    "id": "Glute_Ham_Raise"
+    "id": "Glute_Ham_Raise",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/hamstrings/glute-ham-raise.gif"
   },
   {
     "name": "Glute Kickback",
@@ -8091,7 +8156,8 @@
       "Hamstring_Stretch/0.jpg",
       "Hamstring_Stretch/1.jpg"
     ],
-    "id": "Hamstring_Stretch"
+    "id": "Hamstring_Stretch",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/hamstrings/hamstring-stretch.gif"
   },
   {
     "name": "Handstand Push-Ups",
@@ -8292,7 +8358,8 @@
       "Hanging_Leg_Raise/0.jpg",
       "Hanging_Leg_Raise/1.jpg"
     ],
-    "id": "Hanging_Leg_Raise"
+    "id": "Hanging_Leg_Raise",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/hanging-leg-raise.gif"
   },
   {
     "name": "Hanging Pike",
@@ -8316,7 +8383,8 @@
       "Hanging_Pike/0.jpg",
       "Hanging_Pike/1.jpg"
     ],
-    "id": "Hanging_Pike"
+    "id": "Hanging_Pike",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/hanging-pike.gif"
   },
   {
     "name": "Heaving Snatch Balance",
@@ -8692,7 +8760,8 @@
       "Inchworm/0.jpg",
       "Inchworm/1.jpg"
     ],
-    "id": "Inchworm"
+    "id": "Inchworm",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/inchworm.gif"
   },
   {
     "name": "Incline Barbell Triceps Extension",
@@ -9006,7 +9075,8 @@
       "Incline_Push-Up/0.jpg",
       "Incline_Push-Up/1.jpg"
     ],
-    "id": "Incline_Push-Up"
+    "id": "Incline_Push-Up",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/pectorals/incline-push-up.gif"
   },
   {
     "name": "Incline Push-Up Close-Grip",
@@ -9059,7 +9129,8 @@
       "Incline_Push-Up_Depth_Jump/0.jpg",
       "Incline_Push-Up_Depth_Jump/1.jpg"
     ],
-    "id": "Incline_Push-Up_Depth_Jump"
+    "id": "Incline_Push-Up_Depth_Jump",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/pectorals/incline-push-up-depth-jump.gif"
   },
   {
     "name": "Incline Push-Up Medium",
@@ -9185,7 +9256,8 @@
       "Intermediate_Hip_Flexor_and_Quad_Stretch/0.jpg",
       "Intermediate_Hip_Flexor_and_Quad_Stretch/1.jpg"
     ],
-    "id": "Intermediate_Hip_Flexor_and_Quad_Stretch"
+    "id": "Intermediate_Hip_Flexor_and_Quad_Stretch",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/quads/intermediate-hip-flexor-and-quad-stretch.gif"
   },
   {
     "name": "Internal Rotation with Band",
@@ -9235,7 +9307,8 @@
       "Inverted_Row/0.jpg",
       "Inverted_Row/1.jpg"
     ],
-    "id": "Inverted_Row"
+    "id": "Inverted_Row",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/upper-back/inverted-row.gif"
   },
   {
     "name": "Inverted Row with Straps",
@@ -9261,7 +9334,8 @@
       "Inverted_Row_with_Straps/0.jpg",
       "Inverted_Row_with_Straps/1.jpg"
     ],
-    "id": "Inverted_Row_with_Straps"
+    "id": "Inverted_Row_with_Straps",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/upper-back/inverted-row-with-straps.gif"
   },
   {
     "name": "Iron Cross",
@@ -9410,7 +9484,8 @@
       "Isometric_Wipers/0.jpg",
       "Isometric_Wipers/1.jpg"
     ],
-    "id": "Isometric_Wipers"
+    "id": "Isometric_Wipers",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/pectorals/isometric-wipers.gif"
   },
   {
     "name": "JM Press",
@@ -9460,7 +9535,8 @@
       "Jackknife_Sit-Up/0.jpg",
       "Jackknife_Sit-Up/1.jpg"
     ],
-    "id": "Jackknife_Sit-Up"
+    "id": "Jackknife_Sit-Up",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/jackknife-sit-up.gif"
   },
   {
     "name": "Janda Sit-Up",
@@ -9483,7 +9559,8 @@
       "Janda_Sit-Up/0.jpg",
       "Janda_Sit-Up/1.jpg"
     ],
-    "id": "Janda_Sit-Up"
+    "id": "Janda_Sit-Up",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/janda-sit-up.gif"
   },
   {
     "name": "Jefferson Squats",
@@ -9648,7 +9725,8 @@
       "Kettlebell_Arnold_Press/0.jpg",
       "Kettlebell_Arnold_Press/1.jpg"
     ],
-    "id": "Kettlebell_Arnold_Press"
+    "id": "Kettlebell_Arnold_Press",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/delts/kettlebell-arnold-press.gif"
   },
   {
     "name": "Kettlebell Dead Clean",
@@ -9700,7 +9778,8 @@
       "Kettlebell_Figure_8/0.jpg",
       "Kettlebell_Figure_8/1.jpg"
     ],
-    "id": "Kettlebell_Figure_8"
+    "id": "Kettlebell_Figure_8",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/kettlebell-figure-8.gif"
   },
   {
     "id": "Kettlebell_Halo",
@@ -9781,7 +9860,8 @@
       "Kettlebell_Hang_Clean/0.jpg",
       "Kettlebell_Hang_Clean/1.jpg"
     ],
-    "id": "Kettlebell_Hang_Clean"
+    "id": "Kettlebell_Hang_Clean",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/hamstrings/kettlebell-hang-clean.gif"
   },
   {
     "name": "Kettlebell One-Legged Deadlift",
@@ -9908,7 +9988,8 @@
       "Kettlebell_Pistol_Squat/0.jpg",
       "Kettlebell_Pistol_Squat/1.jpg"
     ],
-    "id": "Kettlebell_Pistol_Squat"
+    "id": "Kettlebell_Pistol_Squat",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/glutes/kettlebell-pistol-squat.gif"
   },
   {
     "name": "Kettlebell Seated Press",
@@ -9932,7 +10013,8 @@
       "Kettlebell_Seated_Press/0.jpg",
       "Kettlebell_Seated_Press/1.jpg"
     ],
-    "id": "Kettlebell_Seated_Press"
+    "id": "Kettlebell_Seated_Press",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/delts/kettlebell-seated-press.gif"
   },
   {
     "name": "Kettlebell Seesaw Press",
@@ -9956,7 +10038,8 @@
       "Kettlebell_Seesaw_Press/0.jpg",
       "Kettlebell_Seesaw_Press/1.jpg"
     ],
-    "id": "Kettlebell_Seesaw_Press"
+    "id": "Kettlebell_Seesaw_Press",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/delts/kettlebell-seesaw-press.gif"
   },
   {
     "name": "Kettlebell Sumo High Pull",
@@ -9983,7 +10066,8 @@
       "Kettlebell_Sumo_High_Pull/0.jpg",
       "Kettlebell_Sumo_High_Pull/1.jpg"
     ],
-    "id": "Kettlebell_Sumo_High_Pull"
+    "id": "Kettlebell_Sumo_High_Pull",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/traps/kettlebell-sumo-high-pull.gif"
   },
   {
     "name": "Kettlebell Thruster",
@@ -10009,7 +10093,8 @@
       "Kettlebell_Thruster/0.jpg",
       "Kettlebell_Thruster/1.jpg"
     ],
-    "id": "Kettlebell_Thruster"
+    "id": "Kettlebell_Thruster",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/delts/kettlebell-thruster.gif"
   },
   {
     "name": "Kettlebell Turkish Get-Up (Lunge style)",
@@ -10064,7 +10149,8 @@
       "Kettlebell_Turkish_Get-Up_Squat_style/0.jpg",
       "Kettlebell_Turkish_Get-Up_Squat_style/1.jpg"
     ],
-    "id": "Kettlebell_Turkish_Get-Up_Squat_style"
+    "id": "Kettlebell_Turkish_Get-Up_Squat_style",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/glutes/kettlebell-turkish-get-up-squat-style.gif"
   },
   {
     "name": "Kettlebell Windmill",
@@ -10091,7 +10177,8 @@
       "Kettlebell_Windmill/0.jpg",
       "Kettlebell_Windmill/1.jpg"
     ],
-    "id": "Kettlebell_Windmill"
+    "id": "Kettlebell_Windmill",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/kettlebell-windmill.gif"
   },
   {
     "name": "Kipping Muscle Up",
@@ -10123,7 +10210,8 @@
       "Kipping_Muscle_Up/0.jpg",
       "Kipping_Muscle_Up/1.jpg"
     ],
-    "id": "Kipping_Muscle_Up"
+    "id": "Kipping_Muscle_Up",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/lats/kipping-muscle-up.gif"
   },
   {
     "name": "Knee Across The Body",
@@ -10399,7 +10487,8 @@
       "Kneeling_Jump_Squat/0.jpg",
       "Kneeling_Jump_Squat/1.jpg"
     ],
-    "id": "Kneeling_Jump_Squat"
+    "id": "Kneeling_Jump_Squat",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/glutes/kneeling-jump-squat.gif"
   },
   {
     "name": "Kneeling Single-Arm High Pulley Row",
@@ -10690,7 +10779,8 @@
       "Leg-Up_Hamstring_Stretch/0.jpg",
       "Leg-Up_Hamstring_Stretch/1.jpg"
     ],
-    "id": "Leg-Up_Hamstring_Stretch"
+    "id": "Leg-Up_Hamstring_Stretch",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/hamstrings/leg-up-hamstring-stretch.gif"
   },
   {
     "name": "Leg Extensions",
@@ -11270,7 +11360,8 @@
       "Lower_Back_Curl/0.jpg",
       "Lower_Back_Curl/1.jpg"
     ],
-    "id": "Lower_Back_Curl"
+    "id": "Lower_Back_Curl",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/spine/lower-back-curl.gif"
   },
   {
     "name": "Lunge Pass Through",
@@ -11991,7 +12082,8 @@
       "Medicine_Ball_Chest_Pass/0.jpg",
       "Medicine_Ball_Chest_Pass/1.jpg"
     ],
-    "id": "Medicine_Ball_Chest_Pass"
+    "id": "Medicine_Ball_Chest_Pass",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/pectorals/medicine-ball-chest-pass.gif"
   },
   {
     "name": "Medicine Ball Full Twist",
@@ -12139,7 +12231,8 @@
       "Monster_Walk/0.jpg",
       "Monster_Walk/1.jpg"
     ],
-    "id": "Monster_Walk"
+    "id": "Monster_Walk",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/glutes/monster-walk.gif"
   },
   {
     "name": "Mountain Climbers",
@@ -12248,7 +12341,8 @@
       "Muscle_Up/0.jpg",
       "Muscle_Up/1.jpg"
     ],
-    "id": "Muscle_Up"
+    "id": "Muscle_Up",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/lats/muscle-up.gif"
   },
   {
     "name": "Narrow Stance Hack Squats",
@@ -13159,7 +13253,8 @@
       "One_Arm_Against_Wall/0.jpg",
       "One_Arm_Against_Wall/1.jpg"
     ],
-    "id": "One_Arm_Against_Wall"
+    "id": "One_Arm_Against_Wall",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/lats/one-arm-against-wall.gif"
   },
   {
     "name": "One Arm Chin-Up",
@@ -13189,7 +13284,8 @@
       "One_Arm_Chin-Up/0.jpg",
       "One_Arm_Chin-Up/1.jpg"
     ],
-    "id": "One_Arm_Chin-Up"
+    "id": "One_Arm_Chin-Up",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/lats/one-arm-chin-up.gif"
   },
   {
     "name": "One Arm Dumbbell Bench Press",
@@ -13507,7 +13603,8 @@
       "Otis-Up/0.jpg",
       "Otis-Up/1.jpg"
     ],
-    "id": "Otis-Up"
+    "id": "Otis-Up",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/otis-up.gif"
   },
   {
     "name": "Overhead Cable Curl",
@@ -13875,7 +13972,8 @@
       "Pelvic_Tilt_Into_Bridge/0.jpg",
       "Pelvic_Tilt_Into_Bridge/1.jpg"
     ],
-    "id": "Pelvic_Tilt_Into_Bridge"
+    "id": "Pelvic_Tilt_Into_Bridge",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/glutes/pelvic-tilt-into-bridge.gif"
   },
   {
     "name": "Peroneals-SMR",
@@ -13917,7 +14015,8 @@
       "Peroneals_Stretch/0.jpg",
       "Peroneals_Stretch/1.jpg"
     ],
-    "id": "Peroneals_Stretch"
+    "id": "Peroneals_Stretch",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/calves/peroneals-stretch.gif"
   },
   {
     "name": "Physioball Hip Bridge",
@@ -14169,7 +14268,8 @@
       "Plyo_Push-up/0.jpg",
       "Plyo_Push-up/1.jpg"
     ],
-    "id": "Plyo_Push-up"
+    "id": "Plyo_Push-up",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/pectorals/plyo-push-up.gif"
   },
   {
     "name": "Posterior Tibialis Stretch",
@@ -14190,7 +14290,8 @@
       "Posterior_Tibialis_Stretch/0.jpg",
       "Posterior_Tibialis_Stretch/1.jpg"
     ],
-    "id": "Posterior_Tibialis_Stretch"
+    "id": "Posterior_Tibialis_Stretch",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/calves/posterior-tibialis-stretch.gif"
   },
   {
     "name": "Power Clean",
@@ -14243,7 +14344,8 @@
       "Power_Clean/0.jpg",
       "Power_Clean/1.jpg"
     ],
-    "id": "Power_Clean"
+    "id": "Power_Clean",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/hamstrings/power-clean.gif"
   },
   {
     "name": "Power Clean from Blocks",
@@ -14779,7 +14881,8 @@
       "Push_Up_to_Side_Plank/0.jpg",
       "Push_Up_to_Side_Plank/1.jpg"
     ],
-    "id": "Push_Up_to_Side_Plank"
+    "id": "Push_Up_to_Side_Plank",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/push-up-to-side-plank.gif"
   },
   {
     "name": "Pushups",
@@ -15329,7 +15432,8 @@
       "Reverse_Crunch/0.jpg",
       "Reverse_Crunch/1.jpg"
     ],
-    "id": "Reverse_Crunch"
+    "id": "Reverse_Crunch",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/reverse-crunch.gif"
   },
   {
     "name": "Reverse Flyes",
@@ -15641,7 +15745,8 @@
       "Ring_Dips/0.jpg",
       "Ring_Dips/1.jpg"
     ],
-    "id": "Ring_Dips"
+    "id": "Ring_Dips",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/triceps/ring-dips.gif"
   },
   {
     "name": "Rocket Jump",
@@ -15806,7 +15911,8 @@
       "Rope_Climb/0.jpg",
       "Rope_Climb/1.jpg"
     ],
-    "id": "Rope_Climb"
+    "id": "Rope_Climb",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/upper-back/rope-climb.gif"
   },
   {
     "name": "Rope Crunch",
@@ -15955,7 +16061,8 @@
       "Runners_Stretch/0.jpg",
       "Runners_Stretch/1.jpg"
     ],
-    "id": "Runners_Stretch"
+    "id": "Runners_Stretch",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/hamstrings/runners-stretch.gif"
   },
   {
     "name": "Running, Treadmill",
@@ -16006,7 +16113,8 @@
       "Russian_Twist/0.jpg",
       "Russian_Twist/1.jpg"
     ],
-    "id": "Russian_Twist"
+    "id": "Russian_Twist",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/russian-twist.gif"
   },
   {
     "name": "Sandbag Load",
@@ -16065,7 +16173,8 @@
       "Scapular_Pull-Up/0.jpg",
       "Scapular_Pull-Up/1.jpg"
     ],
-    "id": "Scapular_Pull-Up"
+    "id": "Scapular_Pull-Up",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/traps/scapular-pull-up.gif"
   },
   {
     "name": "Scissor Kick",
@@ -17171,7 +17280,8 @@
       "Side-Lying_Floor_Stretch/0.jpg",
       "Side-Lying_Floor_Stretch/1.jpg"
     ],
-    "id": "Side-Lying_Floor_Stretch"
+    "id": "Side-Lying_Floor_Stretch",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/lats/side-lying-floor-stretch.gif"
   },
   {
     "name": "Side Bridge",
@@ -17537,7 +17647,8 @@
       "Single-Arm_Push-Up/0.jpg",
       "Single-Arm_Push-Up/1.jpg"
     ],
-    "id": "Single-Arm_Push-Up"
+    "id": "Single-Arm_Push-Up",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/pectorals/single-arm-push-up.gif"
   },
   {
     "name": "Single-Cone Sprint Drill",
@@ -18566,7 +18677,8 @@
       "Smith_Single-Leg_Split_Squat/0.jpg",
       "Smith_Single-Leg_Split_Squat/1.jpg"
     ],
-    "id": "Smith_Single-Leg_Split_Squat"
+    "id": "Smith_Single-Leg_Split_Squat",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/quads/smith-single-leg-split-squat.gif"
   },
   {
     "name": "Snatch",
@@ -18687,7 +18799,8 @@
       "Snatch_Pull/0.jpg",
       "Snatch_Pull/1.jpg"
     ],
-    "id": "Snatch_Pull"
+    "id": "Snatch_Pull",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/quads/snatch-pull.gif"
   },
   {
     "name": "Snatch Shrug",
@@ -18851,7 +18964,8 @@
       "Spell_Caster/0.jpg",
       "Spell_Caster/1.jpg"
     ],
-    "id": "Spell_Caster"
+    "id": "Spell_Caster",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/spell-caster.gif"
   },
   {
     "name": "Spider Crawl",
@@ -19106,7 +19220,8 @@
       "Split_Squats/0.jpg",
       "Split_Squats/1.jpg"
     ],
-    "id": "Split_Squats"
+    "id": "Split_Squats",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/quads/split-squats.gif"
   },
   {
     "name": "Squat Jerk",
@@ -19134,7 +19249,8 @@
       "Squat_Jerk/0.jpg",
       "Squat_Jerk/1.jpg"
     ],
-    "id": "Squat_Jerk"
+    "id": "Squat_Jerk",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/quads/squat-jerk.gif"
   },
   {
     "name": "Squat with Bands",
@@ -19947,7 +20063,8 @@
       "Standing_Lateral_Stretch/0.jpg",
       "Standing_Lateral_Stretch/1.jpg"
     ],
-    "id": "Standing_Lateral_Stretch"
+    "id": "Standing_Lateral_Stretch",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/lats/standing-lateral-stretch.gif"
   },
   {
     "name": "Standing Leg Curl",
@@ -20310,7 +20427,8 @@
       "Standing_Pelvic_Tilt/0.jpg",
       "Standing_Pelvic_Tilt/1.jpg"
     ],
-    "id": "Standing_Pelvic_Tilt"
+    "id": "Standing_Pelvic_Tilt",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/spine/standing-pelvic-tilt.gif"
   },
   {
     "name": "Standing Rope Crunch",
@@ -20994,7 +21112,8 @@
       "Suspended_Push-Up/0.jpg",
       "Suspended_Push-Up/1.jpg"
     ],
-    "id": "Suspended_Push-Up"
+    "id": "Suspended_Push-Up",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/pectorals/suspended-push-up.gif"
   },
   {
     "name": "Suspended Reverse Crunch",
@@ -21017,7 +21136,8 @@
       "Suspended_Reverse_Crunch/0.jpg",
       "Suspended_Reverse_Crunch/1.jpg"
     ],
-    "id": "Suspended_Reverse_Crunch"
+    "id": "Suspended_Reverse_Crunch",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/suspended-reverse-crunch.gif"
   },
   {
     "name": "Suspended Row",
@@ -21042,7 +21162,8 @@
       "Suspended_Row/0.jpg",
       "Suspended_Row/1.jpg"
     ],
-    "id": "Suspended_Row"
+    "id": "Suspended_Row",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/upper-back/suspended-row.gif"
   },
   {
     "name": "Suspended Split Squat",
@@ -21071,7 +21192,8 @@
       "Suspended_Split_Squat/0.jpg",
       "Suspended_Split_Squat/1.jpg"
     ],
-    "id": "Suspended_Split_Squat"
+    "id": "Suspended_Split_Squat",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/quads/suspended-split-squat.gif"
   },
   {
     "name": "Svend Press",
@@ -21259,7 +21381,8 @@
       "Tire_Flip/0.jpg",
       "Tire_Flip/1.jpg"
     ],
-    "id": "Tire_Flip"
+    "id": "Tire_Flip",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/glutes/tire-flip.gif"
   },
   {
     "name": "Toe Touchers",
@@ -21356,7 +21479,8 @@
       "Trap_Bar_Deadlift/0.jpg",
       "Trap_Bar_Deadlift/1.jpg"
     ],
-    "id": "Trap_Bar_Deadlift"
+    "id": "Trap_Bar_Deadlift",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/glutes/trap-bar-deadlift.gif"
   },
   {
     "name": "Tricep Dumbbell Kickback",
@@ -21518,7 +21642,8 @@
       "Triceps_Stretch/0.jpg",
       "Triceps_Stretch/1.jpg"
     ],
-    "id": "Triceps_Stretch"
+    "id": "Triceps_Stretch",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/triceps/triceps-stretch.gif"
   },
   {
     "name": "Tuck Crunch",
@@ -21543,7 +21668,8 @@
       "Tuck_Crunch/0.jpg",
       "Tuck_Crunch/1.jpg"
     ],
-    "id": "Tuck_Crunch"
+    "id": "Tuck_Crunch",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/tuck-crunch.gif"
   },
   {
     "name": "Two-Arm Dumbbell Preacher Curl",
@@ -21740,7 +21866,8 @@
       "Upper_Back_Stretch/0.jpg",
       "Upper_Back_Stretch/1.jpg"
     ],
-    "id": "Upper_Back_Stretch"
+    "id": "Upper_Back_Stretch",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/upper-back/upper-back-stretch.gif"
   },
   {
     "name": "Upright Barbell Row",
@@ -22028,7 +22155,8 @@
       "Weighted_Bench_Dip/0.jpg",
       "Weighted_Bench_Dip/1.jpg"
     ],
-    "id": "Weighted_Bench_Dip"
+    "id": "Weighted_Bench_Dip",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/triceps/weighted-bench-dip.gif"
   },
   {
     "name": "Weighted Crunches",
@@ -22133,7 +22261,8 @@
       "Weighted_Sissy_Squat/0.jpg",
       "Weighted_Sissy_Squat/1.jpg"
     ],
-    "id": "Weighted_Sissy_Squat"
+    "id": "Weighted_Sissy_Squat",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/quads/weighted-sissy-squat.gif"
   },
   {
     "name": "Weighted Sit-Ups - With Bands",
@@ -22184,7 +22313,8 @@
       "Weighted_Squat/0.jpg",
       "Weighted_Squat/1.jpg"
     ],
-    "id": "Weighted_Squat"
+    "id": "Weighted_Squat",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/glutes/weighted-squat.gif"
   },
   {
     "name": "Wide-Grip Barbell Bench Press",
@@ -22350,7 +22480,8 @@
       "Wide-Grip_Rear_Pull-Up/0.jpg",
       "Wide-Grip_Rear_Pull-Up/1.jpg"
     ],
-    "id": "Wide-Grip_Rear_Pull-Up"
+    "id": "Wide-Grip_Rear_Pull-Up",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/lats/wide-grip-rear-pull-up.gif"
   },
   {
     "name": "Wide-Grip Standing Barbell Curl",
@@ -22452,7 +22583,8 @@
       "Wind_Sprints/0.jpg",
       "Wind_Sprints/1.jpg"
     ],
-    "id": "Wind_Sprints"
+    "id": "Wind_Sprints",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/abs/wind-sprints.gif"
   },
   {
     "name": "Windmills",
@@ -22526,7 +22658,8 @@
       "Wrist_Circles/0.jpg",
       "Wrist_Circles/1.jpg"
     ],
-    "id": "Wrist_Circles"
+    "id": "Wrist_Circles",
+    "gifUrl": "https://cdn.jsdelivr.net/gh/JahelCuadrado/ExerciseGymGifsDB@v1.1.0/forearms/wrist-circles.gif"
   },
   {
     "name": "Wrist Roller",

@@ -4,6 +4,7 @@ import type {
   Me,
   ProgressEntry,
   Role,
+  SetRecord,
 } from '../shared/types'
 import { POINTS } from '../shared/config'
 import { dietSchema } from './diet'
@@ -43,7 +44,10 @@ const schema = [
     logged_at INTEGER NOT NULL,
     bodyweight_kg REAL,
     workout TEXT NOT NULL DEFAULT '',
-    note TEXT NOT NULL DEFAULT ''
+    note TEXT NOT NULL DEFAULT '',
+    weight_kg REAL,
+    reps INTEGER,
+    exercise_id TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS progress_member ON progress(member_id, logged_at DESC)`,
   ...dietSchema,
@@ -51,12 +55,27 @@ const schema = [
 
 const ready = new WeakMap<D1Database, Promise<void>>()
 
+/**
+ * Local databases created before sets were tracked need these columns. Every
+ * statement is a no-op on a fresh table (or an index that already exists), so
+ * a failure here only means that part was already applied.
+ */
+const upgrades = [
+  'ALTER TABLE progress ADD COLUMN weight_kg REAL',
+  'ALTER TABLE progress ADD COLUMN reps INTEGER',
+  'ALTER TABLE progress ADD COLUMN exercise_id TEXT',
+  'CREATE INDEX IF NOT EXISTS progress_member_exercise ON progress(member_id, exercise_id)',
+]
+
 export function ensureSchema(db: D1Database): Promise<void> {
   let pending = ready.get(db)
   if (!pending) {
     pending = db
       .batch(schema.map((sql) => db.prepare(sql)))
-      .then(() => undefined)
+      .then(async () => {
+        for (const sql of upgrades)
+          await db.prepare(sql).run().catch(() => undefined)
+      })
       .catch((error) => {
         ready.delete(db)
         throw error
@@ -368,6 +387,9 @@ type ProgressRaw = {
   bodyweight_kg: number | null
   workout: string
   note: string
+  weight_kg: number | null
+  reps: number | null
+  exercise_id: string | null
 }
 
 export async function memberProgress(
@@ -377,7 +399,8 @@ export async function memberProgress(
 ): Promise<ProgressEntry[]> {
   const rows = await db
     .prepare(
-      'SELECT id, logged_at, bodyweight_kg, workout, note FROM progress WHERE member_id = ? ORDER BY logged_at DESC LIMIT ?',
+      `SELECT id, logged_at, bodyweight_kg, workout, note, weight_kg, reps, exercise_id
+       FROM progress WHERE member_id = ? ORDER BY logged_at DESC LIMIT ?`,
     )
     .bind(id, limit)
     .all<ProgressRaw>()
@@ -387,7 +410,45 @@ export async function memberProgress(
     bodyweightKg: row.bodyweight_kg,
     workout: row.workout,
     note: row.note,
+    weightKg: row.weight_kg,
+    reps: row.reps,
+    exerciseId: row.exercise_id,
   }))
+}
+
+/** Epley estimate: the number the overload logger compares sets by. */
+export const estimatedMax = (weightKg: number, reps: number) =>
+  Math.round(weightKg * (1 + reps / 30) * 10) / 10
+
+export async function bestSet(
+  db: D1Database,
+  memberId: string,
+  exerciseId: string,
+): Promise<{ best: SetRecord | null; count: number }> {
+  const rows = await db
+    .prepare(
+      `SELECT weight_kg, reps, logged_at FROM progress
+       WHERE member_id = ? AND exercise_id = ? AND weight_kg IS NOT NULL AND reps IS NOT NULL
+       ORDER BY logged_at DESC LIMIT 500`,
+    )
+    .bind(memberId, exerciseId)
+    .all<{ weight_kg: number; reps: number; logged_at: number }>()
+  let best: SetRecord | null = null
+  for (const row of rows.results) {
+    const e1rm = estimatedMax(row.weight_kg, row.reps)
+    if (
+      !best ||
+      e1rm > best.e1rm ||
+      (e1rm === best.e1rm && row.weight_kg > best.weightKg)
+    )
+      best = {
+        weightKg: row.weight_kg,
+        reps: row.reps,
+        e1rm,
+        at: row.logged_at,
+      }
+  }
+  return { best, count: rows.results.length }
 }
 
 /** Demo rows only ever exist on a loopback preview, never on a hosted origin. */

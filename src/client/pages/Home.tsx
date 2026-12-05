@@ -1,4 +1,11 @@
 import { useEffect, useState } from 'react'
+import {
+  ArrowRight,
+  ArrowUpRight,
+  ClipboardList,
+  ScanLine,
+  TrendingUp,
+} from 'lucide-react'
 import { GYM } from '../../shared/config'
 import type { PublicSummary } from '../../shared/types'
 import { Link, api, useApp } from '../core'
@@ -22,7 +29,7 @@ export function HomePage() {
           if (live) setFailed(true)
         })
     load()
-    const timer = window.setInterval(load, 20000)
+    const timer = window.setInterval(load, 45000)
     return () => {
       live = false
       window.clearInterval(timer)
@@ -31,72 +38,85 @@ export function HomePage() {
 
   const inside = summary?.occupancy ?? 0
   const fill = Math.min(100, Math.round((inside / GYM.capacity) * 100))
+  const crowd =
+    inside >= GYM.capacity * 0.85
+      ? { key: 'peak', label: 'Peak hours' }
+      : inside >= GYM.capacity * 0.45
+        ? { key: 'moderate', label: 'Moderate' }
+        : { key: 'calm', label: 'Not crowded' }
 
   return (
     <main>
       <section className="wrap hero">
         <div className="hero-copy">
           <span className="eyebrow">
-            {GYM.city} · Members gym · {GYM.openHours}
+            {GYM.city} · Open {GYM.openHours}
           </span>
           <h1 className="display">
-            Train.
+            Floor status.
             <br />
-            Track.
-            <br />
-            <span className="accent">Rank.</span>
+            <span className="accent">1RM progression.</span>
           </h1>
           <p className="lede">{GYM.blurb}</p>
           <div className="actions">
             <Link href="/library" className="btn">
-              Browse 876 exercises
+              Movement library
+              <ArrowRight size={16} strokeWidth={1.5} aria-hidden="true" />
             </Link>
             <Link href={me ? '/me' : '/leaderboard'} className="btn ghost">
-              {me ? 'My gym' : 'See the board'}
+              {me ? 'Training log' : 'Active roster'}
+              <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden="true" />
             </Link>
           </div>
           {session?.mode === 'local' && (
             <p className="notice">
-              Local preview: you are signed in as the demo owner, so the admin
-              area is open.
+              Local preview: signed in as the demo owner, so the member desk is
+              open.
             </p>
           )}
         </div>
 
-        <aside className="live-card">
-          <span className="eyebrow">On the floor now</span>
-          <div className="live-number">
-            {failed ? '–' : inside}
-            <span>/{GYM.capacity}</span>
+        <aside className="hero-shot">
+          <img
+            src="/images/floor.jpg"
+            alt="Loaded barbell with iron plates on the gym floor"
+          />
+          <div className="hero-overlay">
+            <span className="eyebrow">Floor occupancy</span>
+            <div className="live-number">
+              {failed ? '–' : inside}
+              <span>/{GYM.capacity}</span>
+            </div>
+            <span className={`crowd-badge ${crowd.key}`}>
+              {failed ? 'Live count unavailable' : crowd.label}
+            </span>
+            <div className="bar" aria-hidden="true">
+              <span style={{ width: `${failed ? 0 : fill}%` }} />
+            </div>
+            <dl className="mini-stats">
+              <div>
+                <dt>Members</dt>
+                <dd>{summary?.members ?? '–'}</dd>
+              </div>
+              <div>
+                <dt>Sessions / week</dt>
+                <dd>{summary?.sessionsWeek ?? '–'}</dd>
+              </div>
+              <div>
+                <dt>Movements</dt>
+                <dd>876</dd>
+              </div>
+            </dl>
           </div>
-          <div className="bar" aria-hidden="true">
-            <span style={{ width: `${failed ? 0 : fill}%` }} />
-          </div>
-          <p className="muted small">
-            Live from door check-ins. Updates every 20 seconds.
-          </p>
-          <dl className="mini-stats">
-            <div>
-              <dt>Members</dt>
-              <dd>{summary?.members ?? '–'}</dd>
-            </div>
-            <div>
-              <dt>Sessions / week</dt>
-              <dd>{summary?.sessionsWeek ?? '–'}</dd>
-            </div>
-            <div>
-              <dt>Exercises</dt>
-              <dd>876</dd>
-            </div>
-          </dl>
         </aside>
       </section>
 
       <section className="wrap section">
         <div className="section-head">
-          <h2>This month's board</h2>
+          <h2>Roster standings</h2>
           <Link href="/leaderboard" className="link">
-            Full leaderboard →
+            Active roster
+            <ArrowUpRight size={14} strokeWidth={1.5} aria-hidden="true" />
           </Link>
         </div>
         {summary?.leaderboard.length ? (
@@ -117,26 +137,57 @@ export function HomePage() {
           </ol>
         ) : (
           <p className="empty">
-            No sessions logged yet this month. Check in at the door to start the
-            board.
+            No sessions logged yet this month. Check in at the door to open the
+            roster.
           </p>
         )}
       </section>
 
       <section className="wrap section">
+        <div className="iron-band">
+          <img
+            src="/images/grip.jpg"
+            alt="Chalked hands gripping a knurled barbell"
+          />
+          <div className="iron-band-copy">
+            <span className="eyebrow">Every set on record</span>
+            <h2>
+              Log the set.
+              <br />
+              Keep the record.
+            </h2>
+            <p>
+              Weight, reps and estimated 1RM for every movement. Your best set
+              stays on the exercise page and a new record flags gold.
+            </p>
+            <Link href="/library" className="btn ghost">
+              Open the movement library
+              <ArrowRight size={16} strokeWidth={1.5} aria-hidden="true" />
+            </Link>
+          </div>
+        </div>
+      </section>
+
+      <section className="wrap section">
         <div className="section-head">
-          <h2>How the floor works</h2>
+          <h2>How the floor runs</h2>
         </div>
         <div className="steps">
           <article className="card">
+            <span className="step-icon">
+              <ScanLine size={18} strokeWidth={1.5} aria-hidden="true" />
+            </span>
             <span className="step-num">01</span>
             <h3>Scan in</h3>
             <p>
-              The tablet at the door records your check-in, so the live count is
-              real rather than guessed.
+              The tablet at the door records the check-in, so the live count is
+              measured rather than guessed.
             </p>
           </article>
           <article className="card">
+            <span className="step-icon">
+              <ClipboardList size={18} strokeWidth={1.5} aria-hidden="true" />
+            </span>
             <span className="step-num">02</span>
             <h3>Log the work</h3>
             <p>
@@ -145,11 +196,14 @@ export function HomePage() {
             </p>
           </article>
           <article className="card">
+            <span className="step-icon">
+              <TrendingUp size={18} strokeWidth={1.5} aria-hidden="true" />
+            </span>
             <span className="step-num">03</span>
-            <h3>Climb</h3>
+            <h3>Track 1RM</h3>
             <p>
-              Visits and logs score the board. Nothing else about you is public:
-              only your nickname and points.
+              Best set and estimated max per movement. New records are flagged
+              gold on your log.
             </p>
           </article>
         </div>

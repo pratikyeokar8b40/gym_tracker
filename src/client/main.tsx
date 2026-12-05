@@ -1,15 +1,20 @@
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { Me, ProgressEntry, Session } from '../shared/types'
-import { GYM, THEMES, type Theme } from '../shared/config'
 import {
-  AppContext,
-  Link,
-  api,
-  usePath,
-  useTheme,
-  type AppState,
-} from './core'
+  Apple,
+  ArrowUpRight,
+  Dumbbell,
+  Home,
+  LogIn,
+  LogOut,
+  Mail,
+  Phone,
+  Trophy,
+  UserRound,
+} from 'lucide-react'
+import type { Me, ProgressEntry, Session } from '../shared/types'
+import { GYM } from '../shared/config'
+import { AppContext, Link, api, usePath, type AppState } from './core'
 import { HomePage } from './pages/Home'
 import { LibraryPage } from './pages/Library'
 import { ExercisePage } from './pages/Exercise'
@@ -17,43 +22,44 @@ import { LeaderboardPage } from './pages/Leaderboard'
 import { MePage } from './pages/Me'
 import { AdminPage } from './pages/Admin'
 import { DietPage } from './pages/Diet'
+import { LoginPage } from './pages/Login'
+import { AuthCallbackPage } from './pages/AuthCallback'
+import { signOutNow, startNativeAuth, watchAuth } from './supabase'
 import './style.css'
+import './mobile.css'
 
 const NAV = [
-  { href: '/', label: 'Home' },
-  { href: '/library', label: 'Exercises' },
-  { href: '/leaderboard', label: 'Board' },
-  { href: '/diet', label: 'Diet' },
-  { href: '/me', label: 'My gym' },
+  { href: '/', label: 'Floor', icon: Home },
+  { href: '/library', label: 'Movements', icon: Dumbbell },
+  { href: '/leaderboard', label: 'Roster', icon: Trophy },
+  { href: '/diet', label: 'Nutrition', icon: Apple },
+  { href: '/me', label: 'My log', icon: UserRound },
 ]
 
-function ThemeSwitch({
-  theme,
-  setTheme,
-}: {
-  theme: Theme
-  setTheme: (theme: Theme) => void
-}) {
+function MobileNav({ path }: { path: string }) {
   return (
-    <div className="theme-switch" role="group" aria-label="Theme">
-      {THEMES.map((name) => (
-        <button
-          key={name}
-          type="button"
-          className={name === theme ? 'swatch on' : 'swatch'}
-          data-swatch={name}
-          aria-pressed={name === theme}
-          onClick={() => setTheme(name)}
-        >
-          {name}
-        </button>
-      ))}
-    </div>
+    <nav className="tabbar" aria-label="Sections">
+      {NAV.map((item) => {
+        const Icon = item.icon
+        const on =
+          path === item.href ||
+          (item.href !== '/' && path.startsWith(`${item.href}/`))
+        return (
+          <Link
+            key={item.href}
+            href={item.href}
+            className={on ? 'on' : undefined}
+          >
+            <Icon size={19} strokeWidth={1.6} aria-hidden="true" />
+            <span>{item.label}</span>
+          </Link>
+        )
+      })}
+    </nav>
   )
 }
 
 function App() {
-  const [theme, setTheme] = useTheme()
   const [session, setSession] = useState<Session | null>(null)
   const [me, setMe] = useState<Me | null>(null)
   const [progress, setProgress] = useState<ProgressEntry[]>([])
@@ -81,10 +87,45 @@ function App() {
 
   useEffect(() => {
     void reload()
+    const stopWatching = watchAuth(() => void reload())
+    let dispose: (() => void) | undefined
+    let live = true
+    void startNativeAuth(() => void reload()).then((cleanup) => {
+      if (live) dispose = cleanup
+      else cleanup()
+    })
+    return () => {
+      live = false
+      dispose?.()
+      stopWatching()
+    }
+    // reload only resets session state, so it is stable for this shell.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const state: AppState = { session, me, progress, reload }
   const isAdmin = me?.role === 'admin'
+
+  async function signOut() {
+    await signOutNow().catch(() => undefined)
+    await reload()
+    navigateHome()
+  }
+
+  function navigateHome() {
+    if (window.location.pathname !== '/') {
+      window.history.pushState(null, '', '/')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    }
+  }
+
+  if (path === '/login' || path === '/auth/callback') {
+    return (
+      <AppContext.Provider value={state}>
+        {path === '/login' ? <LoginPage /> : <AuthCallbackPage />}
+      </AppContext.Provider>
+    )
+  }
 
   let page = <HomePage />
   if (path === '/library') page = <LibraryPage />
@@ -101,8 +142,8 @@ function App() {
     <AppContext.Provider value={state}>
       <header className="nav">
         <Link href="/" className="wordmark">
+          <Dumbbell size={18} strokeWidth={1.5} aria-hidden="true" />
           {GYM.name}
-          <span className="dot" />
         </Link>
         <nav className="nav-links">
           {NAV.map((item) => (
@@ -126,29 +167,61 @@ function App() {
           ) : session?.user ? (
             <>
               <span className="who">{me?.nickname ?? 'Signed in'}</span>
-              <form method="post" action="/auth/freebuff/signout">
-                <button className="btn ghost small">Sign out</button>
-              </form>
+              {session.mode === 'supabase' ? (
+                <button
+                  className="btn ghost small"
+                  onClick={() => void signOut()}
+                >
+                  <LogOut size={14} strokeWidth={1.5} aria-hidden="true" />
+                  Sign out
+                </button>
+              ) : (
+                <form method="post" action="/auth/freebuff/signout">
+                  <button className="btn ghost small">
+                    <LogOut size={14} strokeWidth={1.5} aria-hidden="true" />
+                    Sign out
+                  </button>
+                </form>
+              )}
             </>
-          ) : session?.mode === 'freebuff' ? (
-            <a className="btn small" href="/auth/freebuff/signin?returnTo=%2F">
+          ) : (
+            <Link href="/login" className="btn small">
+              <LogIn size={14} strokeWidth={1.5} aria-hidden="true" />
               Sign in
-            </a>
-          ) : null}
+            </Link>
+          )}
         </div>
       </header>
 
       {!ready ? <p className="wrap loading">Loading the floor…</p> : page}
 
+      <MobileNav path={path} />
+
       <footer className="footer">
         <div className="wrap footer-inner">
-          <div>
-            <strong>{GYM.name}</strong>
-            <p className="muted">
-              {GYM.city} · Open {GYM.openHours}
+          <div className="footer-brand">
+            <strong className="footer-wordmark">
+              <Dumbbell size={16} strokeWidth={1.5} aria-hidden="true" />
+              {GYM.name}
+            </strong>
+            <p className="muted small">
+              {GYM.city} · Open {GYM.openHours} · {GYM.capacity} capacity
             </p>
           </div>
-          <ThemeSwitch theme={theme} setTheme={setTheme} />
+          <div className="footer-links">
+            <a href={`tel:${GYM.phone}`}>
+              <Phone size={15} strokeWidth={1.5} aria-hidden="true" />
+              {GYM.phone}
+            </a>
+            <a href={`mailto:${GYM.email}`}>
+              <Mail size={15} strokeWidth={1.5} aria-hidden="true" />
+              {GYM.email}
+            </a>
+            <Link href="/library">
+              <ArrowUpRight size={15} strokeWidth={1.5} aria-hidden="true" />
+              Movement library
+            </Link>
+          </div>
         </div>
       </footer>
     </AppContext.Provider>

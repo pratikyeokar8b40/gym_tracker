@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
+import { Check, ChevronRight, RefreshCw } from 'lucide-react'
 import { GOALS } from '../../shared/config'
 import type { AdminDietDay, AdminDietRow, DietGoal } from '../../shared/types'
 import { api, send } from '../core'
@@ -94,7 +95,10 @@ export function AdminDiet() {
   return (
     <section className="panel">
       <div className="section-head tight">
-        <h2>Diet logs</h2>
+        <div>
+          <span className="eyebrow">Staff view</span>
+          <h2>Nutrition logs</h2>
+        </div>
         <div className="date-nav">
           <input
             className="input date-input"
@@ -107,6 +111,7 @@ export function AdminDiet() {
             aria-label="Diet log date"
           />
           <button className="btn ghost small" onClick={() => void load(date)} disabled={busy}>
+            <RefreshCw size={14} strokeWidth={1.5} aria-hidden="true" />
             Refresh
           </button>
         </div>
@@ -163,7 +168,8 @@ export function AdminDiet() {
                       onClick={() => void open(row.id)}
                       disabled={busy}
                     >
-                      View
+                      <ChevronRight size={14} strokeWidth={1.5} aria-hidden="true" />
+                      Open
                     </button>
                   </td>
                 </tr>
@@ -270,6 +276,7 @@ export function AdminDiet() {
               />
             </label>
             <button className="btn" disabled={busy}>
+              <Check size={16} strokeWidth={1.5} aria-hidden="true" />
               Assign plan
             </button>
           </form>

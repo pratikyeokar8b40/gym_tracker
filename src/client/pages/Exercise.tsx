@@ -1,37 +1,40 @@
-import { useEffect, useState } from 'react'
-import type { Exercise } from '../../shared/types'
-import { Link, send, useApp } from '../core'
-import { imageUrl, loadExercises, titleCase } from './Library'
+import { useEffect, useRef, useState } from 'react'
+import type { FormEvent } from 'react'
+import { ArrowLeft, Check, Plus, Trophy, X } from 'lucide-react'
+import type { Exercise, MySets, SetRecord } from '../../shared/types'
+import { Link, api, send, useApp } from '../core'
+import { loadExercises, titleCase } from './Library'
+import { imageUrl } from '../media'
+import { Anatomy, AthleteFallback } from '../components/Anatomy'
+import { MovementMedia } from '../components/MovementMedia'
 
-/** Loops the start and finish photos so the movement reads at a glance. */
-function FormLoop({ exercise }: { exercise: Exercise }) {
-  const [playing, setPlaying] = useState(true)
-  const [start, finish] = exercise.images
-  if (!start) return null
+const estimated = (weightKg: number, reps: number) =>
+  Math.round(weightKg * (1 + reps / 30) * 10) / 10
+
+/** One crisp still so start and finish can be compared side by side. */
+function PoseShot({
+  path,
+  label,
+  name,
+}: {
+  path?: string
+  label: string
+  name: string
+}) {
+  const [broken, setBroken] = useState(false)
   return (
-    <figure className={playing ? 'pose player playing' : 'pose player'}>
-      <div className="form-stack big">
-        <img src={imageUrl(start)} alt={`${exercise.name} start position`} />
-        {finish && (
-          <img
-            className="b"
-            src={imageUrl(finish)}
-            alt={`${exercise.name} finish position`}
-          />
-        )}
-      </div>
-      <figcaption className="player-bar">
-        <span>Form loop · start ⇄ finish</span>
-        {finish && (
-          <button
-            type="button"
-            className="btn ghost small"
-            onClick={() => setPlaying((value) => !value)}
-          >
-            {playing ? 'Pause' : 'Play'}
-          </button>
-        )}
-      </figcaption>
+    <figure className="pose">
+      {path && !broken ? (
+        <img
+          src={imageUrl(path)}
+          alt={`${name}, ${label.toLowerCase()} position`}
+          loading="eager"
+          onError={() => setBroken(true)}
+        />
+      ) : (
+        <AthleteFallback label={`${name}, ${label}`} />
+      )}
+      <figcaption>{label}</figcaption>
     </figure>
   )
 }
@@ -40,9 +43,15 @@ export function ExercisePage({ id }: { id: string }) {
   const { me, reload } = useApp()
   const [exercise, setExercise] = useState<Exercise | null>(null)
   const [missing, setMissing] = useState(false)
+  const [logging, setLogging] = useState(false)
+  const [mine, setMine] = useState<MySets | null>(null)
+  const [weight, setWeight] = useState('')
+  const [reps, setReps] = useState('5')
   const [busy, setBusy] = useState(false)
+  const [pr, setPr] = useState(false)
   const [flash, setFlash] = useState('')
   const [error, setError] = useState('')
+  const weightRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     let live = true
@@ -59,20 +68,69 @@ export function ExercisePage({ id }: { id: string }) {
     }
   }, [id])
 
-  async function log() {
+  useEffect(() => {
+    if (!exercise || !me?.active) return
+    let live = true
+    api<MySets>(`/api/me/sets?exerciseId=${encodeURIComponent(exercise.id)}`)
+      .then((data) => live && setMine(data))
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [exercise, me?.active])
+
+  function openLogger() {
+    if (!me?.active) return
+    setLogging(true)
+    setFlash('')
+    setError('')
+    window.setTimeout(() => {
+      weightRef.current?.focus()
+      document
+        .getElementById('log-set')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 30)
+  }
+
+  async function logSet(event: FormEvent) {
+    event.preventDefault()
     if (!exercise || busy) return
+    const kg = Number(weight)
+    const count = Number(reps)
+    if (!Number.isFinite(kg) || kg < 1 || kg > 500)
+      return setError('Enter a weight between 1 and 500 kg.')
+    if (!Number.isInteger(count) || count < 1 || count > 100)
+      return setError('Enter whole reps between 1 and 100.')
     setBusy(true)
     setError('')
     setFlash('')
     try {
-      await send('/api/me/progress', 'POST', {
-        workout: exercise.name.slice(0, 120),
-        note: 'Logged from the exercise library.',
+      const result = await send<{ pr: boolean; best: SetRecord | null }>(
+        '/api/me/progress',
+        'POST',
+        {
+          workout: exercise.name,
+          exerciseId: exercise.id,
+          weightKg: kg,
+          reps: count,
+          note: `${kg} kg × ${count} ${count === 1 ? 'rep' : 'reps'}`,
+        },
+      )
+      setPr(result.pr)
+      setFlash(
+        result.pr
+          ? `New PR — ${kg} kg × ${count}. Estimated 1RM ${estimated(kg, count)} kg.`
+          : `Logged ${kg} kg × ${count}. Estimated 1RM ${estimated(kg, count)} kg.`,
+      )
+      setMine({
+        exerciseId: exercise.id,
+        best: result.best,
+        count: (mine?.count ?? 0) + 1,
       })
+      setWeight('')
       await reload()
-      setFlash('Added to today’s log.')
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not log this exercise.')
+      setError(e instanceof Error ? e.message : 'Could not log that set.')
     } finally {
       setBusy(false)
     }
@@ -96,13 +154,17 @@ export function ExercisePage({ id }: { id: string }) {
       </main>
     )
 
+  const best = mine?.best ?? null
+
   return (
     <main className="wrap section detail">
       <Link href="/library" className="link back">
-        ← All exercises
+        <ArrowLeft size={16} strokeWidth={1.5} aria-hidden="true" />
+        All exercises
       </Link>
       <header className="detail-head">
         <div>
+          <span className="eyebrow">Movement</span>
           <h1>{exercise.name}</h1>
           <div className="chips">
             <span className={`chip level-${exercise.level}`}>{exercise.level}</span>
@@ -118,36 +180,119 @@ export function ExercisePage({ id }: { id: string }) {
             <span className="chip">{titleCase(exercise.category)}</span>
           </div>
         </div>
-        {me?.active && (
-          <button className="btn" onClick={() => void log()} disabled={busy}>
-            {busy ? 'Logging…' : 'Log this'}
+        {me?.active ? (
+          <button className="btn" onClick={openLogger}>
+            <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+            Log a set
           </button>
+        ) : (
+          <Link href="/me" className="btn ghost">
+            Sign in to log sets
+          </Link>
         )}
       </header>
-      {flash && <p className="notice">{flash}</p>}
+      {flash && (
+        <p className={pr ? 'notice pr-notice' : 'notice'}>
+          {pr && (
+            <span className="pr-badge">
+              <Trophy size={12} strokeWidth={1.5} aria-hidden="true" />
+              PR
+            </span>
+          )}
+          {flash}
+        </p>
+      )}
       {error && <p className="error">{error}</p>}
 
-      <FormLoop exercise={exercise} />
+      <div className="detail-hero">
+        <MovementMedia exercise={exercise} variant="detail" />
+        <section className="panel anatomy-panel">
+          <div className="anatomy-head">
+            <h2>What it trains</h2>
+            <span className="muted small">Hover or tap any muscle</span>
+          </div>
+          <Anatomy exercise={exercise} showLegend />
+        </section>
+      </div>
 
       <div className="poses">
-        {[0, 1].map((index) => {
-          const image = exercise.images[index]
-          return (
-            <figure className="pose" key={index}>
-              {image ? (
-                <img
-                  src={imageUrl(image)}
-                  alt={`${exercise.name} ${index === 0 ? 'start' : 'finish'} position`}
-                  loading="eager"
-                />
-              ) : (
-                <div className="pose-empty" />
-              )}
-              <figcaption>{index === 0 ? 'Start position' : 'Finish position'}</figcaption>
-            </figure>
-          )
-        })}
+        {[0, 1].map((index) => (
+          <PoseShot
+            key={index}
+            path={exercise.images[index]}
+            label={index === 0 ? 'Start position' : 'Finish position'}
+            name={exercise.name}
+          />
+        ))}
       </div>
+
+      {logging && me?.active && (
+        <section className="panel overload" id="log-set" aria-label="Log a set">
+          <div className="overload-head">
+            <div>
+              <span className="eyebrow">Progressive overload</span>
+              <h2>Log a set of {exercise.name}</h2>
+              <p className="muted small">
+                Pre-selected from this exercise. Your best set and estimated
+                1-rep max come from every set you have logged here.
+              </p>
+            </div>
+            <div className="overload-actions">
+              {pr && (
+                <span className="pr-badge">
+                  <Trophy size={12} strokeWidth={1.5} aria-hidden="true" />
+                  New PR
+                </span>
+              )}
+              <button className="btn ghost small" onClick={() => setLogging(false)}>
+                <X size={14} strokeWidth={1.5} aria-hidden="true" />
+                Close
+              </button>
+            </div>
+          </div>
+          <dl className="lift-stats">
+            <div>
+              <dt>Your best set</dt>
+              <dd>{best ? `${best.weightKg} kg × ${best.reps}` : '—'}</dd>
+            </div>
+            <div>
+              <dt>Est. 1RM</dt>
+              <dd>{best ? `${best.e1rm} kg` : '—'}</dd>
+            </div>
+            <div>
+              <dt>Tracked sets</dt>
+              <dd>{mine?.count ?? 0}</dd>
+            </div>
+          </dl>
+          <form className="form lift-form" onSubmit={logSet}>
+            <label className="field">
+              <span>Weight (kg)</span>
+              <input
+                ref={weightRef}
+                className="input"
+                inputMode="decimal"
+                placeholder="80"
+                value={weight}
+                onChange={(event) => setWeight(event.target.value)}
+              />
+            </label>
+            <label className="field">
+              <span>Reps</span>
+              <input
+                className="input"
+                inputMode="numeric"
+                placeholder="5"
+                value={reps}
+                onChange={(event) => setReps(event.target.value)}
+              />
+            </label>
+            <button className="btn" disabled={busy}>
+              <Check size={16} strokeWidth={1.5} aria-hidden="true" />
+              {busy ? 'Logging…' : 'Log set'}
+            </button>
+          </form>
+        </section>
+      )}
 
       <div className="detail-grid">
         <section className="panel">

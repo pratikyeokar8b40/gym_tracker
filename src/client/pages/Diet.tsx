@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
+import { Check, ChevronLeft, ChevronRight, Plus, Trash2 } from 'lucide-react'
 import { GYM, GOALS, MEALS, PROTEIN_TARGET_RATIO } from '../../shared/config'
 import type { CustomFood, DietDay, DietLog, DietTargets, Food, Meal } from '../../shared/types'
 import { Link, api, send, useApp } from '../core'
@@ -74,6 +75,9 @@ export function DietPage() {
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<Food[]>([])
   const [searching, setSearching] = useState(false)
+  const [similar, setSimilar] = useState(false)
+  const [fallback, setFallback] = useState(false)
+  const [suggestions, setSuggestions] = useState<string[]>([])
   const [selected, setSelected] = useState<Selected | null>(null)
   const [meal, setMeal] = useState<Meal>('breakfast')
   const [quantity, setQuantity] = useState('100')
@@ -128,17 +132,33 @@ export function DietPage() {
     if (term.length < 2) {
       setResults([])
       setSearching(false)
+      setSimilar(false)
+      setFallback(false)
+      setSuggestions([])
       return
     }
     let live = true
     setSearching(true)
     const timer = window.setTimeout(() => {
-      api<{ foods: Food[] }>(`/api/foods?q=${encodeURIComponent(term)}`)
+      api<{
+        foods: Food[]
+        exact?: boolean
+        fallback?: boolean
+        suggestions?: string[]
+      }>(`/api/foods?q=${encodeURIComponent(term)}`)
         .then((data) => {
-          if (live) setResults(data.foods)
+          if (!live) return
+          setResults(data.foods)
+          setSimilar(data.exact === false)
+          setFallback(Boolean(data.fallback))
+          setSuggestions(data.suggestions ?? [])
         })
         .catch(() => {
-          if (live) setResults([])
+          if (!live) return
+          setResults([])
+          setSimilar(false)
+          setFallback(false)
+          setSuggestions([])
         })
         .finally(() => {
           if (live) setSearching(false)
@@ -332,11 +352,11 @@ export function DietPage() {
     <main className="wrap section diet-page">
       <header className="page-head split">
         <div>
-          <span className="eyebrow">Diet &amp; macros</span>
-          <h1>Eat for the work.</h1>
+          <span className="eyebrow">Nutrition · {date}</span>
+          <h1>Macro log</h1>
           <p className="lede">
             Daily targets, meals by katori or gram, and the protein bonus that
-            moves you up the gym board.
+            moves you up the roster.
           </p>
         </div>
         <div className="date-nav">
@@ -345,8 +365,9 @@ export function DietPage() {
             onClick={() => setDate(localDay(-1))}
             disabled={date <= localDay(-6)}
             title="Previous day"
+            aria-label="Previous day"
           >
-            ‹
+            <ChevronLeft size={16} strokeWidth={1.5} aria-hidden="true" />
           </button>
           <input
             className="input date-input"
@@ -364,8 +385,9 @@ export function DietPage() {
             onClick={() => setDate(localDay(1))}
             disabled={date >= localDay()}
             title="Next day"
+            aria-label="Next day"
           >
-            ›
+            <ChevronRight size={16} strokeWidth={1.5} aria-hidden="true" />
           </button>
         </div>
       </header>
@@ -466,6 +488,7 @@ export function DietPage() {
               />
             </label>
             <button className="btn" disabled={busy}>
+              <Check size={16} strokeWidth={1.5} aria-hidden="true" />
               {busy ? 'Saving…' : 'Save targets'}
             </button>
           </form>
@@ -487,9 +510,33 @@ export function DietPage() {
             />
           </label>
           {searching && <p className="muted small">Searching…</p>}
+          {!searching && similar && results.length > 0 && (
+            <div className="search-fallback">
+              <p className="notice">
+                {fallback
+                  ? `No close match for “${query.trim()}”. Showing common foods instead.`
+                  : `Showing similar matches for “${query.trim()}”.`}
+              </p>
+              {suggestions.length > 0 && (
+                <div className="search-chips">
+                  {suggestions.map((word) => (
+                    <button
+                      key={word}
+                      type="button"
+                      className="chip-btn"
+                      onClick={() => setQuery(word)}
+                    >
+                      {word}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           {!searching && query.trim().length >= 2 && !results.length && (
             <p className="muted small">
-              Nothing matched. Save it as a custom dish below.
+              Nothing close matched. Try a shorter word or save it as a custom
+              dish below.
             </p>
           )}
           {results.length > 0 && (
@@ -608,6 +655,7 @@ export function DietPage() {
                   </select>
                 </label>
                 <button className="btn" onClick={() => void addFood()} disabled={busy}>
+                  <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
                   Add
                 </button>
               </div>
@@ -647,6 +695,7 @@ export function DietPage() {
                         disabled={busy}
                         onClick={() => void removeLog(log)}
                       >
+                        <Trash2 size={14} strokeWidth={1.5} aria-hidden="true" />
                         Remove
                       </button>
                     </li>
@@ -748,6 +797,7 @@ export function DietPage() {
             />
           </label>
           <button className="btn" disabled={busy}>
+            <Check size={16} strokeWidth={1.5} aria-hidden="true" />
             Save dish
           </button>
         </form>

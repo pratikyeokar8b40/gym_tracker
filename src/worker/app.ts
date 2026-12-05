@@ -2,8 +2,17 @@ import { isSameOriginRequest } from '@freebuff/auth'
 import type { FreebuffUser } from '@freebuff/auth'
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
-import { appOrigin, currentUser, isLocalPreview, type Env } from './auth'
 import {
+  appOrigin,
+  currentUser,
+  isLocalPreview,
+  isNativeAppOrigin,
+  isSupabaseBearer,
+  sessionMode,
+  type Env,
+} from './auth'
+import {
+  bestSet,
   bootstrapMember,
   ensureLocalDemo,
   ensureSchema,
@@ -45,8 +54,15 @@ async function resolve(c: Ctx, authenticate: Authenticate): Promise<Resolved> {
   const user = await authenticate(c.req.raw, c.env)
   if (!user) return { error: c.json({ error: 'Sign in required.' }, 401) }
   if (!['GET', 'HEAD'].includes(c.req.method)) {
-    const origin = appOrigin(c.req.raw, c.env)
-    if (!origin || !isSameOriginRequest(c.req.raw, origin))
+    // Same Origin only; the packaged Android app has no same-origin server,
+    // so its bearer-token requests from https://localhost are allowed too.
+    const expected =
+      appOrigin(c.req.raw, c.env) ?? new URL(c.req.url).origin
+    const sameOrigin = isSameOriginRequest(c.req.raw, expected)
+    const nativeApp =
+      isSupabaseBearer(c.req.raw) &&
+      isNativeAppOrigin(c.req.header('Origin') ?? null)
+    if (!sameOrigin && !nativeApp)
       return { error: c.json({ error: 'Cross-origin request refused.' }, 403) }
   }
   const db = c.env.DB
@@ -84,11 +100,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
   app.get('/api/session', async (c) =>
     c.json({
       user: await authenticate(c.req.raw, c.env),
-      mode: isLocalPreview(c.req.raw, c.env)
-        ? 'local'
-        : c.env.FREEBUFF_CLIENT_ID && c.env.APP_ORIGIN
-          ? 'freebuff'
-          : 'setup',
+      mode: sessionMode(c.req.raw, c.env),
       database: Boolean(c.env.DB),
     }),
   )
@@ -159,6 +171,18 @@ export function createApp(authenticate: Authenticate = currentUser) {
     return closed ? c.json({ ok: true }) : c.json({ error: 'No open visit.' }, 409)
   })
 
+  /** The best set for one exercise, so the detail page can show a target. */
+  app.get('/api/me/sets', async (c) => {
+    const base = await resolve(c, authenticate)
+    if ('error' in base) return base.error
+    const exerciseId = text(c.req.query('exerciseId'), 120)
+    if (!exerciseId) return bad(c, 'Choose an exercise.')
+    return c.json({
+      exerciseId,
+      ...(await bestSet(base.db, base.member.id, exerciseId)),
+    })
+  })
+
   app.post('/api/me/progress', async (c) => {
     const base = await resolve(c, authenticate)
     if ('error' in base) return base.error
@@ -168,7 +192,14 @@ export function createApp(authenticate: Authenticate = currentUser) {
     if (!body || typeof body !== 'object' || Array.isArray(body))
       return bad(c, 'Send a bodyweight, a workout or a note.')
     const raw = body as Record<string, unknown>
-    const allowed = ['bodyweightKg', 'workout', 'note']
+    const allowed = [
+      'bodyweightKg',
+      'workout',
+      'note',
+      'weightKg',
+      'reps',
+      'exerciseId',
+    ]
     if (Object.keys(raw).some((key) => !allowed.includes(key)))
       return bad(c, 'Unexpected field in the request.')
     let bodyweight: number | null = null
@@ -184,18 +215,55 @@ export function createApp(authenticate: Authenticate = currentUser) {
     }
     const workout = text(raw.workout, 120)
     const note = text(raw.note, 500)
+    const exerciseId = text(raw.exerciseId, 120) || null
+    let weight: number | null = null
+    if (raw.weightKg !== undefined && raw.weightKg !== null) {
+      if (
+        typeof raw.weightKg !== 'number' ||
+        !Number.isFinite(raw.weightKg) ||
+        raw.weightKg < 1 ||
+        raw.weightKg > 500
+      )
+        return bad(c, 'Log a weight between 1 and 500 kg.')
+      weight = Math.round(raw.weightKg * 10) / 10
+    }
+    let reps: number | null = null
+    if (raw.reps !== undefined && raw.reps !== null) {
+      if (
+        typeof raw.reps !== 'number' ||
+        !Number.isInteger(raw.reps) ||
+        raw.reps < 1 ||
+        raw.reps > 100
+      )
+        return bad(c, 'Log whole reps between 1 and 100.')
+      reps = raw.reps
+    }
+    if ((weight === null) !== (reps === null))
+      return bad(c, 'Log the weight and the reps together.')
+    if (weight !== null && !exerciseId)
+      return bad(c, 'A logged set needs the exercise it belongs to.')
+    if (exerciseId && weight === null)
+      return bad(c, 'A logged set needs a weight and reps.')
     if (bodyweight === null && !workout && !note)
       return bad(c, 'Add a bodyweight, a workout or a note.')
+    const previous =
+      exerciseId && weight !== null
+        ? await bestSet(base.db, base.member.id, exerciseId)
+        : null
     const entry = {
       id: crypto.randomUUID(),
       loggedAt: Date.now(),
       bodyweightKg: bodyweight,
       workout,
       note,
+      exerciseId,
+      weightKg: weight,
+      reps,
     }
     await base.db
       .prepare(
-        'INSERT INTO progress (id, member_id, logged_at, bodyweight_kg, workout, note) VALUES (?, ?, ?, ?, ?, ?)',
+        `INSERT INTO progress (id, member_id, logged_at, bodyweight_kg, workout, note, weight_kg, reps, exercise_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         entry.id,
@@ -204,9 +272,19 @@ export function createApp(authenticate: Authenticate = currentUser) {
         entry.bodyweightKg,
         entry.workout,
         entry.note,
+        entry.weightKg,
+        entry.reps,
+        entry.exerciseId,
       )
       .run()
-    return c.json({ entry }, 201)
+    const best = exerciseId
+      ? await bestSet(base.db, base.member.id, exerciseId)
+      : null
+    const pr =
+      weight !== null && reps !== null && previous?.best
+        ? weight * (1 + reps / 30) > previous.best.e1rm + 0.01
+        : false
+    return c.json({ entry, pr, best: best?.best ?? null }, 201)
   })
 
   /** Diet features are for signed-in members whose membership is active. */
@@ -242,12 +320,9 @@ export function createApp(authenticate: Authenticate = currentUser) {
   app.get('/api/foods', async (c) => {
     const base = await activeMember(c)
     if ('error' in base) return base.error
-    // D1 caps LIKE patterns at 50 bytes; trim multi-byte names instead of failing.
-    let term = text(c.req.query('q'), 40)
-    while (new TextEncoder().encode(term).length > 48) term = term.slice(0, -1)
-    if (term.length < 2) return c.json({ foods: [] })
+    const term = text(c.req.query('q'), 40)
     await ensureFoods(base.db)
-    return c.json({ foods: await searchFoods(base.db, term) })
+    return c.json(searchFoods(term))
   })
 
   app.get('/api/diet', async (c) => {

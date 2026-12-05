@@ -7,6 +7,8 @@ export type Env = {
   FREEBUFF_CLIENT_ID?: string
   FREEBUFF_ISSUER?: string
   APP_ORIGIN?: string
+  SUPABASE_URL?: string
+  SUPABASE_ANON_KEY?: string
 }
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]'])
@@ -45,12 +47,98 @@ export function getAuth(env: Env): FreebuffAuth | null {
   return cached.auth
 }
 
+/** A request carrying a Supabase access token (the mobile and web sign-in). */
+export function isSupabaseBearer(request: Request): boolean {
+  const header = request.headers.get('Authorization')
+  return Boolean(header && header.startsWith('Bearer '))
+}
+
+/**
+ * Capacitor serves the packaged app from https://localhost, so its mutations
+ * arrive with that Origin. Only bearer requests are allowed from there.
+ */
+export function isNativeAppOrigin(origin: string | null): boolean {
+  if (!origin) return false
+  try {
+    const url = new URL(origin)
+    return (
+      (url.protocol === 'capacitor:' ||
+        url.protocol === 'https:' ||
+        url.protocol === 'http:') &&
+      url.hostname === 'localhost'
+    )
+  } catch {
+    return false
+  }
+}
+
+/** Which sign-in the client should offer, and how the server reads it. */
+export function sessionMode(
+  request: Request,
+  env: Env,
+): 'local' | 'supabase' | 'freebuff' | 'setup' {
+  if (isLocalPreview(request, env)) return 'local'
+  if (env.SUPABASE_URL && env.SUPABASE_ANON_KEY) return 'supabase'
+  if (env.FREEBUFF_CLIENT_ID && env.APP_ORIGIN) return 'freebuff'
+  return 'setup'
+}
+
+type SupabaseUserBody = {
+  id?: string
+  email?: string
+  user_metadata?: { full_name?: string; name?: string }
+}
+
+/**
+ * Verifies a Supabase access token with Supabase's own user endpoint. This
+ * works without a service-role key and rejects revoked or expired tokens.
+ */
+async function supabaseUser(
+  request: Request,
+  env: Env,
+): Promise<FreebuffUser | null> {
+  if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) return null
+  const header = request.headers.get('Authorization')
+  if (!header || !header.startsWith('Bearer ')) return null
+  const token = header.slice(7).trim()
+  if (!token) return null
+  try {
+    const response = await fetch(
+      `${env.SUPABASE_URL.replace(/\/+$/, '')}/auth/v1/user`,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          apikey: env.SUPABASE_ANON_KEY,
+        },
+        signal: AbortSignal.timeout(5000),
+      },
+    )
+    if (!response.ok) return null
+    const body = (await response.json()) as SupabaseUserBody
+    if (!body.id) return null
+    const meta = body.user_metadata ?? {}
+    const name = meta.full_name ?? meta.name
+    return {
+      sub: body.id,
+      ...(body.email ? { email: body.email } : {}),
+      ...(name ? { name } : {}),
+    }
+  } catch {
+    return null
+  }
+}
+
 export async function currentUser(
   request: Request,
   env: Env,
 ): Promise<FreebuffUser | null> {
   const auth = getAuth(env)
-  if (auth) return auth.getUser(request)
+  if (auth) {
+    const user = await auth.getUser(request)
+    if (user) return user
+  }
+  const supabase = await supabaseUser(request, env)
+  if (supabase) return supabase
   // A single preview identity keeps first run usable without provisioning.
   // This fallback never applies on a hosted origin or to incomplete auth config.
   return isLocalPreview(request, env)

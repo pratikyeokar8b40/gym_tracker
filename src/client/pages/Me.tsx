@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
+import { ArrowUpRight, LogIn, LogOut, Save } from 'lucide-react'
 import { GYM } from '../../shared/config'
 import { Link, elapsed, send, timeAgo, useApp } from '../core'
 
@@ -98,22 +99,24 @@ export function MePage() {
             Sign in to check in, log sessions and see your standing on the board.
           </p>
         </header>
-        {session?.mode === 'freebuff' ? (
-          <a className="btn" href="/auth/freebuff/signin?returnTo=%2Fme">
-            Sign in with Freebuff
-          </a>
-        ) : (
-          <p className="notice">
-            Sign-in is not configured on this deployment yet.
-          </p>
-        )}
+        <div className="actions">
+          <Link href="/login" className="btn">
+            <LogIn size={16} strokeWidth={1.5} aria-hidden="true" />
+            Sign in
+          </Link>
+          {session?.mode === 'freebuff' && (
+            <a className="btn ghost" href="/auth/freebuff/signin?returnTo=%2Fme">
+              Sign in with Freebuff
+            </a>
+          )}
+        </div>
       </main>
     )
 
   if (!me)
     return (
       <main className="wrap section">
-        <p className="muted">Loading your membership…</p>
+        <p className="muted">Loading membership…</p>
       </main>
     )
 
@@ -122,7 +125,7 @@ export function MePage() {
       <main className="wrap section">
         <header className="page-head">
           <span className="eyebrow">Pending</span>
-          <h1>Almost in.</h1>
+          <h1>Membership pending</h1>
           <p className="lede">
             Your account is waiting for the front desk to activate your
             membership. Ask staff to approve you at {GYM.email}.
@@ -146,7 +149,7 @@ export function MePage() {
           <span className="eyebrow">
             {me.role === 'admin' ? 'Owner account' : `${me.plan} member`}
           </span>
-          <h1>Hey, {me.nickname}.</h1>
+          <h1>{me.nickname}</h1>
           <p className="lede">
             {me.inside
               ? `You are checked in${me.since ? ` · ${elapsed(me.since)} on the floor` : ''}.`
@@ -158,13 +161,22 @@ export function MePage() {
           onClick={() => void toggle()}
           disabled={busy}
         >
+          {me.inside ? (
+            <LogOut size={16} strokeWidth={1.5} aria-hidden="true" />
+          ) : (
+            <LogIn size={16} strokeWidth={1.5} aria-hidden="true" />
+          )}
           {busy ? 'Working…' : me.inside ? 'Check out' : 'Check in'}
         </button>
       </header>
 
       {me.role === 'admin' && (
         <p className="notice">
-          You are the admin. <Link href="/admin" className="link">Open the member desk →</Link>
+          You are the admin.{' '}
+          <Link href="/admin" className="link">
+            Open the member desk
+            <ArrowUpRight size={14} strokeWidth={1.5} aria-hidden="true" />
+          </Link>
         </p>
       )}
       {flash && <p className="notice">{flash}</p>}
@@ -191,7 +203,7 @@ export function MePage() {
 
       <div className="two-col">
         <section className="panel">
-          <h2>Log today</h2>
+          <h2>Log a session</h2>
           <form className="form" onSubmit={save}>
             <label className="field">
               <span>Bodyweight (kg)</span>
@@ -225,6 +237,7 @@ export function MePage() {
               />
             </label>
             <button className="btn" disabled={busy}>
+              <Save size={16} strokeWidth={1.5} aria-hidden="true" />
               {busy ? 'Saving…' : 'Save entry'}
             </button>
           </form>

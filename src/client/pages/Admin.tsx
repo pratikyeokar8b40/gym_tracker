@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
+import {
+  DoorClosed,
+  LogIn,
+  Pause,
+  Play,
+  RefreshCw,
+  Trash2,
+  UserPlus,
+} from 'lucide-react'
 import type { AdminMember } from '../../shared/types'
 import { api, elapsed, send, useApp } from '../core'
 import { AdminDiet } from './AdminDiet'
@@ -92,8 +101,8 @@ export function AdminPage() {
     <main className="wrap section">
       <header className="page-head split">
         <div>
-          <span className="eyebrow">Staff only</span>
-          <h1>Member desk</h1>
+          <span className="eyebrow">Staff · front desk</span>
+          <h1>Member directory</h1>
           <p className="lede">
             {members.length} members, {inside.length} on the floor right now.
             Contact details never leave this page.
@@ -116,6 +125,7 @@ export function AdminPage() {
         <div className="section-head tight">
           <h2>On the floor</h2>
           <button className="btn ghost small" onClick={() => void load()} disabled={busy}>
+            <RefreshCw size={14} strokeWidth={1.5} aria-hidden="true" />
             Refresh
           </button>
         </div>
@@ -138,6 +148,7 @@ export function AdminPage() {
                     )
                   }
                 >
+                  <DoorClosed size={14} strokeWidth={1.5} aria-hidden="true" />
                   Check out
                 </button>
               </li>
@@ -204,6 +215,7 @@ export function AdminPage() {
             </select>
           </label>
           <button className="btn" disabled={busy}>
+            <UserPlus size={16} strokeWidth={1.5} aria-hidden="true" />
             Add member
           </button>
         </form>
@@ -211,7 +223,7 @@ export function AdminPage() {
 
       <section className="panel">
         <div className="section-head tight">
-          <h2>Members</h2>
+          <h2>Directory</h2>
           <span className="muted small">{shown.length} shown</span>
         </div>
         <div className="table-wrap flat">
@@ -252,34 +264,23 @@ export function AdminPage() {
                     )}
                   </td>
                   <td className="actions">
-                    {member.inside ? (
+                    {!member.inside && (
                       <button
-                        className="btn ghost small"
+                        className="btn ghost small icon"
                         disabled={busy}
                         onClick={() =>
                           void act(() =>
                             send(`/api/admin/members/${member.id}/checkin`, 'POST'),
                           )
                         }
-                        title="Already inside"
+                        title="Check in"
+                        aria-label={`Check in ${member.name}`}
                       >
-                        In
-                      </button>
-                    ) : (
-                      <button
-                        className="btn ghost small"
-                        disabled={busy}
-                        onClick={() =>
-                          void act(() =>
-                            send(`/api/admin/members/${member.id}/checkin`, 'POST'),
-                          )
-                        }
-                      >
-                        Check in
+                        <LogIn size={15} strokeWidth={1.5} aria-hidden="true" />
                       </button>
                     )}
                     <button
-                      className="btn ghost small"
+                      className="btn ghost small icon"
                       disabled={busy}
                       onClick={() =>
                         void act(
@@ -290,11 +291,21 @@ export function AdminPage() {
                           member.active ? 'Membership paused.' : 'Membership active.',
                         )
                       }
+                      title={member.active ? 'Pause membership' : 'Activate membership'}
+                      aria-label={
+                        member.active
+                          ? `Pause ${member.name}`
+                          : `Activate ${member.name}`
+                      }
                     >
-                      {member.active ? 'Pause' : 'Activate'}
+                      {member.active ? (
+                        <Pause size={15} strokeWidth={1.5} aria-hidden="true" />
+                      ) : (
+                        <Play size={15} strokeWidth={1.5} aria-hidden="true" />
+                      )}
                     </button>
                     <button
-                      className="btn ghost small danger"
+                      className="btn ghost small icon danger"
                       disabled={busy}
                       onClick={() => {
                         if (!confirm(`Delete ${member.name} and their history?`)) return
@@ -303,8 +314,10 @@ export function AdminPage() {
                           'Member deleted.',
                         )
                       }}
+                      title="Delete member"
+                      aria-label={`Delete ${member.name}`}
                     >
-                      Delete
+                      <Trash2 size={15} strokeWidth={1.5} aria-hidden="true" />
                     </button>
                   </td>
                 </tr>

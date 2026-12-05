@@ -1,6 +1,6 @@
 export type Session = {
   user: { sub: string; name?: string; email?: string } | null
-  mode: 'local' | 'freebuff' | 'setup'
+  mode: 'local' | 'supabase' | 'freebuff' | 'setup'
   database: boolean
 }
 
@@ -166,6 +166,23 @@ export type ProgressEntry = {
   bodyweightKg: number | null
   workout: string
   note: string
+  exerciseId: string | null
+  weightKg: number | null
+  reps: number | null
+}
+
+/** Best set logged for one exercise, scored by estimated 1-rep max. */
+export type SetRecord = {
+  weightKg: number
+  reps: number
+  e1rm: number
+  at: number
+}
+
+export type MySets = {
+  exerciseId: string
+  best: SetRecord | null
+  count: number
 }
 
 export type Exercise = {
@@ -180,4 +197,6 @@ export type Exercise = {
   instructions: string[]
   category: string
   images: string[]
+  /** External CDN GIF. Only the URL is stored; media is never kept in the database. */
+  gifUrl?: string | null
 }

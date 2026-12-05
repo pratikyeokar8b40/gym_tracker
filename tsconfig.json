@@ -11,5 +11,11 @@
     "noEmit": true,
     "types": ["vite/client"]
   },
-  "include": ["src/client", "src/shared", "vite.config.ts"]
+  "include": [
+    "src/client",
+    "src/shared",
+    "src/utils",
+    "vite.config.ts",
+    "vite.vercel.config.ts"
+  ]
 }

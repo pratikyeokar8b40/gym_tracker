@@ -1,6 +1,14 @@
 node_modules/
 dist/
 .wrangler/
+android/.gradle/
+android/.idea/
+android/build/
+android/app/build/
+android/local.properties
+android/app/release.keystore
+*.jks
+*.keystore
 .env
 .env.*
 .dev.vars

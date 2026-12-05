@@ -1,71 +1,167 @@
-# Web app
+# IRONHOUSE
 
-A small app with accounts and saved data, ready to become your own product.
-The example workspace lets each user create, edit and delete private notes.
+A single-gym tracker for the floor, the roster and the food. Live occupancy,
+check-in and check-out, a roster with approvals and a points board, 876
+movements with start/finish photos and a best-set record, and an Indian-food
+diet log with targets and a daily protein bonus.
 
-## Start and check
+The theme is fixed: Obsidian Black `#090B0A`, Carbon Slate `#121614`, Electric
+Lime `#82D616` and Cyber Yellow `#FACC15`.
+
+## Features
+
+- **Floor** — who is inside now, today's sessions and the weekly board.
+- **Roster** — points over 30 days, visits, logged sessions and protein days;
+  rank one in cyber yellow.
+- **Movements** — 876 exercises, muscle/equipment/category filters, anatomy
+  map, instructions, start/finish images, best set and estimated 1RM PRs.
+- **Nutrition** — 5,469 Indian foods with katori/piece/serving units, goals
+  (cut, bulk, maintain), per-meal logs, day totals, one bonus protein day and
+  private custom dishes.
+- **Admin** — approve members, change plan/role, front-desk check-in, live
+  floor, every member's diet, and assigned diet plans.
+- **Search everywhere** — lowercase/plural/hyphen normalization, gym and
+  Indian-kitchen synonyms, typo tolerance, similar-match notices and
+  one-click chips. There is no blank "0 results" screen.
+
+## Stack
+
+| Layer | Choice |
+| --- | --- |
+| UI | React 19, Vite 8, TypeScript, Lucide icons |
+| Server | Hono 4 on a Cloudflare Worker |
+| Database | Cloudflare D1 (SQLite) |
+| Sign-in | Supabase Google OAuth + email, or Freebuff SDK on Sites |
+| Mobile | Capacitor 9, Android WebView, GitHub Actions APK |
+| Hosting | Cloudflare Sites (source of truth) and/or Vercel (browser + proxy) |
+
+## Quick start
 
 ```sh
 bun install
 bun run dev
-bun test
-bun run typecheck
-bun run build
 ```
 
-Open the URL printed by Vite. The server binds to `0.0.0.0` for Cloud previews
-and runs the Worker with a local D1 database. With no auth configuration on a
-loopback origin, one clearly labelled local preview identity is used. This
-fallback never applies on a hosted origin or to incomplete sign-in config.
+Open the URL Vite prints (it binds `127.0.0.1`, usually port 5173). A loopback
+preview shows a labelled **Local preview** identity and seeds a demo gym into
+the local D1 database the first time. The first account is the gym admin; later
+accounts wait in **Admin** for approval.
 
-## Make it yours
+On Windows you can double-click `run.bat` (default `dev`; also `build`, `check`,
+`preview`, `install`), or type `run.bat build` in a terminal.
 
-- `src/client/main.tsx` — the React interface and interactions.
-- `src/client/style.css` — colors, typography and spacing.
-- `src/worker/app.ts` — the private API and authorization.
-- `src/worker/auth.ts` — Sign in with Freebuff and local preview identity.
-- `src/worker/db.ts` — the D1 schema and row mapping.
-- `src/shared/types.ts` — API types shared by browser and server.
+```sh
+bun run typecheck   # browser + worker TypeScript
+bun test             # Miniflare D1 integration tests
+bun run build        # Cloudflare Worker + assets
+bun run build:vercel  # browser-only Vercel build
+bun x cap sync android
+```
 
-Notes are capped at 1000 characters; the workspace lists the newest 100. All
-queries bind parameters and scope ownership by the authenticated user's `sub`.
-Build on this example instead of introducing another database or auth service.
-Add pagination when your product needs longer lists. Schema initialization is
-idempotent; append migrations deliberately as the app grows.
+## Environment variables
 
-## Publish with Freebuff
+Copy the names from `.env.example`; never commit values.
 
-When the user requests publishing, use the Publish button, or Sites tools:
+| Variable | Where | Purpose |
+| --- | --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | browser build, Vercel, Actions | Supabase project URL |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | browser build, Vercel, Actions | public anon/publishable key |
+| `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` | local dev | same values, Vite names |
+| `VITE_API_ORIGIN` | Android build only | deployed Worker origin (no trailing slash) |
+| `API_ORIGIN` | Vercel server only | deployed Worker origin for the `/api` proxy |
+| `SUPABASE_URL`, `SUPABASE_ANON_KEY` | Worker secrets | verify bearer tokens in the Worker |
 
-1. Create/inspect the site and target preview first.
-2. Enable Sign in with Freebuff using `sites_enable_auth`. For local login
-   testing, supply the dev server's loopback origin and use only the returned
-   development configuration locally. Never invent or reuse a client ID.
-3. Provision Sites database storage as `DB` using `sites_add_storage`.
-4. Build and deploy with `sites_deploy` and `deploy.json`. Sites injects the
-   reserved `FREEBUFF_CLIENT_ID`, `FREEBUFF_ISSUER` and `APP_ORIGIN` bindings.
-   No application secret or separate cloud account is needed.
+The app builds and runs without Supabase configured: the login screen explains
+the missing setup instead of failing the build. The browser build bakes the
+public Supabase values at build time, so add them before deploying.
 
-Read `node_modules/@freebuff/auth/AGENTS.md` before changing sign-in. The SDK
-wraps requests before API/static fallbacks and forwards refreshed session
-cookies. Never derive the canonical origin from a request Host. Private routes
-authenticate every request, key records by `sub`, reject foreign-origin
-mutations and return private/no-store responses. Missing setup is an error,
-never anonymous access to hosted data.
+## Project layout
 
-For uploaded files, add Sites' `FILES` storage when needed; this starter has
-no file feature and does not provision a bucket. For live collaboration, use
-Sites' managed realtime tools instead of adding a separate backend. For SSR
-requirements, adapt the same project with Sites' supported Next/OpenNext path
-rather than asking the user to select another template.
+```
+.
+├── src/
+│   ├── client/          React shell, pages, styles, Supabase, native helpers
+│   ├── shared/          config, types, search engine
+│   └── worker/          Hono app, auth, D1 schema and queries, diet data
+├── public/              exercises.json (876 movements)
+├── api/                 Vercel /api proxy function
+├── scripts/             postbuild cleanup
+├── tests/               Miniflare D1 integration tests
+├── supabase/            schema.sql (profiles, trigger, RLS)
+├── android/             Capacitor Android project
+├── .github/workflows/   Build Android APK
+├── deploy.json          Cloudflare Sites deploy manifest
+├── vercel.json          Vercel build, SPA rewrite, headers
+├── vite.vercel.config.ts browser-only build
+├── wrangler.jsonc       Worker + local D1 (development)
+├── capacitor.config.ts  Android app settings
+├── architecture.md      runtime, API, data, search, deployment
+├── design.md            palette, type, layout, components, motion
+├── memory.md            decisions, data facts, status, open items
+├── phases.md            completed, current and planned phases
+├── VERCEL_DEPLOY.md     Vercel import and environment steps
+└── MOBILE_APK_SETUP.md  Supabase, Capacitor and APK steps
+```
 
-## Verify before publishing
+## Search behaviour
 
-`bun test` uses a real local D1 database through Miniflare to verify CRUD,
-two-user isolation, signed-out refusals, origin checks and validation. Test
-identities are injected into the app factory only; the shipped Worker always
-uses the SDK. Also test the built Worker in workerd with its assets/bindings.
-After provisioning, verify actual Freebuff sign-in, callback, refresh and
-sign-out in a browser, plus two real accounts' isolation. Unit identities and
-a successful redirect do not prove the hosted login flow works. Publishing
-and real-account checks require the owner's authorization and setup.
+| Query | Result |
+| --- | --- |
+| `bicep` | biceps curls (`biceps` normalized to `bicep`) |
+| `pushup` | push-up movements (hyphen ignored) |
+| `lat`, `pulldwn` | lats and lat-pulldown movements |
+| `bnech`, `sqaut` | Barbell Bench Press / Barbell Full Squat, with a "similar matches" notice and `Bench` / `Squat` chips |
+| `back`, `chest`, `leg`, `shoulder`, `abs` | rows/pulldowns/deadlifts, bench/fly/push-ups, squats/lunges/leg press, presses/raises, planks/crunches/leg raises |
+| `dal`, `roti`, `chiken`, `panner` | lentils, flatbreads, chicken, paneer (Indian synonyms and typo tolerance) |
+
+If nothing matches directly, the view keeps the most popular items with a clear
+notice and one-click chips rather than an empty list. Exact details are in
+`architecture.md`.
+
+## API
+
+All routes live under `/api` on the Worker. Reads are public only for
+`/api/health`, `/api/public/summary` and `/api/session`; everything else needs
+a signed-in member, and admin routes need the `admin` role. Mutations are
+same-origin (or bearer-only from the packaged Android app) and responses are
+private/no-store. See `architecture.md` for the full endpoint list, ownership
+rules and the D1 schema.
+
+## Deploy
+
+**Vercel** — import `pratikyeokar8b40/gym_tracker`, name it
+**ironhouse-gym-tracker**, add the Supabase variables and server-only
+`API_ORIGIN`, then deploy. Full steps: [`VERCEL_DEPLOY.md`](VERCEL_DEPLOY.md).
+
+**Cloudflare Sites** — publish with `deploy.json`, attach the D1 `DB` binding
+and the Supabase secrets. See the Publish section at the end of
+`MOBILE_APK_SETUP.md`.
+
+**Android** — push to `main` and download the debug APK from the Actions
+artifact, or run the documented Capacitor/Gradle steps. Full steps:
+[`MOBILE_APK_SETUP.md`](MOBILE_APK_SETUP.md).
+
+The repository is deployment-ready and all local checks pass. Publishing from
+the development machine is what remains: it needs the owner's Vercel/Cloudflare
+account access and `API_ORIGIN`, none of which belong in the repository.
+
+## Documentation
+
+- [`architecture.md`](architecture.md) — runtime topology, API, auth, data,
+  search, build and verification.
+- [`design.md`](design.md) — colours, type, layout, components, motion and
+  accessibility.
+- [`memory.md`](memory.md) — decisions, constraints and project status.
+- [`phases.md`](phases.md) — completed, current and planned work.
+- [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) — movement anatomy
+  paths, exercise photos and GIF sources.
+
+## Credits
+
+Exercise names, instructions and photos come from
+[free-exercise-db](https://github.com/yuhonas/free-exercise-db); muscle contour
+geometry from [body-muscles](https://github.com/vulovix/body-muscles) (Apache
+2.0); optional movement GIFs through
+[ExerciseGymGifsDB](https://github.com/JahelCuadrado/ExerciseGymGifsDB). Food
+rows are seeded from the ifct2017, Open Food Calories and Sangat Food DB
+datasets inside `src/worker/diet.ts`.

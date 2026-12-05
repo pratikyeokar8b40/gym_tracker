@@ -1,5 +1,6 @@
 import FOOD_ROWS from './data/foods.json'
 import { GOALS, MEALS, POINTS, PROTEIN_TARGET_RATIO } from '../shared/config'
+import { FOOD_SYNONYMS, rankSearch } from '../shared/search'
 import type {
   AdminDietRow,
   CustomFood,
@@ -190,40 +191,54 @@ const round = (value: number, decimals = 1) => {
   return Math.round(value * factor) / factor
 }
 
-function mapFood(row: Record<string, unknown>): Food {
-  return {
-    id: String(row.id),
-    name: String(row.name),
-    localName: String(row.local_name ?? ''),
-    category: String(row.category ?? ''),
-    servingUnit: String(row.serving_unit ?? 'g'),
-    servingGrams: Number(row.serving_grams ?? 100),
-    calories: Number(row.calories ?? 0),
-    protein: Number(row.protein_g ?? 0),
-    carbs: Number(row.carbs_g ?? 0),
-    fat: Number(row.fat_g ?? 0),
-    fiber: Number(row.fiber_g ?? 0),
-    source: String(row.source ?? ''),
-  }
+/** The shipped table, indexed once, so search needs no D1 round trip. */
+const FOOD_INDEX: Food[] = FOOD_DATA.map((row, index) => ({
+  id: `food-${index}`,
+  name: row[0],
+  localName: row[1],
+  category: row[2],
+  servingUnit: row[3],
+  servingGrams: row[4],
+  calories: row[5],
+  protein: row[6],
+  carbs: row[7],
+  fat: row[8],
+  fiber: row[9],
+  source: row[10],
+}))
+
+export type FoodSearch = {
+  foods: Food[]
+  exact: boolean
+  fallback: boolean
+  suggestions: string[]
 }
 
-export async function searchFoods(
-  db: D1Database,
-  term: string,
-  limit = 40,
-): Promise<Food[]> {
-  const needle = `%${term.replace(/[\\%_]/g, (char) => `\\${char}`)}%`
-  const prefix = `${term.replace(/[\\%_]/g, (char) => `\\${char}`)}%`
-  const rows = await db
-    .prepare(
-      `SELECT * FROM foods
-       WHERE name LIKE ?1 ESCAPE '\\' OR local_name LIKE ?1 ESCAPE '\\'
-       ORDER BY CASE WHEN name LIKE ?2 ESCAPE '\\' THEN 0 ELSE 1 END, length(name), name
-       LIMIT ?3`,
-    )
-    .bind(needle, prefix, limit)
-    .all<Record<string, unknown>>()
-  return rows.results.map(mapFood)
+/**
+ * Searches the shipped foods with the shared engine: plurals, hyphens,
+ * synonyms (roti/chapati, dal/daal, chicken/poultry…), typos and comparable
+ * matches, ranked by relevance with a never-blank fallback.
+ */
+export function searchFoods(term: string, limit = 40): FoodSearch {
+  if (term.trim().length < 2)
+    return { foods: [], exact: true, fallback: false, suggestions: [] }
+  const outcome = rankSearch(
+    term,
+    FOOD_INDEX,
+    (food) => ({
+      primary: food.name,
+      secondary: `${food.localName} ${food.category} ${food.source}`,
+    }),
+    FOOD_SYNONYMS,
+    limit,
+    ['Dal', 'Roti', 'Chicken', 'Paneer', 'Rice', 'Oats'],
+  )
+  return {
+    foods: outcome.items,
+    exact: outcome.exact,
+    fallback: outcome.fallback,
+    suggestions: outcome.suggestions,
+  }
 }
 
 /** The gym runs on IST; a member's own client sends its local date anyway. */
