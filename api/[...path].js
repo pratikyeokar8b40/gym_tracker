@@ -25,18 +25,26 @@ export default async function handler(request, response) {
     return
   }
 
-  const parts = Array.isArray(request.query.path)
-    ? request.query.path
-    : [request.query.path].filter(Boolean)
-  const segments = parts.map((part) => encodeURIComponent(String(part)))
+  // Vercel's plain Node functions do not populate `query.path` for a
+  // catch-all file, so derive the path from the original request URL, which
+  // the `/api/:path*` rewrite preserves. `query.path` remains a fallback for
+  // local `vercel dev` runs.
+  const incoming = new URL(request.url || '/', 'http://localhost')
+  const pathname = incoming.pathname.replace(/^\/api\/?/, '')
+  const segments = pathname
+    ? pathname
+        .split('/')
+        .filter(Boolean)
+        .map((part) => encodeURIComponent(decodeURIComponent(part)))
+    : (Array.isArray(request.query.path)
+        ? request.query.path
+        : [request.query.path].filter(Boolean)
+      ).map((part) => encodeURIComponent(String(part)))
   const url = new URL(`${ORIGIN}/api/${segments.join('/')}`)
 
-  for (const [key, value] of Object.entries(request.query)) {
+  for (const [key, value] of incoming.searchParams) {
     if (key === 'path') continue
-    for (const item of Array.isArray(value) ? value : [value]) {
-      if (item === undefined || item === null) continue
-      url.searchParams.append(key, String(item))
-    }
+    url.searchParams.append(key, value)
   }
 
   const method = (request.method || 'GET').toUpperCase()
