@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 
@@ -11,15 +11,20 @@ function clean(dir) {
     else if (entry.isDirectory()) clean(path)
   }
 }
-clean(fileURLToPath(new URL('../dist', import.meta.url)))
+const dist = fileURLToPath(new URL('../dist', import.meta.url))
+if (existsSync(dist)) clean(dist)
 
 // Removing the .map files leaves the Worker bundle pointing at a source map
 // that no longer exists, and Wrangler refuses to upload that dangling path.
+// The Vercel build (vite.vercel.config.ts) only emits dist/client, so this
+// Worker-only step has nothing to do there.
 const webApp = fileURLToPath(new URL('../dist/web_app', import.meta.url))
-for (const file of readdirSync(webApp)) {
-  if (!file.endsWith('.js')) continue
-  const path = join(webApp, file)
-  const code = readFileSync(path, 'utf8')
-  const stripped = code.replace(/\n?\/\/# sourceMappingURL=\S+/g, '')
-  if (stripped !== code) writeFileSync(path, stripped)
+if (existsSync(webApp)) {
+  for (const file of readdirSync(webApp)) {
+    if (!file.endsWith('.js')) continue
+    const path = join(webApp, file)
+    const code = readFileSync(path, 'utf8')
+    const stripped = code.replace(/\n?\/\/# sourceMappingURL=\S+/g, '')
+    if (stripped !== code) writeFileSync(path, stripped)
+  }
 }
