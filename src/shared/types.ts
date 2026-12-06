@@ -185,6 +185,127 @@ export type MySets = {
   count: number
 }
 
+/* ---------- Day-wise workout log ---------- */
+
+export type SetType = 'warmup' | 'working' | 'dropset' | 'failure'
+
+export type WorkoutSet = {
+  id: string
+  sessionId: string
+  exerciseId: string
+  setNumber: number
+  setType: SetType
+  weightKg: number
+  reps: number
+  rpe: number | null
+  estimated1rm: number
+  isPr: boolean
+  completedAt: number
+}
+
+export type PreviousSet = {
+  weightKg: number
+  reps: number
+  setType: SetType
+}
+
+export type PreviousSession = {
+  date: string
+  sets: PreviousSet[]
+}
+
+export type WorkoutExercise = {
+  exerciseId: string
+  orderIndex: number
+  targetSets: number
+  targetReps: number
+  defaultRestSec: number
+  sets: WorkoutSet[]
+  previous: PreviousSession | null
+}
+
+export type WorkoutSession = {
+  id: string
+  date: string
+  routineId: string | null
+  title: string
+  notes: string
+  durationSec: number
+  startedAt: number
+  completedAt: number | null
+  exercises: WorkoutExercise[]
+}
+
+export type SessionStats = {
+  exercises: number
+  workingSets: number
+  volumeKg: number
+  prs: number
+}
+
+export type DayLog = {
+  date: string
+  sessions: WorkoutSession[]
+  /** Dates in the selected month that have a logged workout. */
+  daysWithWorkouts: string[]
+  stats: SessionStats
+}
+
+export type HistoryPoint = {
+  date: string
+  maxWeightKg: number
+  estimated1rm: number
+  totalVolumeKg: number
+  bestSetReps: number
+}
+
+export type ExerciseHistory = {
+  exerciseId: string
+  lastSession: PreviousSession | null
+  series: HistoryPoint[]
+  records: {
+    maxWeightKg: number
+    maxEstimated1rm: number
+    maxSessionVolumeKg: number
+    sessions: number
+  }
+}
+
+export type RoutineExercise = {
+  exerciseId: string
+  orderIndex: number
+  targetSets: number
+  targetReps: number
+  defaultRestSec: number
+}
+
+export type WorkoutRoutine = {
+  id: string
+  name: string
+  dayOfWeek: number | null
+  createdAt: number
+  exercises: RoutineExercise[]
+}
+
+/* ---------- Streak & heatmap ---------- */
+
+export type StreakDay = {
+  date: string
+  /** Working sets logged that day (quick movement-page sets count as one). */
+  sets: number
+  logged: boolean
+}
+
+export type WorkoutStreak = {
+  current: number
+  longest: number
+  trainedToday: boolean
+  weekSets: number
+  totalDays: number
+  /** Oldest to newest, ending today (90 entries). */
+  days: StreakDay[]
+}
+
 export type Exercise = {
   id: string
   name: string

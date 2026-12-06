@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { ArrowUpRight, LogIn, LogOut, Save } from 'lucide-react'
 import { GYM } from '../../shared/config'
 import { Link, elapsed, send, timeAgo, useApp } from '../core'
+import { WorkoutLog } from './WorkoutLog'
 
 function Spark({ values }: { values: number[] }) {
   if (values.length < 2) return null
@@ -200,6 +201,8 @@ export function MePage() {
           <strong>{me.logs30}</strong>
         </div>
       </div>
+
+      <WorkoutLog />
 
       <div className="two-col">
         <section className="panel">

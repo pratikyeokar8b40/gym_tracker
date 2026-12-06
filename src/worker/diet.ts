@@ -1,4 +1,5 @@
 import FOOD_ROWS from './data/foods.json'
+import { nutritionSchema } from './nutrition'
 import { GOALS, MEALS, POINTS, PROTEIN_TARGET_RATIO } from '../shared/config'
 import { FOOD_SYNONYMS, rankSearch } from '../shared/search'
 import type {
@@ -121,6 +122,7 @@ export const dietSchema = [
     awarded_at INTEGER NOT NULL,
     PRIMARY KEY (member_id, day)
   )`,
+  ...nutritionSchema,
 ]
 
 const ready = new WeakMap<D1Database, Promise<void>>()

@@ -78,6 +78,7 @@ export function DietPage() {
   const [similar, setSimilar] = useState(false)
   const [fallback, setFallback] = useState(false)
   const [suggestions, setSuggestions] = useState<string[]>([])
+  const [external, setExternal] = useState<Food[]>([])
   const [selected, setSelected] = useState<Selected | null>(null)
   const [meal, setMeal] = useState<Meal>('breakfast')
   const [quantity, setQuantity] = useState('100')
@@ -135,6 +136,7 @@ export function DietPage() {
       setSimilar(false)
       setFallback(false)
       setSuggestions([])
+      setExternal([])
       return
     }
     let live = true
@@ -145,13 +147,15 @@ export function DietPage() {
         exact?: boolean
         fallback?: boolean
         suggestions?: string[]
-      }>(`/api/foods?q=${encodeURIComponent(term)}`)
+        external?: Food[]
+      }>(`/api/nutrition/search?q=${encodeURIComponent(term)}`)
         .then((data) => {
           if (!live) return
           setResults(data.foods)
           setSimilar(data.exact === false)
           setFallback(Boolean(data.fallback))
           setSuggestions(data.suggestions ?? [])
+          setExternal(data.external ?? [])
         })
         .catch(() => {
           if (!live) return
@@ -159,6 +163,7 @@ export function DietPage() {
           setSimilar(false)
           setFallback(false)
           setSuggestions([])
+          setExternal([])
         })
         .finally(() => {
           if (live) setSearching(false)
@@ -228,6 +233,38 @@ export function DietPage() {
       )
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not log that food.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /**
+   * Packaged food from Open Food Facts becomes one of the member's own dishes,
+   * so it logs with the existing quantity/meal flow and stays cached in D1.
+   */
+  async function importExternal(food: Food) {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    setFlash('')
+    try {
+      const data = await send<{ customFood: CustomFood }>(
+        '/api/nutrition/import',
+        'POST',
+        { code: food.id.replace(/^off:/, '') },
+      )
+      await load(date)
+      pick({
+        kind: 'custom',
+        id: data.customFood.id,
+        name: data.customFood.name,
+        unit: data.customFood.servingUnit,
+        grams: data.customFood.servingGrams,
+        calories: data.customFood.calories,
+      })
+      setFlash(`${data.customFood.name} imported. Choose a meal and quantity.`)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not import that food.')
     } finally {
       setBusy(false)
     }
@@ -574,6 +611,33 @@ export function DietPage() {
                 </li>
               ))}
             </ul>
+          )}
+
+          {external.length > 0 && (
+            <>
+              <p className="label">Packaged foods · Open Food Facts</p>
+              <ul className="food-results">
+                {external.map((food) => (
+                  <li key={food.id}>
+                    <button
+                      type="button"
+                      className="food-pick"
+                      disabled={busy}
+                      onClick={() => void importExternal(food)}
+                    >
+                      <span className="food-name">{food.name}</span>
+                      <span className="food-meta">
+                        {kcal(food.calories)} kcal per 100 g · {food.protein}P /{' '}
+                        {food.carbs}C / {food.fat}F
+                        <em className="food-source">
+                          {food.localName || 'packaged'}
+                        </em>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
           )}
 
           {!!day?.customFoods.length && (

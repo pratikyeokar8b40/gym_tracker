@@ -27,6 +27,7 @@ import { AuthCallbackPage } from './pages/AuthCallback'
 import { signOutNow, startNativeAuth, watchAuth } from './supabase'
 import './style.css'
 import './mobile.css'
+import './workout.css'
 
 const NAV = [
   { href: '/', label: 'Floor', icon: Home },
@@ -229,3 +230,9 @@ function App() {
 }
 
 createRoot(document.getElementById('root')!).render(<App />)
+
+// The installed app keeps its shell (not API data) available offline.
+if (import.meta.env.PROD && 'serviceWorker' in navigator)
+  window.addEventListener('load', () => {
+    void navigator.serviceWorker.register('/sw.js').catch(() => undefined)
+  })

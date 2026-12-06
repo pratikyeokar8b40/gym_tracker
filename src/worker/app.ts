@@ -38,7 +38,22 @@ import {
   searchFoods,
   today,
 } from './diet'
-import type { DietGoal } from '../shared/types'
+import {
+  addExercises,
+  createRoutine,
+  dayLog,
+  deleteExercise,
+  deleteSet,
+  exerciseHistory,
+  isSetType,
+  listRoutines,
+  openSession,
+  saveSet,
+  sessionDate,
+} from './logs'
+import { barcodeProduct, importProduct, searchPackaged, toFood } from './nutrition'
+import { workoutStreak } from './streak'
+import type { DietGoal, Food, SetType } from '../shared/types'
 
 type AppContext = { Bindings: Env }
 type Authenticate = (request: Request, env: Env) => Promise<FreebuffUser | null>
@@ -535,6 +550,267 @@ export function createApp(authenticate: Authenticate = currentUser) {
       )
       .run()
     return c.json({ customFood: { ...food } }, 201)
+  })
+
+  /* ---------- Day-wise workout log ---------- */
+
+  const logDay = (c: Ctx) => {
+    const value = c.req.query('date')
+    return isDay(value) ? value : today()
+  }
+
+  const workoutExercise = (value: unknown) => {
+    const id = text(value, 120)
+    return id || null
+  }
+
+  /** Body of a day: sessions, movements, sets, month dots and totals. */
+  app.get('/api/logs/by-date', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    return c.json(await dayLog(base.db, base.user.sub, logDay(c)))
+  })
+
+  /** Opens (or reuses) the log for a date, optionally from a saved routine. */
+  app.post('/api/logs/sessions', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return bad(c, 'Send the date for this workout.')
+    const raw = body as Record<string, unknown>
+    const date = raw.date === undefined ? today() : raw.date
+    if (!isDay(date)) return bad(c, 'Use a calendar date (YYYY-MM-DD).')
+    const title = text(raw.title, 80)
+    const routineId = text(raw.routineId, 120) || null
+    let ownedRoutine: string | null = null
+    if (routineId) {
+      const routine = await base.db
+        .prepare('SELECT id FROM workout_routines WHERE id = ? AND user_id = ?')
+        .bind(routineId, base.user.sub)
+        .first<{ id: string }>()
+      ownedRoutine = routine?.id ?? null
+    }
+    const opened = await openSession(
+      base.db,
+      base.user.sub,
+      date,
+      title,
+      ownedRoutine,
+    )
+    return c.json(
+      {
+        sessionId: opened.id,
+        created: opened.created,
+        day: await dayLog(base.db, base.user.sub, date),
+      },
+      opened.created ? 201 : 200,
+    )
+  })
+
+  app.post('/api/logs/sessions/:sessionId/exercises', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const sessionId = c.req.param('sessionId')
+    const date = await sessionDate(base.db, base.user.sub, sessionId)
+    if (!date) return c.json({ error: 'That workout was not found.' }, 404)
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return bad(c, 'Choose the movements to add.')
+    const raw = body as Record<string, unknown>
+    if (!Array.isArray(raw.exerciseIds))
+      return bad(c, 'Choose the movements to add.')
+    const ids = [...new Set(raw.exerciseIds.map(workoutExercise))]
+      .filter((id): id is string => id !== null)
+      .slice(0, 30)
+    if (!ids.length) return bad(c, 'Choose at least one movement.')
+    const added = await addExercises(base.db, sessionId, ids)
+    return c.json({ added, day: await dayLog(base.db, base.user.sub, date) }, 201)
+  })
+
+  app.post('/api/logs/sets', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return bad(c, 'Send the set details.')
+    const raw = body as Record<string, unknown>
+    const sessionId = text(raw.sessionId, 120)
+    const exerciseId = workoutExercise(raw.exerciseId)
+    if (!sessionId || !exerciseId)
+      return bad(c, 'A set needs its workout and movement.')
+    const setType: SetType = raw.setType === undefined ? 'working' : isSetType(raw.setType) ? raw.setType : 'working'
+    const weightKg = numberOf(raw.weightKg, 0, 600)
+    if (weightKg === null) return bad(c, 'Log a weight between 0 and 600 kg.')
+    if (typeof raw.reps !== 'number' || !Number.isInteger(raw.reps) || raw.reps < 1 || raw.reps > 200)
+      return bad(c, 'Log whole reps between 1 and 200.')
+    let rpe: number | null = null
+    if (raw.rpe !== undefined && raw.rpe !== null) {
+      rpe = numberOf(raw.rpe, 1, 10)
+      if (rpe === null) return bad(c, 'RPE runs from 1 to 10.')
+    }
+    const date = await sessionDate(base.db, base.user.sub, sessionId)
+    if (!date) return c.json({ error: 'That workout was not found.' }, 404)
+    const saved = await saveSet(base.db, base.user.sub, {
+      ...(typeof raw.id === 'string' && raw.id ? { id: text(raw.id, 120) } : {}),
+      sessionId,
+      exerciseId,
+      setType,
+      weightKg,
+      reps: raw.reps,
+      rpe,
+    })
+    if (!saved) return c.json({ error: 'That set was not found.' }, 404)
+    const day = await dayLog(base.db, base.user.sub, date)
+    return c.json({ set: saved.set, pr: saved.pr, stats: day.stats, day }, 201)
+  })
+
+  app.delete('/api/logs/sets/:setId', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const sessionId = await deleteSet(base.db, base.user.sub, c.req.param('setId'))
+    if (!sessionId) return c.json({ error: 'That set was not found.' }, 404)
+    const date = await sessionDate(base.db, base.user.sub, sessionId)
+    if (!date) return c.json({ ok: true })
+    return c.json({ ok: true, day: await dayLog(base.db, base.user.sub, date) })
+  })
+
+  app.delete('/api/logs/sessions/:sessionId/exercises/:exerciseId', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const sessionId = c.req.param('sessionId')
+    const date = await sessionDate(base.db, base.user.sub, sessionId)
+    if (!date) return c.json({ error: 'That workout was not found.' }, 404)
+    const removed = await deleteExercise(
+      base.db,
+      base.user.sub,
+      sessionId,
+      decodeURIComponent(c.req.param('exerciseId')),
+    )
+    if (!removed) return c.json({ error: 'That workout was not found.' }, 404)
+    return c.json({ ok: true, day: await dayLog(base.db, base.user.sub, date) })
+  })
+
+  app.get('/api/logs/exercises/:exerciseId/history', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const exerciseId = decodeURIComponent(c.req.param('exerciseId')).slice(0, 120)
+    if (!exerciseId) return bad(c, 'Choose a movement.')
+    return c.json(await exerciseHistory(base.db, base.user.sub, exerciseId))
+  })
+
+  app.get('/api/routines', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    return c.json({ routines: await listRoutines(base.db, base.user.sub) })
+  })
+
+  app.post('/api/routines', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return bad(c, 'Send the routine name and its movements.')
+    const raw = body as Record<string, unknown>
+    const name = text(raw.name, 60)
+    if (name.length < 2) return bad(c, 'Give the routine a name.')
+    let dayOfWeek: number | null = null
+    if (raw.dayOfWeek !== undefined && raw.dayOfWeek !== null) {
+      if (
+        typeof raw.dayOfWeek !== 'number' ||
+        !Number.isInteger(raw.dayOfWeek) ||
+        raw.dayOfWeek < 0 ||
+        raw.dayOfWeek > 6
+      )
+        return bad(c, 'Pick a weekday between Sunday (0) and Saturday (6).')
+      dayOfWeek = raw.dayOfWeek
+    }
+    const list = Array.isArray(raw.exercises) ? raw.exercises.slice(0, 50) : []
+    const exercises: {
+      exerciseId: string
+      targetSets: number
+      targetReps: number
+      defaultRestSec: number
+    }[] = []
+    for (const item of list) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+      const entry = item as Record<string, unknown>
+      const exerciseId = workoutExercise(entry.exerciseId)
+      if (!exerciseId) continue
+      const targetSets = numberOf(entry.targetSets ?? 3, 1, 20)
+      const targetReps = numberOf(entry.targetReps ?? 10, 1, 100)
+      const rest = numberOf(entry.defaultRestSec ?? 90, 0, 900)
+      if (targetSets === null || targetReps === null || rest === null) continue
+      exercises.push({
+        exerciseId,
+        targetSets: Math.round(targetSets),
+        targetReps: Math.round(targetReps),
+        defaultRestSec: Math.round(rest),
+      })
+    }
+    if (!exercises.length) return bad(c, 'Add at least one movement to the routine.')
+    const routine = await createRoutine(base.db, base.user.sub, {
+      name,
+      dayOfWeek,
+      exercises,
+    })
+    return c.json({ routine }, 201)
+  })
+
+  /* ---------- Streak & 90-day heatmap ---------- */
+
+  const streakSummary = async (c: Ctx) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    return c.json(await workoutStreak(base.db, base.user.sub))
+  }
+
+  app.get('/api/workout/streak', streakSummary)
+  app.get('/api/logs/streak', streakSummary)
+
+  /* ---------- Nutrition read-through (Open Food Facts) ---------- */
+
+  app.get('/api/nutrition/search', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const term = text(c.req.query('q'), 40)
+    if (term.trim().length < 2)
+      return c.json({ foods: [], external: [], cached: false })
+    const local = searchFoods(term)
+    let external: Food[] = []
+    let cached = false
+    // Only ask the network when the bundled table cannot answer well, and
+    // remember the answer per query so repeat searches are a local read.
+    if (local.foods.length < 3 && term.trim().length >= 3) {
+      const outcome = await searchPackaged(base.db, term)
+      external = outcome.foods
+      cached = outcome.cached
+    }
+    return c.json({ ...local, external, cached })
+  })
+
+  app.get('/api/nutrition/barcode/:code', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const found = await barcodeProduct(base.db, c.req.param('code'))
+    if (!found)
+      return c.json({ error: 'That barcode is not in Open Food Facts.' }, 404)
+    return c.json({ food: toFood(found.product), cached: found.cached })
+  })
+
+  /** Saves a packaged food into the member's own dishes, then logs as usual. */
+  app.post('/api/nutrition/import', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return bad(c, 'Send the barcode to import.')
+    const code = text((body as Record<string, unknown>).code, 20)
+    if (!code) return bad(c, 'Send the barcode to import.')
+    const customFood = await importProduct(base.db, base.member.id, code)
+    if (!customFood)
+      return c.json({ error: 'That barcode is not in Open Food Facts.' }, 404)
+    return c.json({ customFood }, 201)
   })
 
   async function adminOnly(c: Ctx) {

@@ -8,6 +8,7 @@ import type {
 } from '../shared/types'
 import { POINTS } from '../shared/config'
 import { dietSchema } from './diet'
+import { workoutSchema } from './logs'
 
 export const WINDOW_MS = 30 * 24 * 60 * 60 * 1000
 /** A visit left open longer than this is treated as stale for occupancy. */
@@ -51,6 +52,7 @@ const schema = [
   )`,
   `CREATE INDEX IF NOT EXISTS progress_member ON progress(member_id, logged_at DESC)`,
   ...dietSchema,
+  ...workoutSchema,
 ]
 
 const ready = new WeakMap<D1Database, Promise<void>>()
@@ -420,6 +422,12 @@ export async function memberProgress(
 export const estimatedMax = (weightKg: number, reps: number) =>
   Math.round(weightKg * (1 + reps / 30) * 10) / 10
 
+/**
+ * Sets live in two tables: the quick "log a set" form on a movement page
+ * writes to `progress`, while the day-wise MY LOG writes to `workout_sets`.
+ * A movement's record is the best of both, so a set logged in either place is
+ * the best set on the other.
+ */
 export async function bestSet(
   db: D1Database,
   memberId: string,
@@ -427,12 +435,21 @@ export async function bestSet(
 ): Promise<{ best: SetRecord | null; count: number }> {
   const rows = await db
     .prepare(
-      `SELECT weight_kg, reps, logged_at FROM progress
-       WHERE member_id = ? AND exercise_id = ? AND weight_kg IS NOT NULL AND reps IS NOT NULL
-       ORDER BY logged_at DESC LIMIT 500`,
+      `SELECT weight_kg, reps, at FROM (
+         SELECT weight_kg, reps, logged_at AS at FROM progress
+         WHERE member_id = ?1 AND exercise_id = ?2
+           AND weight_kg IS NOT NULL AND reps IS NOT NULL
+         UNION ALL
+         SELECT s.weight_kg, s.reps, s.completed_at AS at
+         FROM workout_sets s
+         JOIN workout_sessions w ON w.id = s.session_id
+         JOIN members m ON m.user_sub = w.user_id
+         WHERE m.id = ?1 AND s.exercise_id = ?2 AND s.set_type != 'warmup'
+       )
+       ORDER BY at DESC LIMIT 500`,
     )
     .bind(memberId, exerciseId)
-    .all<{ weight_kg: number; reps: number; logged_at: number }>()
+    .all<{ weight_kg: number; reps: number; at: number }>()
   let best: SetRecord | null = null
   for (const row of rows.results) {
     const e1rm = estimatedMax(row.weight_kg, row.reps)
@@ -445,7 +462,7 @@ export async function bestSet(
         weightKg: row.weight_kg,
         reps: row.reps,
         e1rm,
-        at: row.logged_at,
+        at: row.at,
       }
   }
   return { best, count: rows.results.length }

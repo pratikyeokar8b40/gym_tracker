@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, Mic, Search, X } from 'lucide-react'
+import { Check, ChevronDown, Mic, Plus, Search, X } from 'lucide-react'
 import type { Exercise } from '../../shared/types'
-import { Link } from '../core'
+import { Link, useApp } from '../core'
+import { addExerciseToToday } from '../logApi'
 import { searchExercises, type ExerciseSearch } from '../exerciseSearch'
 import { Anatomy } from '../components/Anatomy'
 import { MovementMedia } from '../components/MovementMedia'
@@ -78,8 +79,24 @@ type VoiceWindow = {
 }
 
 function LibraryCard({ exercise }: { exercise: Exercise }) {
+  const { me } = useApp()
   const [open, setOpen] = useState(false)
+  const [added, setAdded] = useState(false)
+  const [adding, setAdding] = useState(false)
   const drawerId = `description-${exercise.id}`
+
+  async function addToLog() {
+    if (adding || added) return
+    setAdding(true)
+    try {
+      await addExerciseToToday(exercise.id)
+      setAdded(true)
+    } catch {
+      setAdded(false)
+    } finally {
+      setAdding(false)
+    }
+  }
 
   return (
     <article className="lib-card">
@@ -107,6 +124,23 @@ function LibraryCard({ exercise }: { exercise: Exercise }) {
           )}
         </div>
       </Link>
+      {me?.active && (
+        <div className="lib-log-row">
+          <button
+            type="button"
+            className="btn ghost small"
+            onClick={() => void addToLog()}
+            disabled={adding || added}
+          >
+            {added ? (
+              <Check size={14} strokeWidth={1.5} aria-hidden="true" />
+            ) : (
+              <Plus size={14} strokeWidth={1.5} aria-hidden="true" />
+            )}
+            {added ? 'Added to today' : adding ? 'Adding…' : "Add to today's log"}
+          </button>
+        </div>
+      )}
       <div className="lib-drawer">
         <button
           type="button"
