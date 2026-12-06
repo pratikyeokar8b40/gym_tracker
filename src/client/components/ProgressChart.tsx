@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import type { PointerEvent as ReactPointerEvent } from 'react'
 import { Loader2, TrendingUp } from 'lucide-react'
 import type { ExerciseHistory, HistoryPoint } from '../../shared/types'
 import { api } from '../core'
@@ -27,15 +28,63 @@ const shortDate = (date: string) => {
 const number = (value: number) =>
   Math.round(value).toLocaleString('en-IN')
 
+/** 40×16 header sparkline: the last six sessions' best estimated 1RM. */
+export function ExerciseSparkline({
+  points,
+  onOpen,
+  label,
+}: {
+  points: { date: string; best1rm: number }[]
+  onOpen: () => void
+  label: string
+}) {
+  if (points.length < 2) return null
+  const width = 40
+  const height = 16
+  const values = points.map((point) => point.best1rm)
+  const min = Math.min(...values)
+  const span = Math.max(...values) - min || 1
+  const line = points
+    .map((point, index) => {
+      const x = (index / (points.length - 1)) * (width - 2) + 1
+      const y = height - 2 - ((point.best1rm - min) / span) * (height - 4)
+      return `${Math.round(x * 10) / 10},${Math.round(y * 10) / 10}`
+    })
+    .join(' ')
+  const rising = values[values.length - 1]! >= values[0]!
+
+  return (
+    <button
+      type="button"
+      className={`spark-btn${rising ? ' up' : ''}`}
+      onClick={onOpen}
+      aria-label={`Progress for ${label}, last ${points.length} sessions`}
+      title="Open progress graph"
+    >
+      <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
+        <polyline points={line} fill="none" />
+        <circle
+          cx={Number(line.split(' ').pop()!.split(',')[0])}
+          cy={Number(line.split(' ').pop()!.split(',')[1])}
+          r={1.6}
+        />
+      </svg>
+    </button>
+  )
+}
+
 function TrendChart({
   points,
   metric,
   unit,
+  prDates,
 }: {
   points: HistoryPoint[]
   metric: Metric
   unit: string
+  prDates: Set<string>
 }) {
+  const [active, setActive] = useState<number | null>(null)
   const width = 640
   const height = 220
   const pad = { top: 16, right: 16, bottom: 28, left: 44 }
@@ -55,6 +104,18 @@ function TrendChart({
   const line = points.map((point, index) => `${x(index)},${y(point[metric])}`).join(' ')
   const area = `${pad.left},${pad.top + innerH} ${line} ${x(points.length - 1)},${pad.top + innerH}`
   const ticks = [high, (high + low) / 2, low]
+  const activePoint = active === null ? null : points[active] ?? null
+
+  const inspect = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect()
+    if (!rect.width) return
+    const px = ((event.clientX - rect.left) / rect.width) * width
+    const ratio = Math.max(0, Math.min(1, (px - pad.left) / innerW))
+    setActive(Math.round(ratio * (points.length - 1)))
+  }
+
+  const tipX = active === null ? 0 : Math.max(pad.left, Math.min(width - pad.right - 100, x(active) - 50))
+  const tipY = active === null ? 0 : Math.max(2, y(points[active]![metric]) - 40)
 
   return (
     <svg
@@ -62,6 +123,9 @@ function TrendChart({
       viewBox={`0 0 ${width} ${height}`}
       role="img"
       aria-label={`${METRICS.find((item) => item.id === metric)?.label} trend over ${points.length} sessions`}
+      onPointerMove={inspect}
+      onPointerDown={inspect}
+      onPointerLeave={() => setActive(null)}
     >
       {ticks.map((tick, index) => (
         <g key={index}>
@@ -79,17 +143,48 @@ function TrendChart({
       ))}
       {points.length > 1 && <polygon points={area} className="trend-area" />}
       <polyline points={line} className="trend-line" fill="none" />
+      {active !== null && (
+        <line
+          x1={x(active)}
+          x2={x(active)}
+          y1={pad.top}
+          y2={pad.top + innerH}
+          className="trend-guide"
+        />
+      )}
       {points.map((point, index) => (
         <circle
           key={`${point.date}-${index}`}
           cx={x(index)}
           cy={y(point[metric])}
-          r={points.length > 40 ? 2 : 3.4}
-          className="trend-dot"
+          r={
+            index === active
+              ? 5
+              : prDates.has(point.date)
+                ? 4.2
+                : points.length > 40
+                  ? 2
+                  : 3.4
+          }
+          className={`trend-dot${prDates.has(point.date) ? ' pr' : ''}${
+            index === active ? ' on' : ''
+          }`}
         >
           <title>{`${point.date} · ${number(point[metric])} ${unit}`}</title>
         </circle>
       ))}
+      {activePoint && (
+        <g className="trend-tip" transform={`translate(${tipX},${tipY})`}>
+          <rect width={100} height={30} rx={4} />
+          <text x={50} y={12} textAnchor="middle" className="trend-tip-date">
+            {shortDate(activePoint.date)}
+          </text>
+          <text x={50} y={24} textAnchor="middle" className="trend-tip-value">
+            {number(activePoint[metric])} {unit}
+            {prDates.has(activePoint.date) ? ' · PR' : ''}
+          </text>
+        </g>
+      )}
       <text x={pad.left} y={height - 8} className="trend-axis">
         {shortDate(points[0]!.date)}
       </text>
@@ -142,6 +237,19 @@ export function ProgressPanel({
   }, [history, range])
 
   const unit = METRICS.find((item) => item.id === metric)?.unit ?? 'kg'
+
+  // Sessions that set a new all-time estimated 1RM, highlighted on the chart.
+  const prDates = useMemo(() => {
+    const set = new Set<string>()
+    let best = 0
+    for (const point of history?.series ?? []) {
+      if (point.estimated1rm > best) {
+        best = point.estimated1rm
+        set.add(point.date)
+      }
+    }
+    return set
+  }, [history])
 
   if (error) return <p className="error">{error}</p>
   if (!history)
@@ -210,7 +318,7 @@ export function ProgressPanel({
       </div>
 
       {points.length ? (
-        <TrendChart points={points} metric={metric} unit={unit} />
+        <TrendChart points={points} metric={metric} unit={unit} prDates={prDates} />
       ) : (
         <p className="empty small">
           Log a working set of this movement and the trend appears here.

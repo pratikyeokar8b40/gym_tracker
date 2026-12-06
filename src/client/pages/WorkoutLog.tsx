@@ -29,8 +29,8 @@ import { useCatalog } from '../catalog'
 import { searchExercises } from '../exerciseSearch'
 import { titleCase } from './Library'
 import { ExercisePicker } from '../components/ExercisePicker'
-import { ProgressPanel } from '../components/ProgressChart'
-import { StreakHeatmap } from '../components/StreakHeatmap'
+import { ExerciseSparkline, ProgressPanel } from '../components/ProgressChart'
+import { StreakPill, StreakSheet } from '../components/StreakHeatmap'
 import { ExerciseThumbnail } from '../components/ExerciseThumbnail'
 
 const pad = (value: number) => String(value).padStart(2, '0')
@@ -275,6 +275,11 @@ function ExerciseCard({
             <span className="muted small mono">
               target {exercise.targetSets} × {exercise.targetReps}
             </span>
+            <ExerciseSparkline
+              points={exercise.recent ?? []}
+              onOpen={onChart}
+              label={meta?.name ?? exercise.exerciseId}
+            />
           </div>
         </div>
         <div className="ex-actions">
@@ -495,6 +500,7 @@ export function WorkoutLog() {
   const [routineName, setRoutineName] = useState('')
   const [notice, setNotice] = useState('')
   const [streak, setStreak] = useState<WorkoutStreak | null>(null)
+  const [streakOpen, setStreakOpen] = useState(false)
 
   const load = useCallback(async (value: string) => {
     try {
@@ -528,7 +534,8 @@ export function WorkoutLog() {
   useEffect(() => {
     if (!me?.active) return
     let live = true
-    api<WorkoutStreak>('/api/workout/streak')
+    const tz = -new Date().getTimezoneOffset()
+    api<WorkoutStreak>(`/api/workout/streak?tz_offset=${tz}`)
       .then((data) => {
         if (live) setStreak(data)
       })
@@ -696,6 +703,7 @@ export function WorkoutLog() {
               <span className="eyebrow">Workout log</span>
               <h2 className="display">{longDate(date)}</h2>
             </div>
+            <StreakPill data={streak} onOpen={() => setStreakOpen(true)} />
             <div className="date-nav">
               <button
                 type="button"
@@ -783,8 +791,6 @@ export function WorkoutLog() {
               </dd>
             </div>
           </dl>
-
-          <StreakHeatmap data={streak} />
 
           {error && <p className="error">{error}</p>}
           {notice && <p className="notice small">{notice}</p>}
@@ -950,6 +956,10 @@ export function WorkoutLog() {
             <ProgressPanel exerciseId={chart.id} name={chart.name} />
           </div>
         </div>
+      )}
+
+      {streakOpen && streak && (
+        <StreakSheet data={streak} onClose={() => setStreakOpen(false)} />
       )}
 
       {rest && (

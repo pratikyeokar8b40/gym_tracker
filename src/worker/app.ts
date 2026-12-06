@@ -340,13 +340,15 @@ export function createApp(authenticate: Authenticate = currentUser) {
     return c.json(searchFoods(term))
   })
 
-  app.get('/api/diet', async (c) => {
+  const dietDayRoute = async (c: Ctx) => {
     const base = await activeMember(c)
     if ('error' in base) return base.error
     return c.json(await dietDay(base.db, base.member.id, dayParam(c)))
-  })
+  }
+  app.get('/api/diet', dietDayRoute)
+  app.get('/api/nutrition/day', dietDayRoute)
 
-  app.put('/api/diet/targets', async (c) => {
+  const targetsRoute = async (c: Ctx) => {
     const base = await activeMember(c)
     if ('error' in base) return base.error
     const body: unknown = await c.req.json().catch(() => null)
@@ -356,16 +358,23 @@ export function createApp(authenticate: Authenticate = currentUser) {
     if (!targets) return bad(c, 'Check the goal and target numbers.')
     await saveTargets(base.db, base.member.id, targets)
     return c.json({ targets })
-  })
+  }
+  app.put('/api/diet/targets', targetsRoute)
+  app.put('/api/nutrition/targets', targetsRoute)
 
-  app.post('/api/diet/logs', async (c) => {
+  const foodLogRoute = async (c: Ctx) => {
     const base = await activeMember(c)
     if ('error' in base) return base.error
     const body: unknown = await c.req.json().catch(() => null)
     if (!body || typeof body !== 'object' || Array.isArray(body))
       return bad(c, 'Send the food and quantity.')
     const raw = body as Record<string, unknown>
-    const meal = isMeal(raw.meal) ? raw.meal : null
+    // `snacks` is the nutrition API's name for the app's pre/post-workout slot.
+    const meal = isMeal(raw.meal)
+      ? raw.meal
+      : raw.meal === 'snacks'
+        ? 'pre_post'
+        : null
     if (!meal) return bad(c, 'Choose breakfast, lunch, pre/post-workout or dinner.')
     const day = raw.date === undefined ? today() : raw.date
     if (!isDay(day)) return bad(c, 'Use a calendar date (YYYY-MM-DD).')
@@ -471,9 +480,11 @@ export function createApp(authenticate: Authenticate = currentUser) {
     const awarded = await evaluateProteinBonus(base.db, base.member.id, day)
     const dayData = await dietDay(base.db, base.member.id, day)
     return c.json({ log, day: dayData, awarded }, 201)
-  })
+  }
+  app.post('/api/diet/logs', foodLogRoute)
+  app.post('/api/nutrition/logs', foodLogRoute)
 
-  app.delete('/api/diet/logs/:id', async (c) => {
+  const deleteFoodLogRoute = async (c: Ctx) => {
     const base = await activeMember(c)
     if ('error' in base) return base.error
     // The member id is part of the predicate: no member can delete another's log.
@@ -483,7 +494,9 @@ export function createApp(authenticate: Authenticate = currentUser) {
       .first<{ day: string }>()
     if (!deleted) return c.json({ error: 'That log entry was not found.' }, 404)
     return c.json({ ok: true, day: deleted.day })
-  })
+  }
+  app.delete('/api/diet/logs/:id', deleteFoodLogRoute)
+  app.delete('/api/nutrition/logs/:id', deleteFoodLogRoute)
 
   app.get('/api/diet/custom-foods', async (c) => {
     const base = await activeMember(c)
@@ -491,24 +504,27 @@ export function createApp(authenticate: Authenticate = currentUser) {
     return c.json({ customFoods: await customFoods(base.db, base.member.id) })
   })
 
-  app.post('/api/diet/custom-foods', async (c) => {
+  const customFoodRoute = async (c: Ctx) => {
     const base = await activeMember(c)
     if ('error' in base) return base.error
     const body: unknown = await c.req.json().catch(() => null)
     if (!body || typeof body !== 'object' || Array.isArray(body))
       return bad(c, 'Send the custom food details.')
     const raw = body as Record<string, unknown>
+    // Accept the nutrition API's field names as well as the diet page's.
+    const field = (snake: string, camel: string) => raw[snake] ?? raw[camel]
     const name = text(raw.name, 80)
     if (name.length < 2) return bad(c, 'Give the dish a name.')
-    const servingUnit = text(raw.servingUnit, 12).toLowerCase() || 'katori'
+    const servingUnit =
+      text(field('serving_label', 'servingUnit'), 12).toLowerCase() || 'katori'
     if (!['g', 'katori', 'piece', 'serving'].includes(servingUnit))
       return bad(c, 'Use g, katori, piece or serving as the unit.')
-    const servingGrams = numberOf(raw.servingGrams, 1, 2000)
+    const servingGrams = numberOf(field('serving_grams', 'servingGrams'), 1, 2000)
     const calories = numberOf(raw.calories, 0, 900)
-    const protein = numberOf(raw.protein, 0, 100)
-    const carbs = numberOf(raw.carbs, 0, 100)
-    const fat = numberOf(raw.fat, 0, 100)
-    const fiber = numberOf(raw.fiber, 0, 100)
+    const protein = numberOf(field('protein_g', 'protein'), 0, 100)
+    const carbs = numberOf(field('carbs_g', 'carbs'), 0, 100)
+    const fat = numberOf(field('fat_g', 'fat'), 0, 100)
+    const fiber = numberOf(field('fiber_g', 'fiber'), 0, 100)
     if (
       servingGrams === null ||
       calories === null ||
@@ -550,7 +566,9 @@ export function createApp(authenticate: Authenticate = currentUser) {
       )
       .run()
     return c.json({ customFood: { ...food } }, 201)
-  })
+  }
+  app.post('/api/diet/custom-foods', customFoodRoute)
+  app.post('/api/nutrition/foods/custom', customFoodRoute)
 
   /* ---------- Day-wise workout log ---------- */
 
@@ -565,11 +583,13 @@ export function createApp(authenticate: Authenticate = currentUser) {
   }
 
   /** Body of a day: sessions, movements, sets, month dots and totals. */
-  app.get('/api/logs/by-date', async (c) => {
+  const dayRoute = async (c: Ctx) => {
     const base = await activeMember(c)
     if ('error' in base) return base.error
     return c.json(await dayLog(base.db, base.user.sub, logDay(c)))
-  })
+  }
+  app.get('/api/logs/by-date', dayRoute)
+  app.get('/api/workout/day', dayRoute)
 
   /** Opens (or reuses) the log for a date, optionally from a saved routine. */
   app.post('/api/logs/sessions', async (c) => {
@@ -628,7 +648,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
     return c.json({ added, day: await dayLog(base.db, base.user.sub, date) }, 201)
   })
 
-  app.post('/api/logs/sets', async (c) => {
+  const saveSetRoute = async (c: Ctx) => {
     const base = await activeMember(c)
     if ('error' in base) return base.error
     const body: unknown = await c.req.json().catch(() => null)
@@ -663,7 +683,9 @@ export function createApp(authenticate: Authenticate = currentUser) {
     if (!saved) return c.json({ error: 'That set was not found.' }, 404)
     const day = await dayLog(base.db, base.user.sub, date)
     return c.json({ set: saved.set, pr: saved.pr, stats: day.stats, day }, 201)
-  })
+  }
+  app.post('/api/logs/sets', saveSetRoute)
+  app.post('/api/workout/sets', saveSetRoute)
 
   app.delete('/api/logs/sets/:setId', async (c) => {
     const base = await activeMember(c)
@@ -691,13 +713,15 @@ export function createApp(authenticate: Authenticate = currentUser) {
     return c.json({ ok: true, day: await dayLog(base.db, base.user.sub, date) })
   })
 
-  app.get('/api/logs/exercises/:exerciseId/history', async (c) => {
+  const historyRoute = async (c: Ctx) => {
     const base = await activeMember(c)
     if ('error' in base) return base.error
-    const exerciseId = decodeURIComponent(c.req.param('exerciseId')).slice(0, 120)
+    const exerciseId = decodeURIComponent(c.req.param('exerciseId') ?? '').slice(0, 120)
     if (!exerciseId) return bad(c, 'Choose a movement.')
     return c.json(await exerciseHistory(base.db, base.user.sub, exerciseId))
-  })
+  }
+  app.get('/api/logs/exercises/:exerciseId/history', historyRoute)
+  app.get('/api/workout/progress/:exerciseId', historyRoute)
 
   app.get('/api/routines', async (c) => {
     const base = await activeMember(c)
@@ -762,7 +786,18 @@ export function createApp(authenticate: Authenticate = currentUser) {
   const streakSummary = async (c: Ctx) => {
     const base = await activeMember(c)
     if ('error' in base) return base.error
-    return c.json(await workoutStreak(base.db, base.user.sub))
+    const tz = Number(c.req.query('tz_offset'))
+    const target = Number(c.req.query('weekly_target'))
+    return c.json(
+      await workoutStreak(base.db, base.user.sub, {
+        // The browser sends -getTimezoneOffset(), so east of UTC is positive.
+        tzOffsetMinutes: Number.isFinite(tz)
+          ? Math.max(-840, Math.min(840, tz))
+          : undefined,
+        weeklyTarget:
+          Number.isFinite(target) && target > 0 ? target : undefined,
+      }),
+    )
   }
 
   app.get('/api/workout/streak', streakSummary)

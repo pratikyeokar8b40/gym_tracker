@@ -410,6 +410,9 @@ test('the streak endpoint counts today and returns a 90-day heatmap', async () =
     weekSets: number
     totalDays: number
     days: { date: string; sets: number; logged: boolean }[]
+    weekProgress: { days: boolean[]; completedCount: number; weeklyTarget: number }
+    heatmap: { date: string; setsCount: number; volumeKg: number }[]
+    restDaysAllowed: number
   }
   expect(streak.current).toBe(1)
   expect(streak.longest).toBeGreaterThanOrEqual(1)
@@ -421,6 +424,40 @@ test('the streak endpoint counts today and returns a 90-day heatmap', async () =
   })
   expect(streak.days[streak.days.length - 1]!.sets).toBeGreaterThanOrEqual(1)
   expect(streak.weekSets).toBeGreaterThanOrEqual(1)
+
+  // The 7-day tracker and the volume heatmap come back in the spec's shape.
+  expect(streak.weekProgress.days).toHaveLength(7)
+  expect(streak.weekProgress.days.filter(Boolean)).toHaveLength(
+    streak.weekProgress.completedCount,
+  )
+  expect(streak.weekProgress.completedCount).toBeGreaterThanOrEqual(1)
+  expect(streak.weekProgress.weeklyTarget).toBe(5)
+  expect(streak.restDaysAllowed).toBe(2)
+  expect(streak.heatmap).toHaveLength(90)
+  const lastCell = streak.heatmap[streak.heatmap.length - 1]!
+  expect(lastCell.date).toBe(istToday)
+  expect(lastCell.setsCount).toBeGreaterThanOrEqual(1)
+  expect(lastCell.volumeKg).toBeGreaterThanOrEqual(0)
+
+  // The day payload carries the sparkline points for each movement card.
+  const dayResponse = await call(
+    `/api/workout/day?date=${istToday}`,
+    'owner-workout',
+  )
+  expect(dayResponse.status).toBe(200)
+  const dayBody = (await dayResponse.json()) as {
+    sessions: {
+      exercises: {
+        exerciseId: string
+        recent?: { date: string; best1rm: number }[]
+      }[]
+    }[]
+  }
+  const bench = dayBody.sessions[0]!.exercises.find(
+    (item) => item.exerciseId === 'Bench_Press',
+  )
+  expect(bench?.recent?.length).toBeGreaterThanOrEqual(1)
+  expect(bench?.recent?.[bench.recent.length - 1]?.date).toBe(istToday)
 
   // The same summary is served on the older path used by the log page.
   expect((await call('/api/logs/streak', 'owner-workout')).status).toBe(200)

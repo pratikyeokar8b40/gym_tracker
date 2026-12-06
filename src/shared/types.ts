@@ -222,6 +222,8 @@ export type WorkoutExercise = {
   defaultRestSec: number
   sets: WorkoutSet[]
   previous: PreviousSession | null
+  /** Up to six recent sessions' best estimated 1RM, oldest first. */
+  recent?: SparkPoint[]
 }
 
 export type WorkoutSession = {
@@ -296,6 +298,25 @@ export type StreakDay = {
   logged: boolean
 }
 
+export type SparkPoint = {
+  date: string
+  best1rm: number
+}
+
+/** One cell of the 90-day contribution grid. */
+export type HeatDay = {
+  date: string
+  setsCount: number
+  volumeKg: number
+}
+
+export type WeekProgress = {
+  /** Monday → Sunday of the week that contains today. */
+  days: boolean[]
+  completedCount: number
+  weeklyTarget: number
+}
+
 export type WorkoutStreak = {
   current: number
   longest: number
@@ -304,6 +325,10 @@ export type WorkoutStreak = {
   totalDays: number
   /** Oldest to newest, ending today (90 entries). */
   days: StreakDay[]
+  weekProgress: WeekProgress
+  heatmap: HeatDay[]
+  /** How the streak is computed, so the UI can explain a rest-day gap. */
+  restDaysAllowed: number
 }
 
 export type Exercise = {

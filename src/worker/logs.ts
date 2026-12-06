@@ -205,6 +205,33 @@ async function previousSession(
 }
 
 /**
+ * The last few sessions' best estimated 1RM for one movement, oldest first.
+ * The mobile log renders it as a 40×16 sparkline in the card header.
+ */
+async function recentBest1rm(
+  db: D1Database,
+  userId: string,
+  exerciseId: string,
+  until: string,
+  limit = 6,
+): Promise<{ date: string; best1rm: number }[]> {
+  const rows = await db
+    .prepare(
+      `SELECT w.session_date AS date, MAX(s.estimated_1rm) AS best
+       FROM workout_sets s JOIN workout_sessions w ON w.id = s.session_id
+       WHERE w.user_id = ? AND s.exercise_id = ? AND s.set_type != 'warmup'
+         AND w.session_date <= ?
+       GROUP BY w.session_date
+       ORDER BY w.session_date DESC LIMIT ?`,
+    )
+    .bind(userId, exerciseId, until, limit)
+    .all<{ date: string; best: number }>()
+  return rows.results
+    .reverse()
+    .map((row) => ({ date: row.date, best1rm: Number(row.best) || 0 }))
+}
+
+/**
  * One calendar day: its sessions with every movement and set, the dates in
  * that month that have a log (for the calendar dots) and the day's totals.
  */
@@ -300,12 +327,12 @@ export async function dayLog(
   await Promise.all(
     ordered.flatMap((session) =>
       session.exercises.map(async (exercise) => {
-        exercise.previous = await previousSession(
-          db,
-          userId,
-          exercise.exerciseId,
-          date,
-        )
+        const [previous, recent] = await Promise.all([
+          previousSession(db, userId, exercise.exerciseId, date),
+          recentBest1rm(db, userId, exercise.exerciseId, date),
+        ])
+        exercise.previous = previous
+        exercise.recent = recent
       }),
     ),
   )
