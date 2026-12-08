@@ -406,6 +406,13 @@
     margin-left: auto;
     gap: 8px;
   }
+  .install-btn {
+    width: 32px;
+    padding: 0;
+  }
+  .install-btn span {
+    display: none;
+  }
   main {
     padding-bottom: calc(
       28px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom))

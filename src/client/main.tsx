@@ -24,6 +24,7 @@ import { AdminPage } from './pages/Admin'
 import { DietPage } from './pages/Diet'
 import { LoginPage } from './pages/Login'
 import { AuthCallbackPage } from './pages/AuthCallback'
+import { InstallButton } from './components/InstallButton'
 import { signOutNow, startNativeAuth, watchAuth } from './supabase'
 import './style.css'
 import './mobile.css'
@@ -163,6 +164,7 @@ function App() {
           )}
         </nav>
         <div className="account">
+          <InstallButton />
           {session?.mode === 'local' ? (
             <span className="badge">Local preview</span>
           ) : session?.user ? (

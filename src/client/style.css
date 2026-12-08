@@ -330,6 +330,11 @@ ol {
   letter-spacing: 0.05em;
 }
 
+/* Header install button: label collapses to the icon on small screens. */
+.install-btn {
+  flex: none;
+}
+
 .btn.icon {
   width: 32px;
   padding: 0;
