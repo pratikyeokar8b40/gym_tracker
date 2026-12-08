@@ -20,7 +20,10 @@ jobs:
     env:
       VITE_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || vars.NEXT_PUBLIC_SUPABASE_URL || vars.VITE_SUPABASE_URL }}
       VITE_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || vars.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || vars.VITE_SUPABASE_ANON_KEY }}
-      VITE_API_ORIGIN: ${{ vars.VITE_API_ORIGIN }}
+      # The packaged app has no same-origin API. Use the repository variable
+      # when it exists and the deployed Worker otherwise, so a missing variable
+      # never bakes https://localhost into the APK.
+      VITE_API_ORIGIN: ${{ vars.VITE_API_ORIGIN || 'https://web-app.pratikyeokar8b40.workers.dev' }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
@@ -36,14 +39,50 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      # The ubuntu runner image already ships the Android SDK; the third-party
+      # setup action kept failing before any build ran, so locate it directly
+      # and stop with a clear error if it is really absent.
       - name: Set up the Android SDK
-        uses: android-actions/setup-android@v3
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK" ] || [ ! -d "$SDK" ]; then
+            for candidate in /usr/local/lib/android/sdk "$HOME/Android/Sdk"; do
+              if [ -d "$candidate" ]; then SDK="$candidate"; break; fi
+            done
+          fi
+          if [ -z "$SDK" ] || [ ! -d "$SDK" ]; then
+            echo "::error::No Android SDK on this runner (checked ANDROID_HOME, ANDROID_SDK_ROOT and /usr/local/lib/android/sdk)."
+            exit 1
+          fi
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "Using the Android SDK at $SDK"
+          ls "$SDK"
 
-      - name: Accept the Android SDK licenses
-        run: yes | sdkmanager --licenses > /dev/null 2>&1 || true
+      - name: Install the Android SDK platform and accept licenses
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:?}"
+          MANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$MANAGER" ] && [ -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then
+            MANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          if [ -z "$MANAGER" ]; then
+            echo "::warning::sdkmanager is unavailable; Gradle will fetch the SDK packages it needs."
+            exit 0
+          fi
+          yes | "$MANAGER" --licenses > /dev/null 2>&1 || true
+          yes | "$MANAGER" "platform-tools" "platforms;android-37" > /dev/null || \
+            echo "::warning::Could not pre-install the SDK platform; Gradle will fetch it."
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
+
+      # Fails the build if the API origin is missing or malformed, and proves
+      # the Worker it was given actually answers /api/health.
+      - name: Check the Worker API origin
+        run: bun scripts/check-api-origin.mjs --probe
 
       - name: Build the web app
         run: bun run build

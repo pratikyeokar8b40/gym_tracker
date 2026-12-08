@@ -106,6 +106,25 @@ export function createApp(authenticate: Authenticate = currentUser) {
     c.header('Cache-Control', 'private, no-store')
     await next()
   })
+  /**
+   * Capacitor serves the packaged app from https://localhost, so its API calls
+   * are cross-origin. Only that origin is answered, and only for a request
+   * that carries a bearer token; every other origin keeps the same-origin rule
+   * enforced in `resolve`.
+   */
+  app.use('/api/*', async (c, next) => {
+    const origin = c.req.header('Origin') ?? null
+    // The preflight carries no bearer token, so the origin alone decides here;
+    // `resolve` still requires a bearer before anything is read or written.
+    if (!isNativeAppOrigin(origin)) return next()
+    c.header('Access-Control-Allow-Origin', origin as string)
+    c.header('Vary', 'Origin')
+    c.header('Access-Control-Allow-Headers', 'Authorization, Content-Type')
+    c.header('Access-Control-Allow-Methods', 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS')
+    c.header('Access-Control-Max-Age', '600')
+    if (c.req.method === 'OPTIONS') return c.body(null, 204)
+    await next()
+  })
   app.use(
     '/api/*',
     bodyLimit({

@@ -22,12 +22,26 @@ export function authRedirect(): string {
 }
 
 /**
+ * The deployed Worker, used only when a native build was made without
+ * `VITE_API_ORIGIN`. Falling back here keeps a local APK on the real backend
+ * instead of sending it to https://localhost, which answers nothing.
+ */
+const DEFAULT_API_ORIGIN = 'https://web-app.pratikyeokar8b40.workers.dev'
+
+const configuredApiOrigin = String(import.meta.env.VITE_API_ORIGIN ?? '').trim()
+
+/**
  * The packaged app has no same-origin API, so the Android build bakes in the
  * deployed Worker origin. The web build keeps relative URLs.
  */
-export const API_ORIGIN = String(
-  import.meta.env.VITE_API_ORIGIN ?? '',
+export const API_ORIGIN = (
+  configuredApiOrigin || (isNative() ? DEFAULT_API_ORIGIN : '')
 ).replace(/\/+$/, '')
+
+if (isNative() && !configuredApiOrigin)
+  console.warn(
+    `[ironhouse] VITE_API_ORIGIN is unset; the app calls ${API_ORIGIN}.`,
+  )
 
 export function apiUrl(path: string): string {
   return API_ORIGIN && path.startsWith('/') ? `${API_ORIGIN}${path}` : path
