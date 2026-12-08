@@ -5,6 +5,7 @@ import { bodyLimit } from 'hono/body-limit'
 import {
   appOrigin,
   currentUser,
+  explainAuth,
   isLocalPreview,
   isNativeAppOrigin,
   isSupabaseBearer,
@@ -113,13 +114,16 @@ export function createApp(authenticate: Authenticate = currentUser) {
     }),
   )
 
-  app.get('/api/session', async (c) =>
-    c.json({
-      user: await authenticate(c.req.raw, c.env),
+  app.get('/api/session', async (c) => {
+    const user = await authenticate(c.req.raw, c.env)
+    return c.json({
+      user,
       mode: sessionMode(c.req.raw, c.env),
       database: Boolean(c.env.DB),
-    }),
-  )
+      // Explains a refused token on the sign-in screen (never the token).
+      ...(user ? {} : { authCheck: await explainAuth(c.req.raw, c.env) }),
+    })
+  })
 
   /** Public floor status. No member identity beyond a nickname leaves this route. */
   app.get('/api/public/summary', async (c) => {

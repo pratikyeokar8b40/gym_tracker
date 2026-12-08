@@ -2,6 +2,8 @@ export type Session = {
   user: { sub: string; name?: string; email?: string } | null
   mode: 'local' | 'supabase' | 'freebuff' | 'setup'
   database: boolean
+  /** Why a bearer token was refused, when there is one. Never a token. */
+  authCheck?: string
 }
 
 export type Role = 'admin' | 'member'

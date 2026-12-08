@@ -70,7 +70,9 @@ export function AuthCallbackPage() {
           id: 'api',
           label: 'Gym account',
           status: 'failed',
-          detail: `The API answered mode=${checked.mode} with no user, so it did not accept this token.`,
+          detail: `The API answered mode=${checked.mode} with no user, so it did not accept this token.${
+            checked.authCheck ? ` Reason: ${checked.authCheck}` : ''
+          }`,
         })
         report([...trace])
         throw new Error(

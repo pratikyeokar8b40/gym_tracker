@@ -1,5 +1,6 @@
 import { createFreebuffAuth } from '@freebuff/auth'
 import type { FreebuffAuth, FreebuffUser } from '@freebuff/auth'
+import { projectUrl } from '../shared/env'
 
 export type Env = {
   ASSETS: Fetcher
@@ -116,7 +117,7 @@ async function supabaseUser(
   if (cached && cached.until > Date.now()) return cached.user
   try {
     const response = await fetch(
-      `${env.SUPABASE_URL.replace(/\/+$/, '')}/auth/v1/user`,
+      `${projectUrl(env.SUPABASE_URL)}/auth/v1/user`,
       {
         headers: {
           Authorization: `Bearer ${token}`,
@@ -167,6 +168,46 @@ export async function currentUser(
   return isLocalPreview(request, env)
     ? { sub: 'local-preview', name: 'Local preview' }
     : null
+}
+
+/**
+ * Why the Supabase check refused a token. Shown on the sign-in screen so a
+ * misconfigured key or an expired token is visible instead of a silent 401.
+ * It never returns the token, the key or the project URL.
+ */
+export async function explainAuth(
+  request: Request,
+  env: Env,
+): Promise<string> {
+  if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY)
+    return 'The server has no SUPABASE_URL / SUPABASE_ANON_KEY configured.'
+  const header = request.headers.get('Authorization')
+  if (!header || !header.startsWith('Bearer '))
+    return 'No bearer token reached the server.'
+  const token = header.slice(7).trim()
+  if (!token) return 'The bearer token was empty.'
+  try {
+    const response = await fetch(
+      `${projectUrl(env.SUPABASE_URL)}/auth/v1/user`,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          apikey: env.SUPABASE_ANON_KEY,
+        },
+        signal: AbortSignal.timeout(5000),
+      },
+    )
+    if (response.ok)
+      return 'Supabase accepted the token but returned no account id.'
+    const body = await response.text().catch(() => '')
+    return `Supabase answered ${response.status}${
+      body ? `: ${body.replace(/\s+/g, ' ').slice(0, 140)}` : ''
+    }`
+  } catch (error) {
+    return `The Supabase check failed: ${
+      error instanceof Error ? error.message : 'network error'
+    }`
+  }
 }
 
 export function appOrigin(request: Request, env: Env): string | null {

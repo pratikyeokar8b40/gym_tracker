@@ -4,12 +4,13 @@ import {
   type SupabaseClient,
 } from '@supabase/supabase-js'
 import { APP_ID, authRedirect, isNative } from './native'
+import { projectUrl } from '../shared/env'
 
 const env = import.meta.env
 
-const url = String(
-  env.VITE_SUPABASE_URL ?? env.NEXT_PUBLIC_SUPABASE_URL ?? '',
-).trim()
+const url = projectUrl(
+  String(env.VITE_SUPABASE_URL ?? env.NEXT_PUBLIC_SUPABASE_URL ?? ''),
+)
 
 const key = String(
   env.VITE_SUPABASE_ANON_KEY ??
