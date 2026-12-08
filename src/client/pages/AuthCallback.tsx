@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, ArrowLeft, Check, Loader2 } from 'lucide-react'
 import type { Me } from '../../shared/types'
 import { Link, api, navigate, useApp } from '../core'
@@ -11,8 +11,13 @@ export function AuthCallbackPage() {
   const { reload } = useApp()
   const [stage, setStage] = useState<Stage>('working')
   const [message, setMessage] = useState('Finishing the sign-in…')
+  // The exchange must happen once per callback URL: a second run would race
+  // the first and the screen would never leave "checking".
+  const started = useRef(false)
 
   useEffect(() => {
+    if (started.current) return
+    started.current = true
     let live = true
     const finish = async () => {
       try {
@@ -36,7 +41,7 @@ export function AuthCallbackPage() {
         if (!live) return
         setStage('done')
         setMessage('Signed in. Opening the floor…')
-        window.setTimeout(() => navigate('/'), 500)
+        window.setTimeout(() => navigate('/'), 300)
       } catch (error) {
         if (!live) return
         setStage('error')

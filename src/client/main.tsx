@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Apple,
@@ -70,7 +70,9 @@ function App() {
   const [ready, setReady] = useState(false)
   const path = usePath()
 
-  async function reload() {
+  // Stable identity: the account screens run effects that must not restart
+  // every time this shell reloads the session.
+  const reload = useCallback(async () => {
     try {
       const current = await api<Session>('/api/session')
       setSession(current)
@@ -87,7 +89,7 @@ function App() {
     } finally {
       setReady(true)
     }
-  }
+  }, [])
 
   useEffect(() => {
     void reload()
@@ -103,9 +105,7 @@ function App() {
       dispose?.()
       stopWatching()
     }
-    // reload only resets session state, so it is stable for this shell.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [reload])
 
   // An account still missing details (older accounts have no phone number) is
   // asked once, wherever it lands. Declining sets profileSkipped so the form
