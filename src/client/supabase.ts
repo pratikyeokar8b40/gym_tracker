@@ -49,11 +49,43 @@ export function supabase(): SupabaseClient | null {
  * The app's D1 API accepts a Supabase access token, so every request carries
  * the current one. Reading the session is local until the token needs a refresh.
  */
+let pendingRefresh: Promise<string | null> | null = null
+
+/**
+ * Forces a single serialized Supabase session refresh so reopening an expired
+ * browser or mobile session does not stampede concurrent refresh token calls.
+ */
+export async function forceRefreshSession(): Promise<string | null> {
+  const auth = supabase()
+  if (!auth) return null
+  if (pendingRefresh) return pendingRefresh
+  pendingRefresh = auth.auth
+    .refreshSession()
+    .then(({ data }) => data.session?.access_token ?? null)
+    .catch(() => null)
+    .finally(() => {
+      pendingRefresh = null
+    })
+  return pendingRefresh
+}
+
+/**
+ * The app's D1 API accepts a Supabase access token, so every request carries
+ * the current one. Expired or near-expiry cached tokens are refreshed first.
+ */
 export async function authHeaders(): Promise<Record<string, string>> {
   const auth = supabase()
   if (!auth) return {}
   const { data } = await auth.auth.getSession()
-  const token = data.session?.access_token
+  const session = data.session
+  if (!session) return {}
+  const expiresAtMs = (session.expires_at ?? 0) * 1000
+  if (expiresAtMs > 0 && expiresAtMs <= Date.now() + 60_000) {
+    const refreshed = await forceRefreshSession()
+    const token = refreshed ?? session.access_token
+    return token ? { Authorization: `Bearer ${token}` } : {}
+  }
+  const token = session.access_token
   return token ? { Authorization: `Bearer ${token}` } : {}
 }
 
@@ -323,11 +355,12 @@ export function watchAuth(onChange: () => void): () => void {
 }
 
 /**
- * Handles a cold start or resume through `com.pratikyeokar.gymtracker://`.
- * Returns a cleanup for the listener.
+ * Handles a cold start or resume through `com.pratikyeokar.gymtracker://`, and
+ * refreshes active sessions whenever the mobile app returns to the foreground.
+ * Returns a cleanup for all listeners.
  */
 export async function startNativeAuth(
-  onSignedIn: () => void,
+  onSignedIn: (source: 'oauth' | 'resume') => void,
 ): Promise<() => void> {
   if (!isNative()) return () => undefined
   const { App } = await import('@capacitor/app')
@@ -336,17 +369,22 @@ export async function startNativeAuth(
     try {
       const session = await completeSignIn(href)
       await syncProfile(session).catch(() => undefined)
-      onSignedIn()
+      onSignedIn('oauth')
     } catch {
       // The login page lets the user retry; no session was created.
     }
   }
-  const listener = await App.addListener('appUrlOpen', (event) => {
+  const urlListener = await App.addListener('appUrlOpen', (event) => {
     void handle(event.url)
+  })
+  const stateListener = await App.addListener('appStateChange', ({ isActive }) => {
+    if (!isActive) return
+    void forceRefreshSession().finally(() => onSignedIn('resume'))
   })
   const launch = await App.getLaunchUrl()
   if (launch?.url) void handle(launch.url)
   return () => {
-    void listener.remove()
+    void urlListener.remove()
+    void stateListener.remove()
   }
 }

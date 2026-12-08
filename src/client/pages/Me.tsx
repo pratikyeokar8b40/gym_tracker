@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { ArrowUpRight, LogIn, LogOut, Save } from 'lucide-react'
+import { ArrowUpRight, LogIn, LogOut, Save, X } from 'lucide-react'
 import { GOALS, GYM } from '../../shared/config'
 import { Link, elapsed, send, timeAgo, useApp } from '../core'
 import { WorkoutLog } from './WorkoutLog'
@@ -85,6 +85,21 @@ export function MePage() {
       setFlash('Saved.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save that entry.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function removeProgress(id: string) {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    setFlash('')
+    try {
+      await send(`/api/me/progress/${id}`, 'DELETE')
+      await reload()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not remove that entry.')
     } finally {
       setBusy(false)
     }
@@ -280,15 +295,25 @@ export function MePage() {
           {progress.length ? (
             <ul className="log-list">
               {progress.slice(0, 8).map((entry) => (
-                <li key={entry.id}>
+                <li key={entry.id} className="log-entry-row">
                   <div>
                     <strong>{entry.workout || 'Bodyweight check'}</strong>
                     <span className="muted small">
                       {timeAgo(entry.loggedAt)}
                       {entry.bodyweightKg !== null && ` · ${entry.bodyweightKg} kg`}
                     </span>
+                    {entry.note && <p className="muted small">{entry.note}</p>}
                   </div>
-                  {entry.note && <p className="muted small">{entry.note}</p>}
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    disabled={busy}
+                    onClick={() => void removeProgress(entry.id)}
+                    aria-label="Remove entry"
+                    title="Remove entry"
+                  >
+                    <X size={13} strokeWidth={1.6} aria-hidden="true" />
+                  </button>
                 </li>
               ))}
             </ul>

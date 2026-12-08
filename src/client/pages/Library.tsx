@@ -83,16 +83,19 @@ function LibraryCard({ exercise }: { exercise: Exercise }) {
   const [open, setOpen] = useState(false)
   const [added, setAdded] = useState(false)
   const [adding, setAdding] = useState(false)
+  const [addError, setAddError] = useState('')
   const drawerId = `description-${exercise.id}`
 
   async function addToLog() {
     if (adding || added) return
     setAdding(true)
+    setAddError('')
     try {
       await addExerciseToToday(exercise.id)
       setAdded(true)
-    } catch {
+    } catch (e) {
       setAdded(false)
+      setAddError(e instanceof Error ? e.message : 'Could not add movement.')
     } finally {
       setAdding(false)
     }
@@ -126,6 +129,7 @@ function LibraryCard({ exercise }: { exercise: Exercise }) {
       </Link>
       {me?.active && (
         <div className="lib-log-row">
+          {addError && <span className="error small">{addError}</span>}
           <button
             type="button"
             className="btn ghost small"

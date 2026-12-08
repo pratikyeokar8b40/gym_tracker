@@ -9,9 +9,9 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.worker.json",
     "test": "bun test",
     "check:api-origin": "bun scripts/check-api-origin.mjs",
-    "cap:sync": "bun scripts/check-api-origin.mjs && bun run build && bunx cap sync android",
-    "cap:open": "bunx cap open android",
-    "android:debug": "bun scripts/check-api-origin.mjs && bunx cap sync android && cd android && ./gradlew assembleDebug",
+    "cap:sync": "bun scripts/check-api-origin.mjs && bun run build && bun x cap sync android",
+    "cap:open": "bun x cap open android",
+    "android:debug": "bun scripts/check-api-origin.mjs && bun x cap sync android && cd android && ./gradlew assembleDebug",
     "build:vercel": "vite build -c vite.vercel.config.ts && node scripts/postbuild.mjs"
   },
   "dependencies": {

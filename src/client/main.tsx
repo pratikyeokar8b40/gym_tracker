@@ -27,7 +27,12 @@ import { SignupPage } from './pages/Signup'
 import { WelcomePage } from './pages/Welcome'
 import { AuthCallbackPage } from './pages/AuthCallback'
 import { InstallButton } from './components/InstallButton'
-import { signOutNow, startNativeAuth, watchAuth } from './supabase'
+import {
+  forceRefreshSession,
+  signOutNow,
+  startNativeAuth,
+  watchAuth,
+} from './supabase'
 import './style.css'
 import './mobile.css'
 import './workout.css'
@@ -63,6 +68,28 @@ function MobileNav({ path }: { path: string }) {
   )
 }
 
+function NotFoundPage({ path }: { path: string }) {
+  return (
+    <main className="wrap section">
+      <header className="page-head">
+        <span className="eyebrow">404</span>
+        <h1>Page not found</h1>
+        <p className="lede">
+          Nothing lives at <code>{path}</code>. Head back to the floor or browse the movement library.
+        </p>
+      </header>
+      <div className="actions">
+        <Link href="/" className="btn">
+          Floor status
+        </Link>
+        <Link href="/library" className="btn ghost">
+          Movement library
+        </Link>
+      </div>
+    </main>
+  )
+}
+
 function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [me, setMe] = useState<Me | null>(null)
@@ -74,7 +101,13 @@ function App() {
   // every time this shell reloads the session.
   const reload = useCallback(async () => {
     try {
-      const current = await api<Session>('/api/session')
+      let current = await api<Session>('/api/session')
+      if (!current.user && current.mode === 'supabase') {
+        const refreshed = await forceRefreshSession()
+        if (refreshed) {
+          current = await api<Session>('/api/session')
+        }
+      }
       setSession(current)
       if (current.user && current.database) {
         const mine = await api<{ me: Me; progress: ProgressEntry[] }>('/api/me')
@@ -96,7 +129,17 @@ function App() {
     const stopWatching = watchAuth(() => void reload())
     let dispose: (() => void) | undefined
     let live = true
-    void startNativeAuth(() => void reload()).then((cleanup) => {
+    void startNativeAuth((source) => {
+      void reload().then(() => {
+        if (
+          source === 'oauth' &&
+          (window.location.pathname === '/login' ||
+            window.location.pathname === '/auth/callback')
+        ) {
+          navigate('/')
+        }
+      })
+    }).then((cleanup) => {
       if (live) dispose = cleanup
       else cleanup()
     })
@@ -106,6 +149,11 @@ function App() {
       stopWatching()
     }
   }, [reload])
+
+  useEffect(() => {
+    if (!ready || !session?.user || session.mode === 'local') return
+    if (path === '/login') navigate('/')
+  }, [ready, session?.user, session?.mode, path])
 
   // An account still missing details (older accounts have no phone number) is
   // asked once, wherever it lands. Declining sets profileSkipped so the form
@@ -156,8 +204,9 @@ function App() {
     )
   }
 
-  let page = <HomePage />
-  if (path === '/library') page = <LibraryPage />
+  let page = <NotFoundPage path={path} />
+  if (path === '/') page = <HomePage />
+  else if (path === '/library') page = <LibraryPage />
   else if (path.startsWith('/library/'))
     page = <ExercisePage id={decodeURIComponent(path.slice('/library/'.length))} />
   else if (path === '/leaderboard') page = <LeaderboardPage />

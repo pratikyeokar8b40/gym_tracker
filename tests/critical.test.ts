@@ -1,0 +1,327 @@
+/**
+ * Critical boundaries: unauthenticated access, cross-origin rules (including
+ * the packaged app's https://localhost origin), per-member isolation and input
+ * validation. These are the checks that would let one member read or change
+ * another member's data, or let a website drive the API with a stolen origin.
+ */
+import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { Miniflare } from 'miniflare'
+import { createApp } from '../src/worker/app'
+import type { Env } from '../src/worker/auth'
+
+const runtime = new Miniflare({
+  workers: [
+    {
+      config: {
+        name: 'critical-db',
+        compatibilityDate: '2026-11-11',
+        manifest: {
+          mainModule: 'index.js',
+          modules: {
+            'index.js': {
+              type: 'esm',
+              contents:
+                'export default { fetch() { return new Response("test") } }',
+            },
+          },
+        },
+        env: { DB: { type: 'd1', name: 'gym-critical-test' } },
+      },
+    },
+  ],
+  port: 0,
+})
+let env: Env
+beforeAll(async () => {
+  const db = await runtime.getD1Database('DB')
+  env = {
+    DB: db as unknown as D1Database,
+    APP_ORIGIN: 'https://gym.example.test',
+    ASSETS: {
+      fetch: async () => new Response('public page'),
+    } as unknown as Fetcher,
+  }
+}, 20_000)
+afterAll(() => runtime.dispose())
+
+const app = createApp(async (request) => {
+  const sub = request.headers.get('test-user')
+  return sub ? { sub } : null
+})
+
+const call = (
+  path: string,
+  user?: string,
+  method = 'GET',
+  body?: unknown,
+  origin = env.APP_ORIGIN!,
+) =>
+  app.request(
+    `https://gym.example.test${path}`,
+    {
+      method,
+      headers: {
+        ...(user ? { 'test-user': user } : {}),
+        Origin: origin,
+        'Content-Type': 'application/json',
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    },
+    env,
+  )
+const json = async <T>(response: Response) => (await response.json()) as T
+
+const PRIVATE: [string, string][] = [
+  ['/api/me', 'GET'],
+  ['/api/me/sets?exerciseId=Squat', 'GET'],
+  ['/api/me/profile', 'POST'],
+  ['/api/me/profile/skip', 'POST'],
+  ['/api/me/checkin', 'POST'],
+  ['/api/me/checkout', 'POST'],
+  ['/api/me/progress', 'POST'],
+  ['/api/me/progress/some-id', 'DELETE'],
+  ['/api/foods?q=dal', 'GET'],
+  ['/api/diet', 'GET'],
+  ['/api/nutrition/day', 'GET'],
+  ['/api/diet/targets', 'PUT'],
+  ['/api/nutrition/targets', 'PUT'],
+  ['/api/diet/logs', 'POST'],
+  ['/api/nutrition/logs', 'POST'],
+  ['/api/diet/logs/some-id', 'DELETE'],
+  ['/api/nutrition/logs/some-id', 'DELETE'],
+  ['/api/diet/custom-foods', 'GET'],
+  ['/api/diet/custom-foods', 'POST'],
+  ['/api/nutrition/foods/custom', 'POST'],
+  ['/api/diet/custom-foods/some-id', 'DELETE'],
+  ['/api/nutrition/foods/custom/some-id', 'DELETE'],
+  ['/api/logs/by-date', 'GET'],
+  ['/api/workout/day', 'GET'],
+  ['/api/logs/sessions', 'POST'],
+  ['/api/logs/sessions/some-id', 'PATCH'],
+  ['/api/logs/sessions/some-id', 'DELETE'],
+  ['/api/logs/sessions/some-id/exercises', 'POST'],
+  ['/api/logs/sessions/some-id/exercises/Squat', 'PATCH'],
+  ['/api/logs/sets', 'POST'],
+  ['/api/workout/sets', 'POST'],
+  ['/api/logs/sets/some-id', 'DELETE'],
+  ['/api/logs/sessions/some-id/exercises/Squat', 'DELETE'],
+  ['/api/logs/exercises/Squat/history', 'GET'],
+  ['/api/workout/progress/Squat', 'GET'],
+  ['/api/routines', 'GET'],
+  ['/api/routines', 'POST'],
+  ['/api/routines/some-id', 'DELETE'],
+  ['/api/workout/streak', 'GET'],
+  ['/api/logs/streak', 'GET'],
+  ['/api/nutrition/search?q=rice', 'GET'],
+  ['/api/nutrition/barcode/1234567890123', 'GET'],
+  ['/api/nutrition/import', 'POST'],
+  ['/api/admin/members', 'GET'],
+  ['/api/admin/members', 'POST'],
+  ['/api/admin/members/some-id', 'PATCH'],
+  ['/api/admin/members/some-id', 'DELETE'],
+  ['/api/admin/members/some-id/checkin', 'POST'],
+  ['/api/admin/visits/some-id/checkout', 'POST'],
+  ['/api/admin/live', 'GET'],
+  ['/api/admin/diet', 'GET'],
+  ['/api/admin/members/some-id/diet', 'GET'],
+  ['/api/admin/members/some-id/diet-plan', 'POST'],
+]
+
+test('every private route answers 401 signed out, and never leaks a body', async () => {
+  for (const [path, method] of PRIVATE) {
+    const response = await call(path, undefined, method)
+    expect({ path, method, status: response.status }).toEqual({
+      path,
+      method,
+      status: 401,
+    })
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store')
+    expect(await json<{ error: string }>(response)).toEqual({
+      error: 'Sign in required.',
+    })
+  }
+})
+
+test('the packaged app origin gets CORS, a foreign origin never does', async () => {
+  const preflight = await call('/api/me/checkin', undefined, 'OPTIONS', undefined, 'https://localhost')
+  expect(preflight.status).toBe(204)
+  expect(preflight.headers.get('Access-Control-Allow-Origin')).toBe('https://localhost')
+  expect(preflight.headers.get('Access-Control-Allow-Headers')).toContain('Authorization')
+  expect(preflight.headers.get('Vary')).toBe('Origin')
+
+  const capacitor = await call('/api/me', undefined, 'GET', undefined, 'capacitor://localhost')
+  expect(capacitor.headers.get('Access-Control-Allow-Origin')).toBe('capacitor://localhost')
+
+  // Data still needs a token: the origin alone grants nothing.
+  expect(
+    (await call('/api/me', undefined, 'GET', undefined, 'https://localhost')).status,
+  ).toBe(401)
+
+  // A lookalike hostname is not the app.
+  const lookalike = await call(
+    '/api/me',
+    undefined,
+    'GET',
+    undefined,
+    'https://localhost.evil.example',
+  )
+  expect(lookalike.headers.get('Access-Control-Allow-Origin')).toBeNull()
+
+  const foreign = await call('/api/session', undefined, 'GET', undefined, 'https://evil.example')
+  expect(foreign.headers.get('Access-Control-Allow-Origin')).toBeNull()
+
+  // Cross-origin writes from anywhere but the app and the site are refused.
+  expect(
+    (
+      await call('/api/me/checkin', 'owner-critical', 'POST', undefined, 'https://evil.example')
+    ).status,
+  ).toBe(403)
+  expect(
+    (await call('/api/me/checkin', 'owner-critical', 'POST')).status,
+  ).toBe(200)
+})
+
+test('admin routes refuse a member even when signed in', async () => {
+  await call('/api/me', 'owner-critical')
+  await call('/api/me', 'member-critical')
+  const list = await json<{ members: { id: string; nickname: string }[] }>(
+    await call('/api/admin/members', 'owner-critical'),
+  )
+  const member = list.members.find((row) => row.nickname === 'New')
+  expect(member).toBeTruthy()
+  await call(`/api/admin/members/${member!.id}`, 'owner-critical', 'PATCH', { active: true })
+
+  for (const [path, method] of PRIVATE.filter(([path]) => path.startsWith('/api/admin/'))) {
+    const response = await call(path, 'member-critical', method)
+    // 403 for the gate, 400/404 from a route that validates before it checks.
+    expect({ path, status: response.status }).toEqual({
+      path,
+      status: [403, 400, 404].includes(response.status) ? response.status : -1,
+    })
+  }
+  expect((await call('/api/admin/members', 'member-critical')).status).toBe(403)
+  // A member cannot promote themselves through the member write route.
+  expect(
+    (
+      await call('/api/admin/members/' + member!.id, 'member-critical', 'PATCH', {
+        role: 'admin',
+      })
+    ).status,
+  ).toBe(403)
+  expect(
+    (await json<{ members: { id: string; role: string }[] }>(
+      await call('/api/admin/members', 'owner-critical'),
+    )).members.find((row) => row.id === member!.id)?.role,
+  ).toBe('member')
+})
+
+test('an admin cannot demote or delete their own account', async () => {
+  const me = await json<{ me: { id: string } }>(await call('/api/me', 'owner-critical'))
+  expect(
+    (
+      await call(`/api/admin/members/${me.me.id}`, 'owner-critical', 'PATCH', {
+        role: 'member',
+      })
+    ).status,
+  ).toBe(400)
+  expect(
+    (await call(`/api/admin/members/${me.me.id}`, 'owner-critical', 'DELETE')).status,
+  ).toBe(400)
+  // Unknown ids are 404s, not silent successes.
+  expect(
+    (await call('/api/admin/members/missing', 'owner-critical', 'PATCH', {})).status,
+  ).toBe(404)
+})
+
+test('one member cannot touch another member log or dish', async () => {
+  const ownerFood = await call('/api/diet/custom-foods', 'owner-critical', 'POST', {
+    name: 'Owner only dish',
+    servingUnit: 'katori',
+    servingGrams: 100,
+    calories: 300,
+    protein: 30,
+    carbs: 20,
+    fat: 8,
+    fiber: 2,
+  })
+  expect(ownerFood.status).toBe(201)
+  const ownerFoodId = (await json<{ customFood: { id: string } }>(ownerFood)).customFood.id
+
+  const ownerLog = await call('/api/diet/logs', 'owner-critical', 'POST', {
+    meal: 'lunch',
+    customFoodId: ownerFoodId,
+    quantity: 100,
+    unit: 'g',
+  })
+  expect(ownerLog.status).toBe(201)
+  const logId = (await json<{ day: { logs: { id: string }[] } }>(ownerLog)).day.logs[0]!.id
+
+  expect(
+    (await call(`/api/diet/logs/${logId}`, 'member-critical', 'DELETE')).status,
+  ).toBe(404)
+  expect(
+    (
+      await call('/api/diet/logs', 'member-critical', 'POST', {
+        meal: 'lunch',
+        customFoodId: ownerFoodId,
+        quantity: 100,
+        unit: 'g',
+      })
+    ).status,
+  ).toBe(404)
+
+  const memberDay = await json<{ logs: { id: string }[] }>(
+    await call('/api/diet', 'member-critical'),
+  )
+  expect(memberDay.logs.some((log) => log.id === logId)).toBe(false)
+
+  // Workout sets are scoped the same way.
+  const opened = await json<{ sessionId: string }>(
+    await call('/api/logs/sessions', 'owner-critical', 'POST', {}),
+  )
+  const set = await json<{ set: { id: string } }>(
+    await call('/api/logs/sets', 'owner-critical', 'POST', {
+      sessionId: opened.sessionId,
+      exerciseId: 'Squat',
+      weightKg: 100,
+      reps: 5,
+    }),
+  )
+  expect(
+    (await call(`/api/logs/sets/${set.set.id}`, 'member-critical', 'DELETE')).status,
+  ).toBe(404)
+})
+
+test('validation rejects bad shapes instead of writing them', async () => {
+  const cases: [string, string, unknown][] = [
+    ['/api/me/profile', 'POST', { name: 'A', gender: 'male', age: 30, phone: '12345678', goal: 'cut' }],
+    ['/api/me/profile', 'POST', { name: 'Valid Name', gender: 'male', age: 5, phone: '12345678', goal: 'cut' }],
+    ['/api/me/profile', 'POST', { name: 'Valid Name', gender: 'male', age: 30, phone: '', goal: 'cut' }],
+    ['/api/me/progress', 'POST', { bodyweightKg: 5000 }],
+    ['/api/me/progress', 'POST', { weightKg: 60 }],
+    ['/api/me/progress', 'POST', { exerciseId: 'Squat', weightKg: 60, reps: 0 }],
+    ['/api/diet/targets', 'PUT', { goal: 'shred', calories: 2000, protein: 100, carbs: 100, fat: 50 }],
+    ['/api/diet/logs', 'POST', { meal: 'brunch', foodId: 'x', quantity: 100 }],
+    ['/api/diet/logs', 'POST', { meal: 'lunch', foodId: 'x', quantity: 0 }],
+    ['/api/diet/logs', 'POST', { meal: 'lunch', foodId: 'x', quantity: 100, date: '2999-01-01' }],
+    ['/api/diet/custom-foods', 'POST', { name: 'X', servingUnit: 'bowl', servingGrams: 100, calories: 10, protein: 1, carbs: 1, fat: 1, fiber: 0 }],
+    ['/api/logs/sessions', 'POST', { date: '15-01-2026' }],
+  ]
+  for (const [path, method, body] of cases) {
+    const response = await call(path, 'owner-critical', method, body)
+    expect({ path, status: response.status }).toEqual({ path, status: 400 })
+  }
+})
+
+test('unknown API routes and oversized bodies are handled, not crashed', async () => {
+  const missing = await call('/api/nope', 'owner-critical')
+  expect(missing.status).toBe(404)
+  expect(await json<{ error: string }>(missing)).toEqual({ error: 'Endpoint not found.' })
+
+  expect(await (await call('/some/page')).text()).toBe('public page')
+
+  const huge = await call('/api/me/progress', 'owner-critical', 'POST', {
+    note: 'x'.repeat(20_000),
+  })
+  expect(huge.status).toBe(413)
+})

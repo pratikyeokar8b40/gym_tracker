@@ -1,0 +1,148 @@
+import { readFileSync } from 'node:fs'
+import { describe, expect, test } from 'bun:test'
+import { searchExercises } from '../src/client/exerciseSearch'
+import { sortByPopularity } from '../src/client/popularity'
+import type { Exercise } from '../src/shared/types'
+
+const rawLibrary = JSON.parse(
+  readFileSync('public/exercises.json', 'utf8'),
+) as Array<{
+  id: string
+  name: string
+  category?: string
+  primaryMuscles?: string[]
+  secondaryMuscles?: string[]
+  equipment?: string | null
+  gifUrl?: string
+}>
+
+const EXERCISES: Exercise[] = rawLibrary.map((item) => ({
+  id: item.id,
+  name: item.name,
+  category: item.category ?? 'strength',
+  primaryMuscles: item.primaryMuscles ?? [],
+  secondaryMuscles: item.secondaryMuscles ?? [],
+  equipment: item.equipment ?? null,
+  level: 'intermediate',
+  force: null,
+  mechanic: null,
+  instructions: [],
+  images: [],
+  gifUrl: item.gifUrl,
+}))
+
+function assertGifFirst(items: Exercise[], query: string) {
+  let seenNonGif = false
+  for (const item of items) {
+    const hasGif = Boolean(item.gifUrl)
+    if (!hasGif) seenNonGif = true
+    if (seenNonGif && hasGif) {
+      throw new Error(
+        `Query "${query}" returned GIF exercise "${item.name}" after a non-GIF exercise`,
+      )
+    }
+  }
+}
+
+describe('Exercise search: body parts, typos, splits & GIF-first ordering', () => {
+  const queries = [
+    'chest',
+    'back',
+    'leg',
+    'legs',
+    'quads',
+    'quadriceps',
+    'hamstrings',
+    'glutes',
+    'calves',
+    'calf',
+    'biceps',
+    'bicep',
+    'triceps',
+    'tricep',
+    'forearms',
+    'shoulders',
+    'shoulder',
+    'lats',
+    'traps',
+    'abs',
+    'abdominals',
+    'obliques',
+    'abductors',
+    'adductors',
+    'neck',
+    'lower back',
+    'middle back',
+    'push',
+    'pull',
+    'upper',
+    'lower',
+    'cardio',
+    'hiit',
+    'bench',
+    'bnech',
+    'sqaut',
+    'pulldwn',
+    'deadlift',
+    'curl',
+    'pushup',
+    'pullup',
+  ]
+
+  for (const query of queries) {
+    test(`"${query}" returns relevant results with GIF exercises first`, () => {
+      const result = searchExercises(EXERCISES, query)
+      expect(result.items.length).toBeGreaterThan(0)
+      assertGifFirst(result.items, query)
+    })
+  }
+
+  test('sortByPopularity puts GIF exercises ahead of non-GIF exercises', () => {
+    const sample: Exercise[] = [
+      {
+        id: 'non-gif-bench',
+        name: 'Bench Press',
+        category: 'strength',
+        primaryMuscles: ['chest'],
+        secondaryMuscles: ['triceps'],
+        equipment: 'barbell',
+        level: 'intermediate',
+        force: 'push',
+        mechanic: 'compound',
+        instructions: [],
+        images: [],
+      },
+      {
+        id: 'gif-pushup',
+        name: 'Push-Up',
+        category: 'strength',
+        primaryMuscles: ['chest'],
+        secondaryMuscles: ['triceps'],
+        equipment: 'body only',
+        level: 'beginner',
+        force: 'push',
+        mechanic: 'compound',
+        instructions: [],
+        images: [],
+        gifUrl: 'https://example.test/pushup.gif',
+      },
+      {
+        id: 'non-gif-fly',
+        name: 'Cable Fly',
+        category: 'strength',
+        primaryMuscles: ['chest'],
+        secondaryMuscles: [],
+        equipment: 'cable',
+        level: 'beginner',
+        force: 'push',
+        mechanic: 'isolation',
+        instructions: [],
+        images: [],
+      },
+    ]
+
+    const sorted = sortByPopularity(sample)
+    expect(sorted[0]?.id).toBe('gif-pushup')
+    assertGifFirst(sorted, 'sortByPopularity')
+  })
+})

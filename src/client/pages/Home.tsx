@@ -1,40 +1,54 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   ArrowRight,
   ArrowUpRight,
   ClipboardList,
+  LogIn,
+  LogOut,
   ScanLine,
   TrendingUp,
 } from 'lucide-react'
 import { GYM } from '../../shared/config'
 import type { PublicSummary } from '../../shared/types'
-import { Link, api, useApp } from '../core'
+import { Link, api, send, useApp } from '../core'
 
 export function HomePage() {
-  const { me, session } = useApp()
+  const { me, session, reload } = useApp()
   const [summary, setSummary] = useState<PublicSummary | null>(null)
   const [failed, setFailed] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [visitError, setVisitError] = useState('')
 
-  useEffect(() => {
-    let live = true
-    const load = () =>
+  const load = useCallback(
+    () =>
       api<PublicSummary>('/api/public/summary')
         .then((data) => {
-          if (live) {
-            setSummary(data)
-            setFailed(false)
-          }
+          setSummary(data)
+          setFailed(false)
         })
-        .catch(() => {
-          if (live) setFailed(true)
-        })
-    load()
-    const timer = window.setInterval(load, 45000)
-    return () => {
-      live = false
-      window.clearInterval(timer)
+        .catch(() => setFailed(true)),
+    [],
+  )
+
+  useEffect(() => {
+    void load()
+    const timer = window.setInterval(() => void load(), 45000)
+    return () => window.clearInterval(timer)
+  }, [load])
+
+  async function toggleVisit() {
+    if (!me?.active || busy) return
+    setBusy(true)
+    setVisitError('')
+    try {
+      await send(me.inside ? '/api/me/checkout' : '/api/me/checkin', 'POST')
+      await Promise.all([reload(), load()])
+    } catch (e) {
+      setVisitError(e instanceof Error ? e.message : 'Could not update your visit.')
+    } finally {
+      setBusy(false)
     }
-  }, [])
+  }
 
   const inside = summary?.occupancy ?? 0
   const fill = Math.min(100, Math.round((inside / GYM.capacity) * 100))
@@ -59,7 +73,22 @@ export function HomePage() {
           </h1>
           <p className="lede">{GYM.blurb}</p>
           <div className="actions">
-            <Link href="/library" className="btn">
+            {me?.active && (
+              <button
+                type="button"
+                className={me.inside ? 'btn ghost' : 'btn'}
+                onClick={() => void toggleVisit()}
+                disabled={busy}
+              >
+                {me.inside ? (
+                  <LogOut size={16} strokeWidth={1.5} aria-hidden="true" />
+                ) : (
+                  <LogIn size={16} strokeWidth={1.5} aria-hidden="true" />
+                )}
+                {busy ? 'Working…' : me.inside ? 'Check out' : 'Check in'}
+              </button>
+            )}
+            <Link href="/library" className={me?.active ? 'btn ghost' : 'btn'}>
               Movement library
               <ArrowRight size={16} strokeWidth={1.5} aria-hidden="true" />
             </Link>
@@ -68,6 +97,7 @@ export function HomePage() {
               <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden="true" />
             </Link>
           </div>
+          {visitError && <p className="error small">{visitError}</p>}
           {session?.mode === 'local' && (
             <p className="notice">
               Local preview: signed in as the demo owner, so the member desk is

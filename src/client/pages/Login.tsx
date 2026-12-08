@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ArrowLeft, ArrowRight, Loader2, LockKeyhole, Mail } from 'lucide-react'
 import { GYM } from '../../shared/config'
@@ -23,6 +23,21 @@ export function LoginPage() {
   const [busy, setBusy] = useState<'google' | 'email' | null>(null)
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
+
+  useEffect(() => {
+    if (busy !== 'google') return
+    const resetIfReturned = () => {
+      if (document.visibilityState === 'visible') {
+        setBusy((current) => (current === 'google' ? null : current))
+      }
+    }
+    document.addEventListener('visibilitychange', resetIfReturned)
+    window.addEventListener('focus', resetIfReturned)
+    return () => {
+      document.removeEventListener('visibilitychange', resetIfReturned)
+      window.removeEventListener('focus', resetIfReturned)
+    }
+  }, [busy])
 
   // The local preview identity signs in automatically, but the login screen
   // still shows its real form so the design and email fallback stay visible.

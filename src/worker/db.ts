@@ -233,7 +233,11 @@ export async function memberStats(db: D1Database, id: string): Promise<Stats> {
     .prepare(
       `SELECT
         (SELECT COUNT(*) FROM visits WHERE member_id = ?1 AND checked_in_at >= ?2) AS visits,
-        (SELECT COUNT(*) FROM progress WHERE member_id = ?1 AND logged_at >= ?2) AS logs,
+        ((SELECT COUNT(*) FROM progress WHERE member_id = ?1 AND logged_at >= ?2) +
+         (SELECT COUNT(DISTINCT w.id) FROM workout_sessions w
+           JOIN workout_sets s ON s.session_id = w.id
+           JOIN members m ON m.user_sub = w.user_id
+           WHERE m.id = ?1 AND w.started_at >= ?2)) AS logs,
         (SELECT COUNT(*) FROM diet_bonus WHERE member_id = ?1 AND day >= ?4) AS diet_days,
         (SELECT checked_in_at FROM visits
           WHERE member_id = ?1 AND checked_out_at IS NULL AND checked_in_at >= ?3
@@ -247,15 +251,14 @@ export async function memberStats(db: D1Database, id: string): Promise<Stats> {
 async function streakDays(db: D1Database, id: string): Promise<number> {
   const rows = await db
     .prepare(
-      `SELECT DISTINCT date(checked_in_at / 1000, 'unixepoch') AS d
+      `SELECT DISTINCT date((checked_in_at / 1000) + 19800, 'unixepoch') AS d
        FROM visits WHERE member_id = ? AND checked_in_at >= ?
        ORDER BY d DESC`,
     )
     .bind(id, Date.now() - 90 * DAY_MS)
     .all<{ d: string }>()
   const seen = new Set(rows.results.map((r) => r.d))
-  const key = (offset: number) =>
-    new Date(Date.now() - offset * DAY_MS).toISOString().slice(0, 10)
+  const key = (offset: number) => istDay(Date.now() - offset * DAY_MS)
   const start = seen.has(key(0)) ? 0 : seen.has(key(1)) ? 1 : -1
   if (start < 0) return 0
   let streak = 0
@@ -315,7 +318,10 @@ export async function leaderboard(
     .prepare(
       `SELECT m.nickname,
         (SELECT COUNT(*) FROM visits v WHERE v.member_id = m.id AND v.checked_in_at >= ?1) AS visits,
-        (SELECT COUNT(*) FROM progress p WHERE p.member_id = m.id AND p.logged_at >= ?1) AS logs,
+        ((SELECT COUNT(*) FROM progress p WHERE p.member_id = m.id AND p.logged_at >= ?1) +
+         (SELECT COUNT(DISTINCT w.id) FROM workout_sessions w
+           JOIN workout_sets s ON s.session_id = w.id
+           WHERE m.user_sub IS NOT NULL AND w.user_id = m.user_sub AND w.started_at >= ?1)) AS logs,
         (SELECT COUNT(*) FROM diet_bonus b WHERE b.member_id = m.id AND b.day >= ?3) AS protein_days,
         ((SELECT COUNT(*) FROM visits v WHERE v.member_id = m.id AND v.checked_out_at IS NULL
           AND v.checked_in_at >= ?2) > 0) AS inside
@@ -384,7 +390,10 @@ export async function listMembers(db: D1Database): Promise<AdminMember[]> {
       `SELECT m.id, m.name, m.nickname, m.plan, m.phone, m.email, m.role,
               m.active, m.joined_at, m.user_sub,
         (SELECT COUNT(*) FROM visits v WHERE v.member_id = m.id AND v.checked_in_at >= ?1) AS visits,
-        (SELECT COUNT(*) FROM progress p WHERE p.member_id = m.id AND p.logged_at >= ?1) AS logs,
+        ((SELECT COUNT(*) FROM progress p WHERE p.member_id = m.id AND p.logged_at >= ?1) +
+         (SELECT COUNT(DISTINCT w.id) FROM workout_sessions w
+           JOIN workout_sets s ON s.session_id = w.id
+           WHERE m.user_sub IS NOT NULL AND w.user_id = m.user_sub AND w.started_at >= ?1)) AS logs,
         (SELECT COUNT(*) FROM diet_bonus b WHERE b.member_id = m.id AND b.day >= ?3) AS protein_days,
         ((SELECT COUNT(*) FROM visits v WHERE v.member_id = m.id AND v.checked_out_at IS NULL
           AND v.checked_in_at >= ?2) > 0) AS inside

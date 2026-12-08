@@ -86,6 +86,16 @@ function wordsOf(value: string): string[] {
     .map(singularWord)
 }
 
+function expandedWords(normalized: string): string[] {
+  const raw = normalized.split(' ').filter(Boolean)
+  const out = new Set<string>()
+  for (const w of raw) {
+    out.add(w)
+    out.add(singularWord(w))
+  }
+  return [...out]
+}
+
 export function queryTokens(query: string): string[] {
   return [...new Set(wordsOf(query).filter((word) => !STOP_WORDS.has(word)))]
 }
@@ -167,7 +177,7 @@ function relatedScore(
   for (const term of related) {
     const target = normalizeText(term)
     if (!target) continue
-    const head = target.split(' ')[0] ?? ''
+    const head = singularWord(target.split(' ')[0] ?? '')
     if (!head) continue
     // The first listed movement is the best example of the body part, so
     // "leg" leads with squats, lunges and presses before curls.
@@ -312,8 +322,8 @@ export function rankSearch<T>(
     const { primary, secondary = '' } = field(item)
     const title = normalizeText(primary)
     const extra = normalizeText(secondary)
-    const titleWords = title.split(' ').filter(Boolean)
-    const extraWords = extra.split(' ').filter(Boolean)
+    const titleWords = expandedWords(title)
+    const extraWords = expandedWords(extra)
     let score = 0
     let direct = false
     if (title === phrase) {
@@ -375,6 +385,7 @@ export function rankSearch<T>(
 export const EXERCISE_SYNONYMS: SynonymMap = {
   chest: ['bench', 'press', 'fly', 'flye', 'pushup', 'dip', 'pec', 'pectoral'],
   pec: ['chest', 'bench', 'fly', 'flye', 'press'],
+  pectoral: ['chest', 'bench', 'fly', 'flye', 'press'],
   back: [
     'row',
     'pulldown',
@@ -388,13 +399,23 @@ export const EXERCISE_SYNONYMS: SynonymMap = {
     'hyperextension',
   ],
   lat: ['pulldown', 'pullup', 'row', 'chinup'],
+  wing: ['lat', 'pulldown', 'pullup', 'row'],
   trap: ['shrug', 'row', 'back', 'shoulder'],
   shoulder: ['delt', 'overhead', 'press', 'lateral', 'raise', 'rear', 'front', 'arnold'],
   delt: ['shoulder', 'lateral', 'rear', 'overhead', 'press', 'raise', 'front'],
+  deltoid: ['shoulder', 'delt', 'lateral', 'press', 'raise'],
   leg: ['squat', 'lunge', 'press', 'rdl', 'deadlift', 'curl', 'extension', 'calf', 'thrust'],
   quad: ['squat', 'lunge', 'press', 'extension', 'leg'],
+  quadricep: ['squat', 'lunge', 'press', 'extension', 'leg'],
+  thigh: ['squat', 'lunge', 'leg', 'quadricep', 'hamstring'],
   glute: ['thrust', 'squat', 'lunge', 'deadlift', 'kickback', 'abduction', 'bridge'],
+  booty: ['glute', 'thrust', 'bridge', 'squat', 'lunge'],
+  butt: ['glute', 'thrust', 'bridge', 'squat', 'lunge'],
+  hip: ['glute', 'thrust', 'abductor', 'adductor', 'bridge', 'deadlift'],
+  abductor: ['abductors', 'hip', 'glute', 'band', 'side'],
+  adductor: ['adductors', 'hip', 'groin', 'thigh', 'squat'],
   ham: ['rdl', 'curl', 'deadlift', 'good morning', 'leg'],
+  hamstring: ['rdl', 'curl', 'deadlift', 'good morning', 'leg'],
   rdl: ['deadlift', 'hamstring', 'romanian'],
   arm: ['bicep', 'tricep', 'curl', 'pushdown', 'extension', 'skull', 'dip'],
   bi: ['bicep', 'curl'],
@@ -403,10 +424,20 @@ export const EXERCISE_SYNONYMS: SynonymMap = {
   tricep: ['pushdown', 'extension', 'skull', 'dip', 'arm', 'kickback'],
   abs: ['ab', 'abdominal', 'core', 'plank', 'crunch', 'leg raise', 'situp', 'oblique'],
   ab: ['abs', 'abdominal', 'core', 'plank', 'crunch', 'leg raise', 'situp'],
+  abdominal: ['abs', 'ab', 'core', 'plank', 'crunch', 'leg raise', 'situp'],
   core: ['abs', 'plank', 'crunch', 'leg raise', 'oblique', 'abdominal'],
+  oblique: ['abdominals', 'twist', 'russian', 'side', 'plank', 'crunch'],
   calf: ['raise', 'leg', 'gastrocnemius', 'soleus'],
   forearm: ['wrist', 'curl', 'grip'],
+  wrist: ['forearm', 'curl', 'grip'],
   neck: ['shrug', 'extension', 'curl'],
+  push: ['bench', 'press', 'pushup', 'dip', 'shoulder', 'tricep', 'fly'],
+  pull: ['row', 'pulldown', 'pullup', 'chinup', 'deadlift', 'curl', 'bicep'],
+  upper: ['chest', 'back', 'shoulder', 'bench', 'row', 'press', 'pullup'],
+  lower: ['squat', 'deadlift', 'lunge', 'leg', 'quadricep', 'hamstring', 'glute', 'calf'],
+  cardio: ['run', 'sprint', 'jump', 'rope', 'burpee', 'mountain', 'bike', 'kettlebell'],
+  hiit: ['burpee', 'mountain', 'jump', 'sprint', 'kettlebell', 'battle'],
+  full: ['burpee', 'thruster', 'clean', 'snatch', 'deadlift', 'squat', 'kettlebell'],
 }
 
 /** Indian kitchen and macro terms, mapped to foods in the three datasets. */

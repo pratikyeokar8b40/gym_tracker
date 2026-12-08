@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ArrowLeft, ArrowRight, Loader2, LockKeyhole, Mail } from 'lucide-react'
 import type { DietGoal, Gender } from '../../shared/types'
@@ -39,6 +39,21 @@ export function SignupPage() {
   const [busy, setBusy] = useState<Busy>(null)
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
+
+  useEffect(() => {
+    if (busy !== 'google') return
+    const resetIfReturned = () => {
+      if (document.visibilityState === 'visible') {
+        setBusy((current) => (current === 'google' ? null : current))
+      }
+    }
+    document.addEventListener('visibilitychange', resetIfReturned)
+    window.addEventListener('focus', resetIfReturned)
+    return () => {
+      document.removeEventListener('visibilitychange', resetIfReturned)
+      window.removeEventListener('focus', resetIfReturned)
+    }
+  }, [busy])
 
   function readDetails() {
     const cleanName = name.trim().replace(/\s+/g, ' ')

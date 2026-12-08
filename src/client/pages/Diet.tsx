@@ -1,17 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Check, ChevronLeft, ChevronRight, Plus, Trash2 } from 'lucide-react'
+import { Barcode, Check, ChevronLeft, ChevronRight, LogIn, Plus, Trash2, X } from 'lucide-react'
 import { GYM, GOALS, MEALS, PROTEIN_TARGET_RATIO } from '../../shared/config'
 import type { CustomFood, DietDay, DietLog, DietTargets, Food, Meal } from '../../shared/types'
 import { Link, api, send, useApp } from '../core'
-
-const pad = (value: number) => String(value).padStart(2, '0')
-
-function localDay(offset = 0) {
-  const date = new Date()
-  date.setDate(date.getDate() + offset)
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
-}
+import { localDay, shiftDay } from '../logApi'
 
 const kcal = (value: number) => Math.round(value).toLocaleString('en-IN')
 
@@ -79,6 +72,8 @@ export function DietPage() {
   const [fallback, setFallback] = useState(false)
   const [suggestions, setSuggestions] = useState<string[]>([])
   const [external, setExternal] = useState<Food[]>([])
+  const [barcode, setBarcode] = useState('')
+  const [barcodeMatch, setBarcodeMatch] = useState<Food | null>(null)
   const [selected, setSelected] = useState<Selected | null>(null)
   const [meal, setMeal] = useState<Meal>('breakfast')
   const [quantity, setQuantity] = useState('100')
@@ -238,6 +233,28 @@ export function DietPage() {
     }
   }
 
+  async function lookupBarcode(event: FormEvent) {
+    event.preventDefault()
+    const clean = barcode.replace(/\D/g, '')
+    if (clean.length < 6 || clean.length > 14) {
+      setError('Enter a 6 to 14 digit barcode.')
+      return
+    }
+    if (busy) return
+    setBusy(true)
+    setError('')
+    setFlash('')
+    setBarcodeMatch(null)
+    try {
+      const data = await api<{ food: Food }>(`/api/nutrition/barcode/${encodeURIComponent(clean)}`)
+      setBarcodeMatch(data.food)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Barcode lookup failed.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   /**
    * Packaged food from Open Food Facts becomes one of the member's own dishes,
    * so it logs with the existing quantity/meal flow and stays cached in D1.
@@ -262,6 +279,8 @@ export function DietPage() {
         grams: data.customFood.servingGrams,
         calories: data.customFood.calories,
       })
+      setBarcodeMatch(null)
+      setBarcode('')
       setFlash(`${data.customFood.name} imported. Choose a meal and quantity.`)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not import that food.')
@@ -280,6 +299,23 @@ export function DietPage() {
       await load(date)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not remove that entry.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function removeCustomFood(food: CustomFood) {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    setFlash('')
+    try {
+      await send(`/api/diet/custom-foods/${food.id}`, 'DELETE')
+      if (selected?.kind === 'custom' && selected.id === food.id) setSelected(null)
+      await load(date)
+      setFlash(`Removed “${food.name}”.`)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not remove that dish.')
     } finally {
       setBusy(false)
     }
@@ -344,13 +380,17 @@ export function DietPage() {
             your goal.
           </p>
         </header>
-        {session?.mode === 'freebuff' ? (
-          <a className="btn" href="/auth/freebuff/signin?returnTo=%2Fdiet">
-            Sign in with Freebuff
-          </a>
-        ) : (
-          <p className="notice">Sign-in is not configured on this deployment yet.</p>
-        )}
+        <div className="actions">
+          <Link href="/login" className="btn">
+            <LogIn size={16} strokeWidth={1.5} aria-hidden="true" />
+            Sign in
+          </Link>
+          {session?.mode === 'freebuff' && (
+            <a className="btn ghost" href="/auth/freebuff/signin?returnTo=%2Fdiet">
+              Sign in with Freebuff
+            </a>
+          )}
+        </div>
       </main>
     )
 
@@ -384,6 +424,8 @@ export function DietPage() {
   const unitOptions = selected
     ? ['g', ...(selected.unit !== 'g' ? [selected.unit] : [])]
     : ['g']
+  const today = localDay()
+  const canLogOnDate = date >= localDay(-6) && date <= today
 
   return (
     <main className="wrap section diet-page">
@@ -398,9 +440,9 @@ export function DietPage() {
         </div>
         <div className="date-nav">
           <button
+            type="button"
             className="btn ghost small"
-            onClick={() => setDate(localDay(-1))}
-            disabled={date <= localDay(-6)}
+            onClick={() => setDate((value) => shiftDay(value, -1))}
             title="Previous day"
             aria-label="Previous day"
           >
@@ -410,22 +452,31 @@ export function DietPage() {
             className="input date-input"
             type="date"
             value={date}
-            max={localDay()}
-            min={localDay(-6)}
+            max={today}
             onChange={(event) => {
               if (event.target.value) setDate(event.target.value)
             }}
             aria-label="Log date"
           />
           <button
+            type="button"
             className="btn ghost small"
-            onClick={() => setDate(localDay(1))}
-            disabled={date >= localDay()}
+            onClick={() => setDate((value) => shiftDay(value, 1))}
+            disabled={date >= today}
             title="Next day"
             aria-label="Next day"
           >
             <ChevronRight size={16} strokeWidth={1.5} aria-hidden="true" />
           </button>
+          {date !== today && (
+            <button
+              type="button"
+              className="btn ghost small"
+              onClick={() => setDate(today)}
+            >
+              Today
+            </button>
+          )}
         </div>
       </header>
 
@@ -534,8 +585,13 @@ export function DietPage() {
         <section className="panel">
           <div className="section-head tight">
             <h2>Add a food</h2>
-            <span className="muted small">5,000+ foods · Indian staples &amp; dishes</span>
+            <span className="muted small">5,400+ Indian staples · Open Food Facts · USDA</span>
           </div>
+          {!canLogOnDate && (
+            <p className="notice small">
+              Viewing history for {date}. Meal entries can only be added for the last 7 days.
+            </p>
+          )}
           <label className="field">
             <span>Search the food database</span>
             <input
@@ -640,32 +696,85 @@ export function DietPage() {
             </>
           )}
 
+          <form className="barcode-row" onSubmit={lookupBarcode}>
+            <label className="field">
+              <span>Barcode lookup (EAN / UPC)</span>
+              <input
+                className="input"
+                inputMode="numeric"
+                placeholder="8901234567890"
+                maxLength={14}
+                value={barcode}
+                onChange={(event) => setBarcode(event.target.value)}
+              />
+            </label>
+            <button type="submit" className="btn ghost small" disabled={busy}>
+              <Barcode size={14} strokeWidth={1.5} aria-hidden="true" />
+              Lookup
+            </button>
+          </form>
+          {barcodeMatch && (
+            <ul className="food-results">
+              <li>
+                <button
+                  type="button"
+                  className="food-pick"
+                  disabled={busy}
+                  onClick={() => void importExternal(barcodeMatch)}
+                >
+                  <span className="food-name">
+                    {barcodeMatch.name}
+                    {barcodeMatch.localName && (
+                      <em className="muted"> · {barcodeMatch.localName}</em>
+                    )}
+                  </span>
+                  <span className="food-meta">
+                    {kcal(barcodeMatch.calories)} kcal / 100 g · {barcodeMatch.protein}P /{' '}
+                    {barcodeMatch.carbs}C / {barcodeMatch.fat}F
+                    <em className="food-source">Click to import</em>
+                  </span>
+                </button>
+              </li>
+            </ul>
+          )}
+
           {!!day?.customFoods.length && (
             <>
               <p className="label">Your saved dishes</p>
               <div className="chips">
                 {day.customFoods.map((food) => (
-                  <button
-                    key={food.id}
-                    type="button"
-                    className={
-                      selected?.kind === 'custom' && selected.id === food.id
-                        ? 'chip-btn on'
-                        : 'chip-btn'
-                    }
-                    onClick={() =>
-                      pick({
-                        kind: 'custom',
-                        id: food.id,
-                        name: food.name,
-                        unit: food.servingUnit,
-                        grams: food.servingGrams,
-                        calories: food.calories,
-                      })
-                    }
-                  >
-                    {food.name}
-                  </button>
+                  <span className="chip-group" key={food.id}>
+                    <button
+                      type="button"
+                      className={
+                        selected?.kind === 'custom' && selected.id === food.id
+                          ? 'chip-btn on'
+                          : 'chip-btn'
+                      }
+                      onClick={() =>
+                        pick({
+                          kind: 'custom',
+                          id: food.id,
+                          name: food.name,
+                          unit: food.servingUnit,
+                          grams: food.servingGrams,
+                          calories: food.calories,
+                        })
+                      }
+                    >
+                      {food.name}
+                    </button>
+                    <button
+                      type="button"
+                      className="chip-del"
+                      disabled={busy}
+                      onClick={() => void removeCustomFood(food)}
+                      aria-label={`Delete ${food.name}`}
+                      title={`Delete ${food.name}`}
+                    >
+                      <X size={12} strokeWidth={1.7} aria-hidden="true" />
+                    </button>
+                  </span>
                 ))}
               </div>
             </>
@@ -718,7 +827,7 @@ export function DietPage() {
                     ))}
                   </select>
                 </label>
-                <button className="btn" onClick={() => void addFood()} disabled={busy}>
+                <button className="btn" onClick={() => void addFood()} disabled={busy || !canLogOnDate}>
                   <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
                   Add
                 </button>

@@ -357,6 +357,40 @@ export async function sessionDate(
   return row?.session_date ?? null
 }
 
+async function copyRoutineIntoSession(
+  db: D1Database,
+  sessionId: string,
+  routineId: string,
+) {
+  const rows = await db
+    .prepare(
+      `SELECT exercise_id, order_index, target_sets, target_reps, default_rest_sec
+       FROM routine_exercises WHERE routine_id = ? ORDER BY order_index`,
+    )
+    .bind(routineId)
+    .all<MembershipRow>()
+  if (!rows.results.length) return
+  await db.batch(
+    rows.results.map((row) =>
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO workout_session_exercises
+            (id, session_id, exercise_id, order_index, target_sets, target_reps, default_rest_sec)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          crypto.randomUUID(),
+          sessionId,
+          row.exercise_id,
+          row.order_index,
+          row.target_sets,
+          row.target_reps,
+          row.default_rest_sec,
+        ),
+    ),
+  )
+}
+
 export async function openSession(
   db: D1Database,
   userId: string,
@@ -364,13 +398,39 @@ export async function openSession(
   title: string,
   routineId: string | null,
 ): Promise<{ id: string; created: boolean }> {
+  let effectiveTitle = title
+  if (!effectiveTitle && routineId) {
+    const routine = await db
+      .prepare('SELECT name FROM workout_routines WHERE id = ? AND user_id = ?')
+      .bind(routineId, userId)
+      .first<{ name: string }>()
+    if (routine?.name) effectiveTitle = routine.name
+  }
+
   const existing = await db
     .prepare(
-      'SELECT id FROM workout_sessions WHERE user_id = ? AND session_date = ? ORDER BY started_at LIMIT 1',
+      'SELECT id, title FROM workout_sessions WHERE user_id = ? AND session_date = ? ORDER BY started_at LIMIT 1',
     )
     .bind(userId, date)
-    .first<{ id: string }>()
-  if (existing) return { id: existing.id, created: false }
+    .first<{ id: string; title: string }>()
+  if (existing) {
+    // If an empty session was already opened on this day and the member picks a
+    // routine, populate that empty session instead of ignoring the routine.
+    if (routineId) {
+      const count = await db
+        .prepare('SELECT COUNT(*) AS n FROM workout_session_exercises WHERE session_id = ?')
+        .bind(existing.id)
+        .first<{ n: number }>()
+      if ((count?.n ?? 0) === 0) {
+        await copyRoutineIntoSession(db, existing.id, routineId)
+        await db
+          .prepare('UPDATE workout_sessions SET routine_id = ?, title = ? WHERE id = ?')
+          .bind(routineId, existing.title || effectiveTitle, existing.id)
+          .run()
+      }
+    }
+    return { id: existing.id, created: false }
+  }
 
   const id = crypto.randomUUID()
   await db
@@ -379,40 +439,75 @@ export async function openSession(
         notes, duration_sec, started_at, completed_at)
        VALUES (?, ?, ?, ?, ?, '', 0, ?, NULL)`,
     )
-    .bind(id, userId, date, routineId, title, Date.now())
+    .bind(id, userId, date, routineId, effectiveTitle, Date.now())
     .run()
 
   if (routineId) {
-    const rows = await db
-      .prepare(
-        `SELECT exercise_id, order_index, target_sets, target_reps, default_rest_sec
-         FROM routine_exercises WHERE routine_id = ? ORDER BY order_index`,
-      )
-      .bind(routineId)
-      .all<MembershipRow>()
-    if (rows.results.length) {
-      await db.batch(
-        rows.results.map((row) =>
-          db
-            .prepare(
-              `INSERT OR IGNORE INTO workout_session_exercises
-                (id, session_id, exercise_id, order_index, target_sets, target_reps, default_rest_sec)
-               VALUES (?, ?, ?, ?, ?, ?, ?)`,
-            )
-            .bind(
-              crypto.randomUUID(),
-              id,
-              row.exercise_id,
-              row.order_index,
-              row.target_sets,
-              row.target_reps,
-              row.default_rest_sec,
-            ),
-        ),
-      )
-    }
+    await copyRoutineIntoSession(db, id, routineId)
   }
   return { id, created: true }
+}
+
+export async function updateSession(
+  db: D1Database,
+  userId: string,
+  sessionId: string,
+  patch: {
+    title?: string
+    notes?: string
+    completed?: boolean
+    durationSec?: number
+  },
+): Promise<string | null> {
+  const row = await db
+    .prepare(
+      'SELECT id, session_date, title, notes, duration_sec, started_at, completed_at FROM workout_sessions WHERE id = ? AND user_id = ?',
+    )
+    .bind(sessionId, userId)
+    .first<SessionRow>()
+  if (!row) return null
+  const title = patch.title !== undefined ? patch.title : row.title
+  const notes = patch.notes !== undefined ? patch.notes : row.notes
+  let completedAt = row.completed_at
+  let durationSec = row.duration_sec
+  if (patch.completed === true) {
+    const now = Date.now()
+    completedAt = now
+    durationSec =
+      patch.durationSec !== undefined
+        ? patch.durationSec
+        : Math.max(60, Math.round((now - row.started_at) / 1000))
+  } else if (patch.completed === false) {
+    completedAt = null
+    if (patch.durationSec !== undefined) durationSec = patch.durationSec
+  } else if (patch.durationSec !== undefined) {
+    durationSec = patch.durationSec
+  }
+  await db
+    .prepare(
+      'UPDATE workout_sessions SET title = ?, notes = ?, duration_sec = ?, completed_at = ? WHERE id = ? AND user_id = ?',
+    )
+    .bind(title, notes, durationSec, completedAt, sessionId, userId)
+    .run()
+  return row.session_date
+}
+
+export async function deleteSession(
+  db: D1Database,
+  userId: string,
+  sessionId: string,
+): Promise<string | null> {
+  const row = await db
+    .prepare('SELECT session_date FROM workout_sessions WHERE id = ? AND user_id = ?')
+    .bind(sessionId, userId)
+    .first<{ session_date: string }>()
+  if (!row) return null
+  await db.batch([
+    db.prepare('DELETE FROM workout_sets WHERE session_id = ?').bind(sessionId),
+    db.prepare('DELETE FROM workout_session_exercises WHERE session_id = ?').bind(sessionId),
+    db.prepare('DELETE FROM workout_sessions WHERE id = ? AND user_id = ?').bind(sessionId, userId),
+  ])
+  return row.session_date
 }
 
 /** Adds movements to a session in one trip, keeping the chosen order. */
@@ -442,6 +537,40 @@ export async function addExercises(
     order += 1
   }
   return added
+}
+
+export async function updateSessionExercise(
+  db: D1Database,
+  userId: string,
+  sessionId: string,
+  exerciseId: string,
+  patch: { targetSets?: number; targetReps?: number; defaultRestSec?: number },
+): Promise<boolean> {
+  const owner = await db
+    .prepare('SELECT id FROM workout_sessions WHERE id = ? AND user_id = ?')
+    .bind(sessionId, userId)
+    .first<{ id: string }>()
+  if (!owner) return false
+  const existing = await db
+    .prepare(
+      'SELECT target_sets, target_reps, default_rest_sec FROM workout_session_exercises WHERE session_id = ? AND exercise_id = ?',
+    )
+    .bind(sessionId, exerciseId)
+    .first<{ target_sets: number; target_reps: number; default_rest_sec: number }>()
+  if (!existing) return false
+  await db
+    .prepare(
+      'UPDATE workout_session_exercises SET target_sets = ?, target_reps = ?, default_rest_sec = ? WHERE session_id = ? AND exercise_id = ?',
+    )
+    .bind(
+      patch.targetSets ?? existing.target_sets,
+      patch.targetReps ?? existing.target_reps,
+      patch.defaultRestSec ?? existing.default_rest_sec,
+      sessionId,
+      exerciseId,
+    )
+    .run()
+  return true
 }
 
 export type SavedSet = {
@@ -645,7 +774,7 @@ export async function deleteExercise(
   return true
 }
 
-/** Trend series, last session and all-time records for one movement. */
+/** Trend series, last session and all-time records for one movement (sessions + quick logs). */
 export async function exerciseHistory(
   db: D1Database,
   userId: string,
@@ -653,14 +782,24 @@ export async function exerciseHistory(
 ): Promise<ExerciseHistory> {
   const rows = await db
     .prepare(
-      `SELECT w.session_date AS date,
-              COALESCE(MAX(s.weight_kg), 0) AS max_weight,
-              COALESCE(MAX(s.estimated_1rm), 0) AS max_e1rm,
-              COALESCE(SUM(s.weight_kg * s.reps), 0) AS volume,
-              COALESCE(MAX(s.reps), 0) AS best_reps
-       FROM workout_sets s JOIN workout_sessions w ON w.id = s.session_id
-       WHERE w.user_id = ? AND s.exercise_id = ? AND s.set_type != 'warmup'
-       GROUP BY w.session_date ORDER BY w.session_date`,
+      `SELECT day AS date,
+              COALESCE(MAX(weight_kg), 0) AS max_weight,
+              COALESCE(MAX(e1rm), 0) AS max_e1rm,
+              COALESCE(SUM(weight_kg * reps), 0) AS volume,
+              COALESCE(MAX(reps), 0) AS best_reps
+       FROM (
+         SELECT w.session_date AS day, s.weight_kg, s.reps, s.estimated_1rm AS e1rm
+         FROM workout_sets s JOIN workout_sessions w ON w.id = s.session_id
+         WHERE w.user_id = ?1 AND s.exercise_id = ?2 AND s.set_type != 'warmup'
+         UNION ALL
+         SELECT date((p.logged_at / 1000) + 19800, 'unixepoch') AS day,
+                p.weight_kg, p.reps,
+                ROUND(p.weight_kg * (1 + p.reps / 30.0), 1) AS e1rm
+         FROM progress p JOIN members m ON m.id = p.member_id
+         WHERE m.user_sub = ?1 AND p.exercise_id = ?2
+           AND p.weight_kg IS NOT NULL AND p.reps IS NOT NULL
+       )
+       GROUP BY day ORDER BY day`,
     )
     .bind(userId, exerciseId)
     .all<{
@@ -806,4 +945,21 @@ export async function createRoutine(
       orderIndex: index,
     })),
   }
+}
+
+export async function deleteRoutine(
+  db: D1Database,
+  userId: string,
+  routineId: string,
+): Promise<boolean> {
+  const owner = await db
+    .prepare('SELECT id FROM workout_routines WHERE id = ? AND user_id = ?')
+    .bind(routineId, userId)
+    .first<{ id: string }>()
+  if (!owner) return false
+  await db.batch([
+    db.prepare('DELETE FROM routine_exercises WHERE routine_id = ?').bind(routineId),
+    db.prepare('DELETE FROM workout_routines WHERE id = ? AND user_id = ?').bind(routineId, userId),
+  ])
+  return true
 }

@@ -1132,3 +1132,67 @@
   align-items: center;
   gap: 0.7rem;
 }
+
+/* Session metadata editor, inline target editor, and set edit controls */
+
+.wl-session-block-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wl-session-head p {
+  margin: 2px 0 0;
+}
+
+.session-meta-form,
+.target-editor {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  gap: 8px;
+  align-items: end;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+
+.session-meta-form {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
+}
+
+.target-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+}
+
+@media (max-width: 720px) {
+  .session-meta-form,
+  .target-editor {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .session-meta-form .btn,
+  .target-editor .btn {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 760px) {
+  .rest-bar {
+    bottom: calc(74px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
+    z-index: 35;
+  }
+
+  .picker {
+    padding-bottom: max(16px, var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
+  }
+
+  .set-input-field {
+    min-width: 42px;
+    padding: 6px 5px;
+    font-size: 13px;
+  }
+}

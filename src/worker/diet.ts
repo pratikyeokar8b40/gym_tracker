@@ -1,7 +1,7 @@
 import FOOD_ROWS from './data/foods.json'
 import { nutritionSchema } from './nutrition'
 import { GOALS, MEALS, POINTS, PROTEIN_TARGET_RATIO } from '../shared/config'
-import { FOOD_SYNONYMS, rankSearch } from '../shared/search'
+import { FOOD_SYNONYMS, queryTokens, rankSearch } from '../shared/search'
 import type {
   AdminDietRow,
   CustomFood,
@@ -243,6 +243,74 @@ export function searchFoods(term: string, limit = 40): FoodSearch {
   }
 }
 
+/**
+ * Queries the D1 `foods` table directly (seeded staples + cached USDA items)
+ * using tokenized LIKE matching.
+ */
+export async function searchD1Foods(
+  db: D1Database,
+  term: string,
+  limit = 40,
+): Promise<Food[]> {
+  const tokens = queryTokens(term).filter((t) => t.length >= 2).slice(0, 5)
+  if (!tokens.length) return []
+  const clauses = tokens.map(
+    (_, index) => `(LOWER(name) LIKE ?${index + 1} OR LOWER(local_name) LIKE ?${index + 1})`,
+  )
+  const bindings: (string | number)[] = tokens.map((token) => `%${token}%`)
+  const phraseStr = tokens.join(' ')
+  const exact = phraseStr
+  const wordPrefix = `${phraseStr} %`
+  const wordCommaPrefix = `${phraseStr},%`
+  const wordSuffix = `% ${phraseStr}`
+  const wordInside = `% ${phraseStr} %`
+  const prefix = `${phraseStr}%`
+  const phrase = `%${phraseStr}%`
+  bindings.push(exact, wordPrefix, wordCommaPrefix, wordSuffix, wordInside, prefix, phrase, limit)
+  const exactIdx = tokens.length + 1
+  const wordPrefixIdx = tokens.length + 2
+  const wordCommaIdx = tokens.length + 3
+  const wordSuffixIdx = tokens.length + 4
+  const wordInsideIdx = tokens.length + 5
+  const prefixIdx = tokens.length + 6
+  const phraseIdx = tokens.length + 7
+  const limitIdx = tokens.length + 8
+  const rows = await db
+    .prepare(
+      `SELECT id, name, local_name, category, serving_unit, serving_grams,
+              calories, protein_g, carbs_g, fat_g, fiber_g, source
+       FROM foods
+       WHERE ${clauses.join(' AND ')}
+       ORDER BY
+         CASE
+           WHEN LOWER(name) = ?${exactIdx} THEN 0
+           WHEN LOWER(name) LIKE ?${wordPrefixIdx} OR LOWER(name) LIKE ?${wordCommaIdx} THEN 1
+           WHEN LOWER(name) LIKE ?${wordSuffixIdx} OR LOWER(name) LIKE ?${wordInsideIdx} THEN 2
+           WHEN source IN ('usda', 'Open Food Facts') AND LOWER(name) LIKE ?${phraseIdx} THEN 3
+           WHEN LOWER(name) LIKE ?${prefixIdx} THEN 4
+           ELSE 5
+         END,
+         LENGTH(name) ASC
+       LIMIT ?${limitIdx}`,
+    )
+    .bind(...bindings)
+    .all<Record<string, unknown>>()
+  return rows.results.map((row) => ({
+    id: String(row.id),
+    name: String(row.name),
+    localName: String(row.local_name ?? ''),
+    category: String(row.category ?? ''),
+    servingUnit: String(row.serving_unit ?? 'g'),
+    servingGrams: Number(row.serving_grams ?? 100),
+    calories: Number(row.calories ?? 0),
+    protein: Number(row.protein_g ?? 0),
+    carbs: Number(row.carbs_g ?? 0),
+    fat: Number(row.fat_g ?? 0),
+    fiber: Number(row.fiber_g ?? 0),
+    source: String(row.source ?? ''),
+  }))
+}
+
 /** The gym runs on IST; a member's own client sends its local date anyway. */
 export function today(): string {
   return new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 10)
@@ -455,6 +523,29 @@ export async function evaluateProteinBonus(
     .bind(memberId, day, POINTS.diet, Date.now())
     .run()
   return Number((result.meta as { changes?: number }).changes ?? 0) > 0
+}
+
+/**
+ * Re-checks the daily protein bonus after deleting a meal log so the
+ * leaderboard does not preserve points once protein drops below 90%.
+ */
+export async function syncProteinBonusAfterDelete(
+  db: D1Database,
+  memberId: string,
+  day: string,
+): Promise<void> {
+  const targets = await getTargets(db, memberId)
+  const totals = sumLogs(await dietLogs(db, memberId, day))
+  if (
+    !targets.protein ||
+    targets.protein <= 0 ||
+    totals.protein + 0.001 < targets.protein * PROTEIN_TARGET_RATIO
+  ) {
+    await db
+      .prepare('DELETE FROM diet_bonus WHERE member_id = ? AND day = ?')
+      .bind(memberId, day)
+      .run()
+  }
 }
 
 export const DIET_BONUS_POINTS = POINTS.diet

@@ -1,13 +1,13 @@
 import type { CustomFood, Food } from '../shared/types'
 
 /**
- * Zero-cost read-through cache for packaged foods.
+ * Zero-cost read-through cache for packaged and USDA foods.
  *
  * The shipped food table (src/worker/data/foods.json) covers Indian staples and
  * cooked dishes. Anything packaged — a protein bar, a branded yoghurt — is
  * looked up in Open Food Facts once, stored in `nutrition_cache`, and served
- * from D1 from then on. The app never needs an API key, and a barcode scanned
- * twice costs nothing the second time.
+ * from D1 from then on. Whole foods missing from the seed can also fall back
+ * to USDA FoodData Central and cache directly into the D1 `foods` table.
  */
 
 const CACHE_TTL = 7 * 24 * 60 * 60 * 1000
@@ -24,6 +24,24 @@ export type NutritionProduct = {
   carbs: number
   fat: number
   fiber: number
+}
+
+type UsdaNutrient = {
+  nutrientId?: number
+  nutrientNumber?: string
+  unitName?: string
+  value?: number
+}
+
+type UsdaFoodRaw = {
+  fdcId?: number | string
+  description?: string
+  brandOwner?: string
+  brandName?: string
+  foodCategory?: string
+  servingSize?: number
+  servingSizeUnit?: string
+  foodNutrients?: UsdaNutrient[]
 }
 
 export const nutritionSchema = [
@@ -139,6 +157,133 @@ async function fetchJson(url: string): Promise<Record<string, unknown> | null> {
   }
 }
 
+function usdaNutrient(nutrients: UsdaNutrient[], id: number, legacyNumber: string): number {
+  const hit = nutrients.find(
+    (entry) => entry.nutrientId === id || String(entry.nutrientNumber ?? '') === legacyNumber,
+  )
+  if (!hit || hit.value === undefined) return 0
+  const val = number(hit.value)
+  if (id === 1008 && String(hit.unitName ?? '').toUpperCase() === 'KJ') {
+    return val / 4.184
+  }
+  return val
+}
+
+function normalizeUsdaFood(raw: unknown): Food | null {
+  if (!raw || typeof raw !== 'object') return null
+  const item = raw as UsdaFoodRaw
+  const fdcId = String(item.fdcId ?? '').replace(/[^a-zA-Z0-9_-]/g, '')
+  const name = String(item.description ?? '').trim().slice(0, 120)
+  if (!fdcId || !name) return null
+  const nutrients = Array.isArray(item.foodNutrients) ? item.foodNutrients : []
+  const calories = Math.max(0, Math.min(900, Math.round(usdaNutrient(nutrients, 1008, '208'))))
+  const protein = Math.max(0, Math.min(100, round(usdaNutrient(nutrients, 1003, '203'))))
+  const carbs = Math.max(0, Math.min(100, round(usdaNutrient(nutrients, 1005, '205'))))
+  const fat = Math.max(0, Math.min(100, round(usdaNutrient(nutrients, 1004, '204'))))
+  const fiber = Math.max(0, Math.min(100, round(usdaNutrient(nutrients, 1079, '291'))))
+  const servingUnit =
+    item.servingSize && String(item.servingSizeUnit ?? '').toLowerCase() === 'g'
+      ? 'serving'
+      : 'g'
+  const servingGrams =
+    servingUnit === 'serving'
+      ? Math.max(1, Math.min(2000, Math.round(number(item.servingSize))))
+      : 100
+  return {
+    id: `usda:${fdcId}`,
+    name,
+    localName: String(item.brandOwner ?? item.brandName ?? '').trim().slice(0, 80),
+    category: String(item.foodCategory ?? 'usda').trim().slice(0, 60) || 'usda',
+    servingUnit,
+    servingGrams,
+    calories,
+    protein,
+    carbs,
+    fat,
+    fiber,
+    source: 'usda',
+  }
+}
+
+export async function upsertFoodsToD1(db: D1Database, foods: Food[]): Promise<void> {
+  if (!foods.length) return
+  const columns = 12
+  const perRow = Array(columns).fill('?').join(',')
+  const rowsPerStatement = Math.floor(100 / columns)
+  const statements: D1PreparedStatement[] = []
+  for (let start = 0; start < foods.length; start += rowsPerStatement) {
+    const slice = foods.slice(start, start + rowsPerStatement)
+    const placeholders = slice.map(() => `(${perRow})`).join(',')
+    const values: (string | number)[] = []
+    for (const food of slice) {
+      values.push(
+        food.id,
+        food.name,
+        food.localName,
+        food.category,
+        food.servingUnit,
+        food.servingGrams,
+        food.calories,
+        food.protein,
+        food.carbs,
+        food.fat,
+        food.fiber,
+        food.source || 'usda',
+      )
+    }
+    statements.push(
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO foods (id, name, local_name, category, serving_unit,
+            serving_grams, calories, protein_g, carbs_g, fat_g, fiber_g, source)
+           VALUES ${placeholders}`,
+        )
+        .bind(...values),
+    )
+  }
+  await db.batch(statements)
+}
+
+export const upsertUsdaFoods = upsertFoodsToD1
+
+/**
+ * Searches USDA FoodData Central when `USDA_API_KEY` is configured and caches
+ * normalized results into D1 `foods` (`source = 'usda'`) so repeat queries hit D1 directly.
+ */
+export async function searchUsda(
+  db: D1Database,
+  apiKey: string | undefined,
+  term: string,
+): Promise<{ foods: Food[]; cached: boolean }> {
+  if (!apiKey || !apiKey.trim()) return { foods: [], cached: false }
+  const clean = term.trim().toLowerCase().slice(0, 60)
+  if (clean.length < 2) return { foods: [], cached: false }
+  const key = `usda:${clean}`
+  const hit = await readCache(db, key)
+  if (hit) {
+    try {
+      return { foods: JSON.parse(hit) as Food[], cached: true }
+    } catch {
+      // fall through and refetch
+    }
+  }
+  const data = await fetchJson(
+    `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${encodeURIComponent(apiKey.trim())}&query=${encodeURIComponent(term.trim())}&pageSize=10`,
+  )
+  if (!data) return { foods: [], cached: false }
+  const rows = Array.isArray(data.foods) ? (data.foods as unknown[]) : []
+  const foods = rows
+    .map(normalizeUsdaFood)
+    .filter((food): food is Food => food !== null)
+    .slice(0, 10)
+  if (foods.length) {
+    await upsertFoodsToD1(db, foods)
+  }
+  // Cache even empty valid responses so identical searches never re-spend API quota.
+  await writeCache(db, key, 'usda-search', JSON.stringify(foods))
+  return { foods, cached: false }
+}
+
 /**
  * One barcode, cached by number. A successful lookup is remembered for a week,
  * then refreshed lazily on the next scan.
@@ -192,13 +337,15 @@ export async function searchPackaged(
       '&search_simple=1&action=process&json=1&page_size=10' +
       '&fields=code,product_name,product_name_en,brands,nutriments,serving_quantity',
   )
-  const rows = Array.isArray(data?.products) ? (data.products as unknown[]) : []
+  if (!data) return { foods: [], cached: false }
+  const rows = Array.isArray(data.products) ? (data.products as unknown[]) : []
   const products = rows
     .map(fromOpenFoodFacts)
     .filter((product): product is NutritionProduct => product !== null)
     .slice(0, 8)
+  const foods = products.map(toFood)
   if (products.length) {
-    await writeCache(db, key, 'search', JSON.stringify(products))
+    await upsertFoodsToD1(db, foods)
     // Cache each product by barcode too, so importing needs no second fetch.
     for (const product of products) {
       await writeCache(
@@ -209,7 +356,8 @@ export async function searchPackaged(
       )
     }
   }
-  return { foods: products.map(toFood), cached: false }
+  await writeCache(db, key, 'search', JSON.stringify(products))
+  return { foods, cached: false }
 }
 
 /** Imports a packaged food into the member's own dish list (once per name). */

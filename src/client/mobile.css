@@ -713,3 +713,19 @@
     animation: none;
   }
 }
+
+@media (max-width: 760px) {
+  .picker-scrim {
+    padding-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom));
+  }
+
+  .btn,
+  .ghost,
+  .chip,
+  .tabbar-link,
+  .google-btn,
+  input,
+  select {
+    touch-action: manipulation;
+  }
+}

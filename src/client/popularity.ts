@@ -105,12 +105,15 @@ const rankMap = () => {
 }
 
 /**
- * Sorts a filtered list so the movements people search for most come first.
- * Everything outside the popular list stays alphabetical underneath.
+ * Sorts a filtered list so animated GIF movements and the movements people
+ * search for most come first. Everything outside stays alphabetical underneath.
  */
 export function sortByPopularity(exercises: Exercise[]): Exercise[] {
   const rank = rankMap()
   return [...exercises].sort((a, b) => {
+    const aGif = a.gifUrl ? 1 : 0
+    const bGif = b.gifUrl ? 1 : 0
+    if (aGif !== bGif) return bGif - aGif
     const left = rank.get(a.id) ?? Number.MAX_SAFE_INTEGER
     const right = rank.get(b.id) ?? Number.MAX_SAFE_INTEGER
     if (left !== right) return left - right

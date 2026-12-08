@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
   BarChart3,
   Check,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Minus,
+  Pencil,
   Plus,
   Save,
+  SlidersHorizontal,
   Timer,
   Trash2,
   Trophy,
@@ -45,6 +48,21 @@ const longDate = (date: string) =>
     month: 'short',
   })
 
+const WEEKDAY_NAMES = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+]
+
+const SET_TYPE_CYCLE: SetType[] = ['working', 'warmup', 'dropset', 'failure']
+
+const nextSetType = (current: SetType): SetType =>
+  SET_TYPE_CYCLE[(SET_TYPE_CYCLE.indexOf(current) + 1) % SET_TYPE_CYCLE.length]!
+
 const estimated = (weightKg: number, reps: number) =>
   Math.round(weightKg * (1 + reps / 30) * 10) / 10
 
@@ -57,8 +75,38 @@ const prevLabel = (exercise: WorkoutExercise, index: number) => {
   return `${set.weightKg} × ${set.reps}`
 }
 
-const setLabel = (set: { setType: SetType; setNumber: number }, index: number) =>
-  set.setType === 'warmup' ? 'W' : String(index + 1)
+const setLabel = (set: { setType: SetType; setNumber: number }, index: number) => {
+  if (set.setType === 'warmup') return 'W'
+  if (set.setType === 'dropset') return 'D'
+  if (set.setType === 'failure') return 'F'
+  return String(index + 1)
+}
+
+function chimeRestDone() {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate([120, 60, 120])
+    }
+    const Ctx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext
+    if (!Ctx) return
+    const ctx = new Ctx()
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+    osc.type = 'sine'
+    osc.frequency.setValueAtTime(880, ctx.currentTime)
+    gain.gain.setValueAtTime(0.08, ctx.currentTime)
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35)
+    osc.connect(gain)
+    gain.connect(ctx.destination)
+    osc.start()
+    osc.stop(ctx.currentTime + 0.36)
+  } catch {
+    // Audio playback is optional.
+  }
+}
 
 /* ------------------------------ calendar ------------------------------ */
 
@@ -108,6 +156,7 @@ function CalendarStrip({
 
 function RestTimer({
   endsAt,
+  duration,
   seconds,
   open,
   onToggle,
@@ -116,6 +165,7 @@ function RestTimer({
   onStop,
 }: {
   endsAt: number
+  duration: number
   seconds: number
   open: boolean
   onToggle: () => void
@@ -123,6 +173,7 @@ function RestTimer({
   onAdjust: (delta: number) => void
   onStop: () => void
 }) {
+  const pct = duration > 0 ? Math.max(0, Math.min(100, (seconds / duration) * 100)) : 0
   return (
     <div className={`rest-bar${open ? ' open' : ''}${seconds === 0 ? ' done' : ''}`}>
       <button type="button" className="rest-head" onClick={onToggle} aria-expanded={open}>
@@ -159,7 +210,13 @@ function RestTimer({
           </button>
         </div>
       )}
-      {!open && endsAt > 0 && <span className="rest-progress" aria-hidden="true" />}
+      {endsAt > 0 && (
+        <span
+          className="rest-progress"
+          style={{ width: `${pct}%` }}
+          aria-hidden="true"
+        />
+      )}
     </div>
   )
 }
@@ -181,11 +238,22 @@ function ExerciseCard({
   onRest: (seconds: number) => void
   onChart: () => void
 }) {
+  const { reload } = useApp()
   const meta = catalog.get(exercise.exerciseId)
   const last = exercise.sets[exercise.sets.length - 1]
   const [weight, setWeight] = useState(last ? String(last.weightKg) : '')
   const [reps, setReps] = useState(last ? String(last.reps) : String(exercise.targetReps))
+  const [rpe, setRpe] = useState('')
   const [setType, setSetType] = useState<SetType>('working')
+  const [editingSetId, setEditingSetId] = useState<string | null>(null)
+  const [editWeight, setEditWeight] = useState('')
+  const [editReps, setEditReps] = useState('')
+  const [editRpe, setEditRpe] = useState('')
+  const [editType, setEditType] = useState<SetType>('working')
+  const [editTargets, setEditTargets] = useState(false)
+  const [targetSets, setTargetSets] = useState(String(exercise.targetSets))
+  const [targetReps, setTargetReps] = useState(String(exercise.targetReps))
+  const [restSec, setRestSec] = useState(String(exercise.defaultRestSec))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -202,6 +270,9 @@ function ExerciseCard({
       return setError('Enter a weight between 0 and 600 kg.')
     if (!Number.isInteger(count) || count < 1 || count > 200)
       return setError('Enter whole reps between 1 and 200.')
+    const parsedRpe = rpe.trim() ? Number(rpe) : null
+    if (parsedRpe !== null && (!Number.isFinite(parsedRpe) || parsedRpe < 1 || parsedRpe > 10))
+      return setError('RPE runs from 1 to 10.')
     setBusy(true)
     setError('')
     try {
@@ -211,11 +282,85 @@ function ExerciseCard({
         setType,
         weightKg: kg,
         reps: count,
+        ...(parsedRpe !== null ? { rpe: parsedRpe } : {}),
       })
       onDay(result.day)
       onRest(exercise.defaultRestSec || 90)
+      setRpe('')
+      void reload()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not log that set.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function startEditSet(set: WorkoutSet) {
+    setEditingSetId(set.id)
+    setEditWeight(String(set.weightKg))
+    setEditReps(String(set.reps))
+    setEditRpe(set.rpe !== null ? String(set.rpe) : '')
+    setEditType(set.setType)
+    setError('')
+  }
+
+  async function saveEditSet(id: string) {
+    if (busy) return
+    const nextKg = Number(editWeight)
+    const nextReps = Number(editReps)
+    if (!Number.isFinite(nextKg) || nextKg < 0 || nextKg > 600)
+      return setError('Enter a weight between 0 and 600 kg.')
+    if (!Number.isInteger(nextReps) || nextReps < 1 || nextReps > 200)
+      return setError('Enter whole reps between 1 and 200.')
+    const parsedRpe = editRpe.trim() ? Number(editRpe) : null
+    if (parsedRpe !== null && (!Number.isFinite(parsedRpe) || parsedRpe < 1 || parsedRpe > 10))
+      return setError('RPE runs from 1 to 10.')
+    setBusy(true)
+    setError('')
+    try {
+      const result = await send<{ day: DayLog }>('/api/logs/sets', 'POST', {
+        id,
+        sessionId: session.id,
+        exerciseId: exercise.exerciseId,
+        setType: editType,
+        weightKg: nextKg,
+        reps: nextReps,
+        rpe: parsedRpe,
+      })
+      setEditingSetId(null)
+      onDay(result.day)
+      void reload()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not update that set.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function saveTargets(event: FormEvent) {
+    event.preventDefault()
+    if (busy) return
+    const sets = Number(targetSets)
+    const repsVal = Number(targetReps)
+    const rest = Number(restSec)
+    if (!Number.isInteger(sets) || sets < 1 || sets > 20)
+      return setError('Target sets run from 1 to 20.')
+    if (!Number.isInteger(repsVal) || repsVal < 1 || repsVal > 100)
+      return setError('Target reps run from 1 to 100.')
+    if (!Number.isFinite(rest) || rest < 0 || rest > 900)
+      return setError('Rest seconds run from 0 to 900.')
+    setBusy(true)
+    setError('')
+    try {
+      const result = await send<{ day: DayLog }>(
+        `/api/logs/sessions/${session.id}/exercises/${encodeURIComponent(exercise.exerciseId)}`,
+        'PATCH',
+        { targetSets: sets, targetReps: repsVal, defaultRestSec: Math.round(rest) },
+      )
+      setEditTargets(false)
+      onDay(result.day)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not update targets.')
     } finally {
       setBusy(false)
     }
@@ -228,6 +373,7 @@ function ExerciseCard({
     try {
       const result = await send<{ day?: DayLog }>(`/api/logs/sets/${id}`, 'DELETE')
       if (result.day) onDay(result.day)
+      void reload()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not remove that set.')
     } finally {
@@ -245,6 +391,7 @@ function ExerciseCard({
         'DELETE',
       )
       onDay(result.day)
+      void reload()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not remove that movement.')
     } finally {
@@ -272,9 +419,20 @@ function ExerciseCard({
                 {meta.equipment === 'body only' ? 'Bodyweight' : titleCase(meta.equipment)}
               </span>
             )}
-            <span className="muted small mono">
-              target {exercise.targetSets} × {exercise.targetReps}
-            </span>
+            <button
+              type="button"
+              className="chip-btn target-chip"
+              onClick={() => {
+                setTargetSets(String(exercise.targetSets))
+                setTargetReps(String(exercise.targetReps))
+                setRestSec(String(exercise.defaultRestSec))
+                setEditTargets((v) => !v)
+              }}
+              title="Edit target sets, reps, and rest"
+            >
+              <SlidersHorizontal size={11} strokeWidth={1.6} aria-hidden="true" />
+              target {exercise.targetSets} × {exercise.targetReps} · {exercise.defaultRestSec}s
+            </button>
             <ExerciseSparkline
               points={exercise.recent ?? []}
               onOpen={onChart}
@@ -303,6 +461,42 @@ function ExerciseCard({
         </div>
       </header>
 
+      {editTargets && (
+        <form className="target-editor" onSubmit={saveTargets}>
+          <label className="field">
+            <span>Sets</span>
+            <input
+              className="input"
+              inputMode="numeric"
+              value={targetSets}
+              onChange={(event) => setTargetSets(event.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span>Reps</span>
+            <input
+              className="input"
+              inputMode="numeric"
+              value={targetReps}
+              onChange={(event) => setTargetReps(event.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span>Rest (sec)</span>
+            <input
+              className="input"
+              inputMode="numeric"
+              value={restSec}
+              onChange={(event) => setRestSec(event.target.value)}
+            />
+          </label>
+          <button className="btn small" disabled={busy}>
+            <Check size={14} strokeWidth={1.6} aria-hidden="true" />
+            Save
+          </button>
+        </form>
+      )}
+
       {exercise.previous && (
         <p className="last-time">
           <span className="mono">LAST TIME · {exercise.previous.date}</span>
@@ -322,52 +516,133 @@ function ExerciseCard({
               <th>Previous</th>
               <th>Kg</th>
               <th>Reps</th>
+              <th>RPE</th>
               <th>1RM</th>
               <th aria-label="Done" />
             </tr>
           </thead>
           <tbody>
-            {exercise.sets.map((set, index) => (
-              <tr key={set.id} className={set.isPr ? 'is-pr' : undefined}>
-                <td>
-                  <span className={`set-badge${set.setType === 'warmup' ? ' warm' : ''}`}>
-                    {setLabel(set, index)}
-                  </span>
-                </td>
-                <td className="mono muted">{prevLabel(exercise, index)}</td>
-                <td className="mono">{set.weightKg}</td>
-                <td className="mono">{set.reps}</td>
-                <td className="mono">{set.estimated1rm}</td>
-                <td className="set-done">
-                  {set.isPr && (
-                    <span className="pr-badge" title="Personal record">
-                      <Trophy size={11} strokeWidth={1.6} aria-hidden="true" />
-                      PR
+            {exercise.sets.map((set, index) =>
+              editingSetId === set.id ? (
+                <tr key={set.id} className="set-input">
+                  <td>
+                    <button
+                      type="button"
+                      className={`set-badge${editType !== 'working' ? ' warm' : ''}`}
+                      onClick={() => setEditType(nextSetType(editType))}
+                      title={`Type: ${editType} (click to cycle)`}
+                    >
+                      {setLabel({ setType: editType, setNumber: index + 1 }, index)}
+                    </button>
+                  </td>
+                  <td className="mono muted">{prevLabel(exercise, index)}</td>
+                  <td>
+                    <input
+                      className="set-input-field"
+                      inputMode="decimal"
+                      value={editWeight}
+                      onChange={(event) => setEditWeight(event.target.value)}
+                      aria-label="Edit weight in kg"
+                    />
+                  </td>
+                  <td>
+                    <input
+                      className="set-input-field"
+                      inputMode="numeric"
+                      value={editReps}
+                      onChange={(event) => setEditReps(event.target.value)}
+                      aria-label="Edit reps"
+                    />
+                  </td>
+                  <td>
+                    <input
+                      className="set-input-field"
+                      inputMode="decimal"
+                      placeholder="—"
+                      value={editRpe}
+                      onChange={(event) => setEditRpe(event.target.value)}
+                      aria-label="Edit RPE"
+                    />
+                  </td>
+                  <td className="mono accent">
+                    {Number.isFinite(Number(editWeight)) && Number(editReps) >= 1
+                      ? estimated(Number(editWeight), Number(editReps))
+                      : '—'}
+                  </td>
+                  <td className="set-done">
+                    <button
+                      type="button"
+                      className="check-btn"
+                      onClick={() => void saveEditSet(set.id)}
+                      disabled={busy}
+                      aria-label="Save set edit"
+                    >
+                      <Check size={14} strokeWidth={2} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={() => setEditingSetId(null)}
+                      disabled={busy}
+                      aria-label="Cancel edit"
+                    >
+                      <X size={13} strokeWidth={1.6} aria-hidden="true" />
+                    </button>
+                  </td>
+                </tr>
+              ) : (
+                <tr key={set.id} className={set.isPr ? 'is-pr' : undefined}>
+                  <td>
+                    <span className={`set-badge${set.setType !== 'working' ? ' warm' : ''}`}>
+                      {setLabel(set, index)}
                     </span>
-                  )}
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    onClick={() => void removeSet(set.id)}
-                    disabled={busy}
-                    aria-label={`Remove set ${index + 1}`}
-                  >
-                    <X size={13} strokeWidth={1.6} aria-hidden="true" />
-                  </button>
-                </td>
-              </tr>
-            ))}
+                  </td>
+                  <td className="mono muted">{prevLabel(exercise, index)}</td>
+                  <td className="mono">{set.weightKg}</td>
+                  <td className="mono">{set.reps}</td>
+                  <td className="mono muted">{set.rpe ?? '—'}</td>
+                  <td className="mono">{set.estimated1rm}</td>
+                  <td className="set-done">
+                    {set.isPr && (
+                      <span className="pr-badge" title="Personal record">
+                        <Trophy size={11} strokeWidth={1.6} aria-hidden="true" />
+                        PR
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={() => startEditSet(set)}
+                      disabled={busy}
+                      aria-label={`Edit set ${index + 1}`}
+                      title="Edit set"
+                    >
+                      <Pencil size={12} strokeWidth={1.6} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={() => void removeSet(set.id)}
+                      disabled={busy}
+                      aria-label={`Remove set ${index + 1}`}
+                    >
+                      <X size={13} strokeWidth={1.6} aria-hidden="true" />
+                    </button>
+                  </td>
+                </tr>
+              ),
+            )}
             <tr className="set-input">
               <td>
                 <button
                   type="button"
-                  className={`set-badge${setType === 'warmup' ? ' warm' : ''}`}
-                  onClick={() =>
-                    setSetType((current) => (current === 'warmup' ? 'working' : 'warmup'))
-                  }
-                  title="Toggle warm-up"
+                  className={`set-badge${setType !== 'working' ? ' warm' : ''}`}
+                  onClick={() => setSetType((current) => nextSetType(current))}
+                  title={`Type: ${setType} (click to cycle working / warmup / dropset / failure)`}
                 >
-                  {setType === 'warmup' ? 'W' : exercise.sets.length + 1}
+                  {setType === 'working'
+                    ? exercise.sets.length + 1
+                    : setLabel({ setType, setNumber: exercise.sets.length + 1 }, exercise.sets.length)}
                 </button>
               </td>
               <td className="mono muted">{prevLabel(exercise, exercise.sets.length)}</td>
@@ -391,6 +666,16 @@ function ExerciseCard({
                   aria-label="Reps"
                 />
               </td>
+              <td>
+                <input
+                  className="set-input-field"
+                  inputMode="decimal"
+                  placeholder="RPE"
+                  value={rpe}
+                  onChange={(event) => setRpe(event.target.value)}
+                  aria-label="RPE (1-10)"
+                />
+              </td>
               <td className="mono accent">{preview || '—'}</td>
               <td>
                 <button
@@ -409,6 +694,127 @@ function ExerciseCard({
       </div>
       {error && <p className="error small">{error}</p>}
     </article>
+  )
+}
+
+/* ------------------------------ session block ------------------------------ */
+
+function SessionHeader({
+  session,
+  busy,
+  onSaveMeta,
+  onComplete,
+  onSaveRoutine,
+  onDeleteSession,
+}: {
+  session: WorkoutSession
+  busy: boolean
+  onSaveMeta: (sessionId: string, patch: { title?: string; notes?: string }) => Promise<void>
+  onComplete: (session: WorkoutSession) => Promise<void>
+  onSaveRoutine: (session: WorkoutSession) => void
+  onDeleteSession: (sessionId: string) => Promise<void>
+}) {
+  const [editing, setEditing] = useState(false)
+  const [title, setTitle] = useState(session.title)
+  const [notes, setNotes] = useState(session.notes)
+
+  useEffect(() => {
+    setTitle(session.title)
+    setNotes(session.notes)
+    setEditing(false)
+  }, [session.id, session.title, session.notes])
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+    await onSaveMeta(session.id, { title, notes })
+    setEditing(false)
+  }
+
+  return (
+    <div className="wl-session-block-head">
+      <div className="wl-session-head">
+        <div>
+          <h3>{session.title || 'Workout'}</h3>
+          {session.notes && !editing && <p className="muted small">{session.notes}</p>}
+        </div>
+        <div className="wl-session-tools">
+          <span className="muted small mono">
+            {session.exercises.length}{' '}
+            {session.exercises.length === 1 ? 'movement' : 'movements'}
+            {session.completedAt ? ` · ${Math.max(1, Math.round(session.durationSec / 60))} min` : ''}
+          </span>
+          <button
+            type="button"
+            className="btn ghost small"
+            onClick={() => setEditing((v) => !v)}
+            title="Edit session title and notes"
+          >
+            <Pencil size={13} strokeWidth={1.5} aria-hidden="true" />
+            Edit
+          </button>
+          <button
+            type="button"
+            className={`btn ghost small${session.completedAt ? ' on' : ''}`}
+            disabled={busy}
+            onClick={() => void onComplete(session)}
+          >
+            <Clock size={13} strokeWidth={1.5} aria-hidden="true" />
+            {session.completedAt ? 'Completed' : 'Finish'}
+          </button>
+          {!!session.exercises.length && (
+            <button
+              type="button"
+              className="btn ghost small"
+              onClick={() => onSaveRoutine(session)}
+            >
+              <Save size={13} strokeWidth={1.5} aria-hidden="true" />
+              Save routine
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn ghost small danger"
+            disabled={busy}
+            onClick={() => {
+              if (!confirm('Delete this entire workout day and its logged sets?')) return
+              void onDeleteSession(session.id)
+            }}
+            aria-label="Delete workout session"
+          >
+            <Trash2 size={13} strokeWidth={1.5} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      {editing && (
+        <form className="session-meta-form" onSubmit={save}>
+          <label className="field">
+            <span>Session title</span>
+            <input
+              className="input"
+              maxLength={80}
+              placeholder="Push day, heavy squats…"
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span>Notes</span>
+            <input
+              className="input"
+              maxLength={500}
+              placeholder="Energy, cues, PR thoughts…"
+              value={notes}
+              onChange={(event) => setNotes(event.target.value)}
+            />
+          </label>
+          <button className="btn small" disabled={busy}>
+            <Check size={14} strokeWidth={1.5} aria-hidden="true" />
+            Save details
+          </button>
+        </form>
+      )}
+    </div>
   )
 }
 
@@ -483,7 +889,7 @@ function ProgressTab({ catalog }: { catalog: Map<string, Exercise> | null }) {
 /* -------------------------------- page -------------------------------- */
 
 export function WorkoutLog() {
-  const { me } = useApp()
+  const { me, reload } = useApp()
   const catalog = useCatalog()
   const [tab, setTab] = useState<'log' | 'progress'>('log')
   const [date, setDate] = useState(localDay())
@@ -495,9 +901,11 @@ export function WorkoutLog() {
   const [rest, setRest] = useState<{ endsAt: number; duration: number } | null>(null)
   const [restOpen, setRestOpen] = useState(true)
   const [tick, setTick] = useState(Date.now())
+  const chimedFor = useRef(0)
   const [routines, setRoutines] = useState<WorkoutRoutine[]>([])
   const [routineFor, setRoutineFor] = useState<WorkoutSession | null>(null)
   const [routineName, setRoutineName] = useState('')
+  const [routineDay, setRoutineDay] = useState<string>('')
   const [notice, setNotice] = useState('')
   const [streak, setStreak] = useState<WorkoutStreak | null>(null)
   const [streakOpen, setStreakOpen] = useState(false)
@@ -555,6 +963,13 @@ export function WorkoutLog() {
     ? Math.max(0, Math.ceil((rest.endsAt - tick) / 1000))
     : 0
 
+  useEffect(() => {
+    if (rest && restSeconds === 0 && chimedFor.current !== rest.endsAt) {
+      chimedFor.current = rest.endsAt
+      chimeRestDone()
+    }
+  }, [rest, restSeconds])
+
   const startRest = (seconds: number) => {
     setRest({ endsAt: Date.now() + seconds * 1000, duration: seconds })
     setTick(Date.now())
@@ -593,9 +1008,67 @@ export function WorkoutLog() {
     }
   }
 
+  async function updateSessionMeta(
+    sessionId: string,
+    patch: { title?: string; notes?: string },
+  ) {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      const result = await send<{ day: DayLog }>(
+        `/api/logs/sessions/${sessionId}`,
+        'PATCH',
+        patch,
+      )
+      setDay(result.day)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save session details.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function toggleCompleteSession(session: WorkoutSession) {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      const result = await send<{ day: DayLog }>(
+        `/api/logs/sessions/${session.id}`,
+        'PATCH',
+        { completed: !session.completedAt },
+      )
+      setDay(result.day)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not update session.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function removeSession(sessionId: string) {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      const result = await send<{ day: DayLog }>(
+        `/api/logs/sessions/${sessionId}`,
+        'DELETE',
+      )
+      setDay(result.day)
+      void reload()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not delete that session.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   function openRoutine(session: WorkoutSession) {
     setRoutineFor(session)
     setRoutineName(session.title || 'My routine')
+    setRoutineDay('')
     setError('')
     setNotice('')
   }
@@ -624,8 +1097,10 @@ export function WorkoutLog() {
     setBusy(true)
     setError('')
     try {
+      const dayOfWeek = routineDay === '' ? null : Number(routineDay)
       const result = await send<{ routine: WorkoutRoutine }>('/api/routines', 'POST', {
         name,
+        dayOfWeek,
         exercises,
       })
       setRoutines((current) => [...current, result.routine])
@@ -633,6 +1108,21 @@ export function WorkoutLog() {
       setNotice(`Saved “${result.routine.name}”. Start a new day from it any time.`)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save that routine.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function removeRoutine(routine: WorkoutRoutine) {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      await send(`/api/routines/${routine.id}`, 'DELETE')
+      setRoutines((current) => current.filter((item) => item.id !== routine.id))
+      setNotice(`Removed routine “${routine.name}”.`)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not remove that routine.')
     } finally {
       setBusy(false)
     }
@@ -668,6 +1158,7 @@ export function WorkoutLog() {
     () => day?.sessions.flatMap((session) => session.exercises.map((e) => e.exerciseId)) ?? [],
     [day],
   )
+  const selectedWeekday = new Date(`${date}T00:00:00`).getDay()
 
   if (!me?.active) return null
 
@@ -817,11 +1308,58 @@ export function WorkoutLog() {
                 <div className="routine-picks">
                   <span className="eyebrow">Start from a routine</span>
                   <div className="chip-row">
+                    {routines.map((routine) => {
+                      const forToday = routine.dayOfWeek === selectedWeekday
+                      return (
+                        <span className="chip-group" key={routine.id}>
+                          <button
+                            type="button"
+                            className={`chip-btn${forToday ? ' on' : ''}`}
+                            disabled={busy}
+                            onClick={() => void startFromRoutine(routine.id)}
+                          >
+                            {routine.name} · {routine.exercises.length}
+                            {routine.dayOfWeek !== null &&
+                              ` · ${WEEKDAY_NAMES[routine.dayOfWeek]!.slice(0, 3)}`}
+                          </button>
+                          <button
+                            type="button"
+                            className="chip-del"
+                            disabled={busy}
+                            onClick={() => void removeRoutine(routine)}
+                            aria-label={`Delete routine ${routine.name}`}
+                            title={`Delete ${routine.name}`}
+                          >
+                            <X size={12} strokeWidth={1.7} aria-hidden="true" />
+                          </button>
+                        </span>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {day?.sessions.map((session) => (
+            <div className="wl-session" key={session.id}>
+              <SessionHeader
+                session={session}
+                busy={busy}
+                onSaveMeta={updateSessionMeta}
+                onComplete={toggleCompleteSession}
+                onSaveRoutine={openRoutine}
+                onDeleteSession={removeSession}
+              />
+              {!session.exercises.length && !!routines.length && (
+                <div className="routine-picks">
+                  <span className="eyebrow">Load a saved routine</span>
+                  <div className="chip-row">
                     {routines.map((routine) => (
                       <button
                         key={routine.id}
                         type="button"
-                        className="chip-btn"
+                        className={`chip-btn${routine.dayOfWeek === selectedWeekday ? ' on' : ''}`}
                         disabled={busy}
                         onClick={() => void startFromRoutine(routine.id)}
                       >
@@ -831,30 +1369,6 @@ export function WorkoutLog() {
                   </div>
                 </div>
               )}
-            </div>
-          )}
-
-          {day?.sessions.map((session) => (
-            <div className="wl-session" key={session.id}>
-              <div className="wl-session-head">
-                <h3>{session.title || 'Workout'}</h3>
-                <div className="wl-session-tools">
-                  <span className="muted small mono">
-                    {session.exercises.length}{' '}
-                    {session.exercises.length === 1 ? 'movement' : 'movements'}
-                  </span>
-                  {!!session.exercises.length && (
-                    <button
-                      type="button"
-                      className="btn ghost small"
-                      onClick={() => openRoutine(session)}
-                    >
-                      <Save size={13} strokeWidth={1.5} aria-hidden="true" />
-                      Save routine
-                    </button>
-                  )}
-                </div>
-              </div>
               {session.exercises.map((exercise) => (
                 <ExerciseCard
                   key={`${session.id}-${exercise.exerciseId}`}
@@ -924,6 +1438,21 @@ export function WorkoutLog() {
                 autoFocus
               />
             </label>
+            <label className="field">
+              <span>Preferred weekday (optional)</span>
+              <select
+                className="input"
+                value={routineDay}
+                onChange={(event) => setRoutineDay(event.target.value)}
+              >
+                <option value="">Any day</option>
+                {WEEKDAY_NAMES.map((dayName, index) => (
+                  <option key={dayName} value={String(index)}>
+                    {dayName}
+                  </option>
+                ))}
+              </select>
+            </label>
             <button className="btn" disabled={busy}>
               <Save size={15} strokeWidth={1.5} aria-hidden="true" />
               {busy ? 'Saving…' : 'Save routine'}
@@ -965,6 +1494,7 @@ export function WorkoutLog() {
       {rest && (
         <RestTimer
           endsAt={rest.endsAt}
+          duration={rest.duration}
           seconds={restSeconds}
           open={restOpen}
           onToggle={() => setRestOpen((value) => !value)}
@@ -972,7 +1502,10 @@ export function WorkoutLog() {
           onAdjust={(delta) =>
             setRest((current) =>
               current
-                ? { ...current, endsAt: current.endsAt + delta * 1000 }
+                ? {
+                    endsAt: current.endsAt + delta * 1000,
+                    duration: Math.max(15, current.duration + delta),
+                  }
                 : current,
             )
           }

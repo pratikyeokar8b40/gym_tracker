@@ -33,3 +33,11 @@ Exercise names, instructions and start/finish photo paths come from
 from its jsDelivr CDN and are not stored in this repository.
 
 - Source: https://github.com/yuhonas/free-exercise-db
+
+
+## Nutrition datasets
+
+- **ifct2017** (Indian Food Composition Tables 2017, NIN/ICMR) — Indian raw ingredients and staples.
+- **Open Food Calories** & **Sangat Food DB** — cooked Indian dishes and household serving sizes (katori, piece, serving).
+- **Open Food Facts** (`world.openfoodfacts.org`) — open-data packaged product barcodes and macros cached in `nutrition_cache` on demand.
+- **USDA FoodData Central** (`api.nal.usda.gov`) — optional read-through nutrition fallback cached in D1 `foods` when `USDA_API_KEY` is configured.

@@ -37,7 +37,9 @@ import {
   isGoal,
   isMeal,
   saveTargets,
+  searchD1Foods,
   searchFoods,
+  syncProteinBonusAfterDelete,
   today,
 } from './diet'
 import {
@@ -45,6 +47,8 @@ import {
   createRoutine,
   dayLog,
   deleteExercise,
+  deleteRoutine,
+  deleteSession,
   deleteSet,
   exerciseHistory,
   isSetType,
@@ -52,8 +56,16 @@ import {
   openSession,
   saveSet,
   sessionDate,
+  updateSession,
+  updateSessionExercise,
 } from './logs'
-import { barcodeProduct, importProduct, searchPackaged, toFood } from './nutrition'
+import {
+  barcodeProduct,
+  importProduct,
+  searchPackaged,
+  searchUsda,
+  toFood,
+} from './nutrition'
 import { workoutStreak } from './streak'
 import type { DietGoal, Food, SetType } from '../shared/types'
 
@@ -383,6 +395,18 @@ export function createApp(authenticate: Authenticate = currentUser) {
     return c.json({ entry, pr, best: best?.best ?? null }, 201)
   })
 
+  app.delete('/api/me/progress/:id', async (c) => {
+    const base = await resolve(c, authenticate)
+    if ('error' in base) return base.error
+    const deleted = await base.db
+      .prepare('DELETE FROM progress WHERE id = ? AND member_id = ? RETURNING id')
+      .bind(c.req.param('id'), base.member.id)
+      .first()
+    return deleted
+      ? c.json({ ok: true })
+      : c.json({ error: 'That progress entry was not found.' }, 404)
+  })
+
   /** Diet features are for signed-in members whose membership is active. */
   async function activeMember(c: Ctx) {
     const base = await resolve(c, authenticate)
@@ -472,6 +496,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
     let foodId: string | null = null
     let customId: string | null = null
     if (typeof raw.foodId === 'string' && raw.foodId) {
+      await ensureFoods(base.db)
       const food = await base.db
         .prepare('SELECT * FROM foods WHERE id = ?')
         .bind(raw.foodId)
@@ -574,6 +599,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
       .bind(c.req.param('id'), base.member.id)
       .first<{ day: string }>()
     if (!deleted) return c.json({ error: 'That log entry was not found.' }, 404)
+    await syncProteinBonusAfterDelete(base.db, base.member.id, deleted.day)
     return c.json({ ok: true, day: deleted.day })
   }
   app.delete('/api/diet/logs/:id', deleteFoodLogRoute)
@@ -651,6 +677,20 @@ export function createApp(authenticate: Authenticate = currentUser) {
   app.post('/api/diet/custom-foods', customFoodRoute)
   app.post('/api/nutrition/foods/custom', customFoodRoute)
 
+  const deleteCustomFoodRoute = async (c: Ctx) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const deleted = await base.db
+      .prepare('DELETE FROM custom_foods WHERE id = ? AND member_id = ? RETURNING id')
+      .bind(c.req.param('id'), base.member.id)
+      .first()
+    return deleted
+      ? c.json({ ok: true })
+      : c.json({ error: 'That custom food was not found.' }, 404)
+  }
+  app.delete('/api/diet/custom-foods/:id', deleteCustomFoodRoute)
+  app.delete('/api/nutrition/foods/custom/:id', deleteCustomFoodRoute)
+
   /* ---------- Day-wise workout log ---------- */
 
   const logDay = (c: Ctx) => {
@@ -709,6 +749,53 @@ export function createApp(authenticate: Authenticate = currentUser) {
     )
   })
 
+  app.patch('/api/logs/sessions/:sessionId', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return bad(c, 'Send session updates.')
+    const raw = body as Record<string, unknown>
+    const patch: {
+      title?: string
+      notes?: string
+      completed?: boolean
+      durationSec?: number
+    } = {}
+    if (raw.title !== undefined) patch.title = text(raw.title, 80)
+    if (raw.notes !== undefined) patch.notes = text(raw.notes, 500)
+    if (raw.completed !== undefined) {
+      if (typeof raw.completed !== 'boolean')
+        return bad(c, 'Completed flag must be true or false.')
+      patch.completed = raw.completed
+    }
+    if (raw.durationSec !== undefined) {
+      const sec = numberOf(raw.durationSec, 0, 86400)
+      if (sec === null) return bad(c, 'Duration must be between 0 and 86400 seconds.')
+      patch.durationSec = Math.round(sec)
+    }
+    const date = await updateSession(
+      base.db,
+      base.user.sub,
+      c.req.param('sessionId'),
+      patch,
+    )
+    if (!date) return c.json({ error: 'That workout was not found.' }, 404)
+    return c.json({ day: await dayLog(base.db, base.user.sub, date) })
+  })
+
+  app.delete('/api/logs/sessions/:sessionId', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const date = await deleteSession(
+      base.db,
+      base.user.sub,
+      c.req.param('sessionId'),
+    )
+    if (!date) return c.json({ error: 'That workout was not found.' }, 404)
+    return c.json({ ok: true, day: await dayLog(base.db, base.user.sub, date) })
+  })
+
   app.post('/api/logs/sessions/:sessionId/exercises', async (c) => {
     const base = await activeMember(c)
     if ('error' in base) return base.error
@@ -727,6 +814,44 @@ export function createApp(authenticate: Authenticate = currentUser) {
     if (!ids.length) return bad(c, 'Choose at least one movement.')
     const added = await addExercises(base.db, sessionId, ids)
     return c.json({ added, day: await dayLog(base.db, base.user.sub, date) }, 201)
+  })
+
+  app.patch('/api/logs/sessions/:sessionId/exercises/:exerciseId', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const sessionId = c.req.param('sessionId')
+    const exerciseId = decodeURIComponent(c.req.param('exerciseId')).slice(0, 120)
+    const date = await sessionDate(base.db, base.user.sub, sessionId)
+    if (!date) return c.json({ error: 'That workout was not found.' }, 404)
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return bad(c, 'Send movement targets.')
+    const raw = body as Record<string, unknown>
+    const patch: { targetSets?: number; targetReps?: number; defaultRestSec?: number } = {}
+    if (raw.targetSets !== undefined) {
+      const sets = numberOf(raw.targetSets, 1, 20)
+      if (sets === null) return bad(c, 'Target sets run from 1 to 20.')
+      patch.targetSets = Math.round(sets)
+    }
+    if (raw.targetReps !== undefined) {
+      const reps = numberOf(raw.targetReps, 1, 100)
+      if (reps === null) return bad(c, 'Target reps run from 1 to 100.')
+      patch.targetReps = Math.round(reps)
+    }
+    if (raw.defaultRestSec !== undefined) {
+      const rest = numberOf(raw.defaultRestSec, 0, 900)
+      if (rest === null) return bad(c, 'Rest timer runs from 0 to 900 seconds.')
+      patch.defaultRestSec = Math.round(rest)
+    }
+    const ok = await updateSessionExercise(
+      base.db,
+      base.user.sub,
+      sessionId,
+      exerciseId,
+      patch,
+    )
+    if (!ok) return c.json({ error: 'That movement was not found in this session.' }, 404)
+    return c.json({ day: await dayLog(base.db, base.user.sub, date) })
   })
 
   const saveSetRoute = async (c: Ctx) => {
@@ -862,6 +987,15 @@ export function createApp(authenticate: Authenticate = currentUser) {
     return c.json({ routine }, 201)
   })
 
+  app.delete('/api/routines/:id', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const removed = await deleteRoutine(base.db, base.user.sub, c.req.param('id'))
+    return removed
+      ? c.json({ ok: true })
+      : c.json({ error: 'That routine was not found.' }, 404)
+  })
+
   /* ---------- Streak & 90-day heatmap ---------- */
 
   const streakSummary = async (c: Ctx) => {
@@ -884,7 +1018,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
   app.get('/api/workout/streak', streakSummary)
   app.get('/api/logs/streak', streakSummary)
 
-  /* ---------- Nutrition read-through (Open Food Facts) ---------- */
+  /* ---------- Nutrition read-through (D1 foods + Open Food Facts + USDA) ---------- */
 
   app.get('/api/nutrition/search', async (c) => {
     const base = await activeMember(c)
@@ -892,16 +1026,58 @@ export function createApp(authenticate: Authenticate = currentUser) {
     const term = text(c.req.query('q'), 40)
     if (term.trim().length < 2)
       return c.json({ foods: [], external: [], cached: false })
-    const local = searchFoods(term)
-    let external: Food[] = []
-    let cached = false
-    // Only ask the network when the bundled table cannot answer well, and
-    // remember the answer per query so repeat searches are a local read.
-    if (local.foods.length < 3 && term.trim().length >= 3) {
-      const outcome = await searchPackaged(base.db, term)
-      external = outcome.foods
-      cached = outcome.cached
+
+    await ensureFoods(base.db)
+    const d1Matches = await searchD1Foods(base.db, term)
+    if (d1Matches.length >= 8) {
+      return c.json({
+        foods: d1Matches,
+        exact: true,
+        fallback: false,
+        suggestions: [],
+        external: [],
+        cached: true,
+      })
     }
+
+    let external: Food[] = []
+    let usdaFoods: Food[] = []
+    let cached = false
+    if (term.trim().length >= 3) {
+      const [offResult, usdaResult] = await Promise.allSettled([
+        searchPackaged(base.db, term),
+        searchUsda(base.db, c.env.USDA_API_KEY, term),
+      ])
+      if (offResult.status === 'fulfilled') {
+        external = offResult.value.foods
+        cached = cached || offResult.value.cached
+      }
+      if (usdaResult.status === 'fulfilled') {
+        usdaFoods = usdaResult.value.foods
+        cached = cached || usdaResult.value.cached
+      }
+    }
+
+    const seen = new Set<string>()
+    const merged: Food[] = []
+    for (const food of [...d1Matches, ...usdaFoods]) {
+      if (seen.has(food.id)) continue
+      seen.add(food.id)
+      merged.push(food)
+    }
+    if (merged.length > 0) {
+      return c.json({
+        foods: merged.slice(0, 40),
+        exact: true,
+        fallback: false,
+        suggestions: [],
+        external,
+        cached,
+      })
+    }
+
+    // No D1/USDA match yet: fall back to the typo-tolerant/synonym food index.
+    const local = searchFoods(term)
     return c.json({ ...local, external, cached })
   })
 
@@ -1018,12 +1194,12 @@ export function createApp(authenticate: Authenticate = currentUser) {
     const id = c.req.param('id')
     if (id === base.member.id)
       return bad(c, 'You cannot delete your own admin account.')
-    const exists = await base.db
-      .prepare('SELECT id FROM members WHERE id = ?')
+    const target = await base.db
+      .prepare('SELECT id, user_sub FROM members WHERE id = ?')
       .bind(id)
-      .first()
-    if (!exists) return c.json({ error: 'Member not found.' }, 404)
-    await base.db.batch([
+      .first<{ id: string; user_sub: string | null }>()
+    if (!target) return c.json({ error: 'Member not found.' }, 404)
+    const deletes: D1PreparedStatement[] = [
       base.db.prepare('DELETE FROM visits WHERE member_id = ?').bind(id),
       base.db.prepare('DELETE FROM progress WHERE member_id = ?').bind(id),
       base.db.prepare('DELETE FROM diet_logs WHERE member_id = ?').bind(id),
@@ -1031,8 +1207,34 @@ export function createApp(authenticate: Authenticate = currentUser) {
       base.db.prepare('DELETE FROM diet_targets WHERE member_id = ?').bind(id),
       base.db.prepare('DELETE FROM diet_plans WHERE member_id = ?').bind(id),
       base.db.prepare('DELETE FROM diet_bonus WHERE member_id = ?').bind(id),
-      base.db.prepare('DELETE FROM members WHERE id = ?').bind(id),
-    ])
+    ]
+    if (target.user_sub) {
+      deletes.push(
+        base.db
+          .prepare(
+            'DELETE FROM workout_sets WHERE session_id IN (SELECT id FROM workout_sessions WHERE user_id = ?)',
+          )
+          .bind(target.user_sub),
+        base.db
+          .prepare(
+            'DELETE FROM workout_session_exercises WHERE session_id IN (SELECT id FROM workout_sessions WHERE user_id = ?)',
+          )
+          .bind(target.user_sub),
+        base.db
+          .prepare('DELETE FROM workout_sessions WHERE user_id = ?')
+          .bind(target.user_sub),
+        base.db
+          .prepare(
+            'DELETE FROM routine_exercises WHERE routine_id IN (SELECT id FROM workout_routines WHERE user_id = ?)',
+          )
+          .bind(target.user_sub),
+        base.db
+          .prepare('DELETE FROM workout_routines WHERE user_id = ?')
+          .bind(target.user_sub),
+      )
+    }
+    deletes.push(base.db.prepare('DELETE FROM members WHERE id = ?').bind(id))
+    await base.db.batch(deletes)
     return c.json({ ok: true })
   })
 

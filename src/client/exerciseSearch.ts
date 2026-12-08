@@ -10,7 +10,8 @@ export type ExerciseSearch = SearchOutcome<Exercise>
 /**
  * Searches the local catalog: the name, both muscle lists, equipment, level,
  * mechanic and category all count, so "chest", "back", "dumbbell", "lat" and
- * typos like "bnech" still return relevant movements.
+ * typos like "bnech" still return relevant movements. Animated GIF movements
+ * are placed first within matching results so form demos are immediately visible.
  */
 export function searchExercises(
   items: Exercise[],
@@ -22,7 +23,7 @@ export function searchExercises(
   const pool = wantsStretch
     ? items
     : items.filter((exercise) => exercise.category !== 'stretching')
-  return rankSearch(
+  const outcome = rankSearch(
     query,
     pool.length > 0 ? pool : items,
     (exercise) => ({
@@ -40,4 +41,14 @@ export function searchExercises(
     0,
     ['Squat', 'Bench press', 'Deadlift', 'Pull-up', 'Plank', 'Dumbbell'],
   )
+  const withGif: Exercise[] = []
+  const withoutGif: Exercise[] = []
+  for (const item of outcome.items) {
+    if (item.gifUrl) withGif.push(item)
+    else withoutGif.push(item)
+  }
+  return {
+    ...outcome,
+    items: [...withGif, ...withoutGif],
+  }
 }

@@ -9,7 +9,7 @@ import {
   Trash2,
   UserPlus,
 } from 'lucide-react'
-import type { AdminMember } from '../../shared/types'
+import type { AdminMember, Role } from '../../shared/types'
 import { api, elapsed, send, useApp } from '../core'
 import { AdminDiet } from './AdminDiet'
 
@@ -20,6 +20,8 @@ type Inside = {
   nickname: string
   plan: string
 }
+
+const PLANS = ['monthly', 'quarterly', 'annual', 'day pass', 'staff']
 
 export function AdminPage() {
   const { me } = useApp()
@@ -232,6 +234,7 @@ export function AdminPage() {
               <tr>
                 <th>Member</th>
                 <th>Plan</th>
+                <th>Role</th>
                 <th>Contact</th>
                 <th className="right">Points</th>
                 <th>Status</th>
@@ -239,89 +242,151 @@ export function AdminPage() {
               </tr>
             </thead>
             <tbody>
-              {shown.map((member) => (
-                <tr key={member.id}>
-                  <td>
-                    <strong>{member.name}</strong>
-                    <span className="muted small block">
-                      {member.nickname}
-                      {!member.claimed && ' · not signed in yet'}
-                    </span>
-                  </td>
-                  <td>{member.plan}</td>
-                  <td>
-                    <span className="small">{member.phone || '—'}</span>
-                    <span className="muted small block">{member.email || '—'}</span>
-                  </td>
-                  <td className="right points">{member.points}</td>
-                  <td>
-                    {member.inside ? (
-                      <span className="tag on">inside</span>
-                    ) : member.active ? (
-                      <span className="tag">active</span>
-                    ) : (
-                      <span className="tag off">pending</span>
-                    )}
-                  </td>
-                  <td className="actions">
-                    {!member.inside && (
+              {shown.map((member) => {
+                const activeVisit = inside.find((v) => v.nickname === member.nickname)
+                const planOptions = PLANS.includes(member.plan)
+                  ? PLANS
+                  : [member.plan, ...PLANS]
+                return (
+                  <tr key={member.id}>
+                    <td>
+                      <strong>{member.name}</strong>
+                      <span className="muted small block">
+                        {member.nickname}
+                        {!member.claimed && ' · not signed in yet'}
+                      </span>
+                    </td>
+                    <td>
+                      <select
+                        className="select table-select"
+                        value={member.plan}
+                        disabled={busy}
+                        aria-label={`Plan for ${member.name}`}
+                        onChange={(event) =>
+                          void act(
+                            () =>
+                              send(`/api/admin/members/${member.id}`, 'PATCH', {
+                                plan: event.target.value,
+                              }),
+                            'Plan updated.',
+                          )
+                        }
+                      >
+                        {planOptions.map((option) => (
+                          <option key={option} value={option}>
+                            {option}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <select
+                        className="select table-select"
+                        value={member.role}
+                        disabled={busy || member.id === me.id}
+                        aria-label={`Role for ${member.name}`}
+                        onChange={(event) =>
+                          void act(
+                            () =>
+                              send(`/api/admin/members/${member.id}`, 'PATCH', {
+                                role: event.target.value as Role,
+                              }),
+                            'Role updated.',
+                          )
+                        }
+                      >
+                        <option value="member">member</option>
+                        <option value="admin">admin</option>
+                      </select>
+                    </td>
+                    <td>
+                      <span className="small">{member.phone || '—'}</span>
+                      <span className="muted small block">{member.email || '—'}</span>
+                    </td>
+                    <td className="right points">{member.points}</td>
+                    <td>
+                      {member.inside ? (
+                        <span className="tag on">inside</span>
+                      ) : member.active ? (
+                        <span className="tag">active</span>
+                      ) : (
+                        <span className="tag off">pending</span>
+                      )}
+                    </td>
+                    <td className="actions">
+                      {!member.inside ? (
+                        <button
+                          className="btn ghost small icon"
+                          disabled={busy}
+                          onClick={() =>
+                            void act(() =>
+                              send(`/api/admin/members/${member.id}/checkin`, 'POST'),
+                            )
+                          }
+                          title="Check in"
+                          aria-label={`Check in ${member.name}`}
+                        >
+                          <LogIn size={15} strokeWidth={1.5} aria-hidden="true" />
+                        </button>
+                      ) : activeVisit ? (
+                        <button
+                          className="btn ghost small icon"
+                          disabled={busy}
+                          onClick={() =>
+                            void act(() =>
+                              send(`/api/admin/visits/${activeVisit.visitId}/checkout`, 'POST'),
+                            )
+                          }
+                          title="Check out"
+                          aria-label={`Check out ${member.name}`}
+                        >
+                          <DoorClosed size={15} strokeWidth={1.5} aria-hidden="true" />
+                        </button>
+                      ) : null}
                       <button
                         className="btn ghost small icon"
                         disabled={busy}
                         onClick={() =>
-                          void act(() =>
-                            send(`/api/admin/members/${member.id}/checkin`, 'POST'),
+                          void act(
+                            () =>
+                              send(`/api/admin/members/${member.id}`, 'PATCH', {
+                                active: !member.active,
+                              }),
+                            member.active ? 'Membership paused.' : 'Membership active.',
                           )
                         }
-                        title="Check in"
-                        aria-label={`Check in ${member.name}`}
+                        title={member.active ? 'Pause membership' : 'Activate membership'}
+                        aria-label={
+                          member.active
+                            ? `Pause ${member.name}`
+                            : `Activate ${member.name}`
+                        }
                       >
-                        <LogIn size={15} strokeWidth={1.5} aria-hidden="true" />
+                        {member.active ? (
+                          <Pause size={15} strokeWidth={1.5} aria-hidden="true" />
+                        ) : (
+                          <Play size={15} strokeWidth={1.5} aria-hidden="true" />
+                        )}
                       </button>
-                    )}
-                    <button
-                      className="btn ghost small icon"
-                      disabled={busy}
-                      onClick={() =>
-                        void act(
-                          () =>
-                            send(`/api/admin/members/${member.id}`, 'PATCH', {
-                              active: !member.active,
-                            }),
-                          member.active ? 'Membership paused.' : 'Membership active.',
-                        )
-                      }
-                      title={member.active ? 'Pause membership' : 'Activate membership'}
-                      aria-label={
-                        member.active
-                          ? `Pause ${member.name}`
-                          : `Activate ${member.name}`
-                      }
-                    >
-                      {member.active ? (
-                        <Pause size={15} strokeWidth={1.5} aria-hidden="true" />
-                      ) : (
-                        <Play size={15} strokeWidth={1.5} aria-hidden="true" />
-                      )}
-                    </button>
-                    <button
-                      className="btn ghost small icon danger"
-                      disabled={busy}
-                      onClick={() => {
-                        if (!confirm(`Delete ${member.name} and their history?`)) return
-                        void act(
-                          () => send(`/api/admin/members/${member.id}`, 'DELETE'),
-                          'Member deleted.',
-                        )
-                      }}
-                      title="Delete member"
-                      aria-label={`Delete ${member.name}`}
-                    >
-                      <Trash2 size={15} strokeWidth={1.5} aria-hidden="true" />
-                    </button>
-                  </td>
-                </tr>
-              ))}
+                      <button
+                        className="btn ghost small icon danger"
+                        disabled={busy || member.id === me.id}
+                        onClick={() => {
+                          if (!confirm(`Delete ${member.name} and their history?`)) return
+                          void act(
+                            () => send(`/api/admin/members/${member.id}`, 'DELETE'),
+                            'Member deleted.',
+                          )
+                        }}
+                        title="Delete member"
+                        aria-label={`Delete ${member.name}`}
+                      >
+                        <Trash2 size={15} strokeWidth={1.5} aria-hidden="true" />
+                      </button>
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
           {!shown.length && <p className="empty">No members match that search.</p>}

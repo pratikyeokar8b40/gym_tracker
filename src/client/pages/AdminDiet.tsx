@@ -1,16 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Check, ChevronRight, RefreshCw } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react'
 import { GOALS } from '../../shared/config'
 import type { AdminDietDay, AdminDietRow, DietGoal } from '../../shared/types'
 import { api, send } from '../core'
-
-const pad = (value: number) => String(value).padStart(2, '0')
-
-function localDay() {
-  const date = new Date()
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
-}
+import { localDay, shiftDay } from '../logApi'
 
 const emptyPlan = {
   goal: 'maintain' as DietGoal,
@@ -22,7 +16,8 @@ const emptyPlan = {
 }
 
 export function AdminDiet() {
-  const [date, setDate] = useState(localDay())
+  const today = localDay()
+  const [date, setDate] = useState(today)
   const [rows, setRows] = useState<AdminDietRow[]>([])
   const [detail, setDetail] = useState<AdminDietDay | null>(null)
   const [plan, setPlan] = useState(emptyPlan)
@@ -60,7 +55,7 @@ export function AdminDiet() {
         protein: String(data.day.targets.protein),
         carbs: String(data.day.targets.carbs),
         fat: String(data.day.targets.fat),
-        notes: '',
+        notes: data.day.plan?.notes ?? '',
       })
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not open that member.')
@@ -100,16 +95,33 @@ export function AdminDiet() {
           <h2>Nutrition logs</h2>
         </div>
         <div className="date-nav">
+          <button
+            type="button"
+            className="btn ghost small"
+            onClick={() => setDate((value) => shiftDay(value, -1))}
+            aria-label="Previous day"
+          >
+            <ChevronLeft size={16} strokeWidth={1.5} aria-hidden="true" />
+          </button>
           <input
             className="input date-input"
             type="date"
             value={date}
-            max={localDay()}
+            max={today}
             onChange={(event) => {
               if (event.target.value) setDate(event.target.value)
             }}
             aria-label="Diet log date"
           />
+          <button
+            type="button"
+            className="btn ghost small"
+            disabled={date >= today}
+            onClick={() => setDate((value) => shiftDay(value, 1))}
+            aria-label="Next day"
+          >
+            <ChevronRight size={16} strokeWidth={1.5} aria-hidden="true" />
+          </button>
           <button className="btn ghost small" onClick={() => void load(date)} disabled={busy}>
             <RefreshCw size={14} strokeWidth={1.5} aria-hidden="true" />
             Refresh
