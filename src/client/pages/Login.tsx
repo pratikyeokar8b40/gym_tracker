@@ -114,7 +114,7 @@ export function LoginPage() {
             })
       if (result.error) throw result.error
       if (result.data.session) {
-        await syncProfile(result.data.session).catch(() => undefined)
+        void syncProfile(result.data.session).catch(() => undefined)
         await finish()
         return
       }

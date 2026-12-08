@@ -17,7 +17,8 @@ export function AuthCallbackPage() {
         if (!supabaseConfigured)
           throw new Error('Supabase is not configured for this build.')
         const session = await completeSignIn(window.location.href)
-        await syncProfile(session).catch(() => undefined)
+        // The name/avatar mirror is cosmetic; it must not hold up the redirect.
+        void syncProfile(session).catch(() => undefined)
         await reload()
         if (!live) return
         setStage('done')

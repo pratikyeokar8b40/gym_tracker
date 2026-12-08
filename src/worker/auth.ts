@@ -90,6 +90,16 @@ type SupabaseUserBody = {
 }
 
 /**
+ * Verified tokens are remembered for a few minutes. A signed-in page makes
+ * several API calls in a row (session, me, page data) and each one would
+ * otherwise pay a Cloudflare-to-Supabase round trip (~0.5s) just to prove the
+ * same token again. Revocation is therefore seen within this window.
+ */
+const VERIFY_TTL_MS = 5 * 60 * 1000
+const VERIFY_MAX = 500
+const verified = new Map<string, { user: FreebuffUser; until: number }>()
+
+/**
  * Verifies a Supabase access token with Supabase's own user endpoint. This
  * works without a service-role key and rejects revoked or expired tokens.
  */
@@ -102,6 +112,8 @@ async function supabaseUser(
   if (!header || !header.startsWith('Bearer ')) return null
   const token = header.slice(7).trim()
   if (!token) return null
+  const cached = verified.get(token)
+  if (cached && cached.until > Date.now()) return cached.user
   try {
     const response = await fetch(
       `${env.SUPABASE_URL.replace(/\/+$/, '')}/auth/v1/user`,
@@ -118,11 +130,17 @@ async function supabaseUser(
     if (!body.id) return null
     const meta = body.user_metadata ?? {}
     const name = meta.full_name ?? meta.name
-    return {
+    const user: FreebuffUser = {
       sub: body.id,
       ...(body.email ? { email: body.email } : {}),
       ...(name ? { name } : {}),
     }
+    if (verified.size >= VERIFY_MAX) {
+      const oldest = verified.keys().next().value
+      if (oldest) verified.delete(oldest)
+    }
+    verified.set(token, { user, until: Date.now() + VERIFY_TTL_MS })
+    return user
   } catch {
     return null
   }
