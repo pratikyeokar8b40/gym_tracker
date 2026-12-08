@@ -1,6 +1,7 @@
-import { ArrowRight, Check, Dumbbell, LogIn, UserPlus } from 'lucide-react'
+import { ArrowRight, LogIn, UserPlus } from 'lucide-react'
 import { GYM } from '../../shared/config'
 import { Link } from '../core'
+import { AuthBrand } from '../components/AuthBrand'
 
 /**
  * The first screen for anyone who is not signed in: make an account, or sign
@@ -9,52 +10,25 @@ import { Link } from '../core'
 export function WelcomePage() {
   return (
     <div className="login">
-      <aside className="login-brand">
-        <Link href="/" className="wordmark">
-          <Dumbbell size={18} strokeWidth={1.5} aria-hidden="true" />
-          {GYM.name}
-        </Link>
-        <div className="login-brand-copy">
-          <span className="eyebrow">First visit</span>
-          <h1 className="display">
+      <AuthBrand
+        eyebrow="First visit"
+        title={
+          <>
             Train on
             <br />
             <span>record.</span>
-          </h1>
-          <p className="lede">{GYM.blurb}</p>
-          <ul className="login-points">
-            <li>
-              <Check size={15} strokeWidth={2} aria-hidden="true" />
-              Live floor count, the active roster and 876 movements.
-            </li>
-            <li>
-              <Check size={15} strokeWidth={2} aria-hidden="true" />
-              Log sets, track estimated 1RM and keep your best on record.
-            </li>
-            <li>
-              <Check size={15} strokeWidth={2} aria-hidden="true" />
-              Diet targets, protein days and the board standings.
-            </li>
-          </ul>
-        </div>
-        <figure className="login-shot">
-          <img
-            src="/images/grip.jpg"
-            alt="Chalked hands gripping a knurled barbell"
-          />
-          <figcaption>
-            {GYM.city} · {GYM.openHours}
-          </figcaption>
-        </figure>
-      </aside>
+          </>
+        }
+        lede={GYM.blurb}
+      />
 
       <main className="login-panel">
         <section className="login-card">
           <span className="eyebrow">Get started</span>
-          <h2>Create your account</h2>
+          <h2>Start training</h2>
           <p className="lede">
-            New to {GYM.name}? Set up your member account in a minute. Already
-            train here? Sign in to your own record.
+            New to {GYM.name}? Make an account in a minute. Already train here?
+            Sign in to your own record.
           </p>
 
           <div className="welcome-choices">

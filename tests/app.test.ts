@@ -439,6 +439,7 @@ test('a new account saves its personal details onto the member record', async ()
   for (const body of [
     { name: 'A' },
     { name: 'Owner Name', gender: 'male', age: 200, goal: 'cut' },
+    { name: 'Owner Name', gender: 'male', age: 30, goal: 'cut' },
     { name: 'Owner Name', gender: 'male', age: 30, goal: 'shred' },
     { name: 'Owner Name', gender: 'male', age: 30, goal: 'cut', role: 'admin' },
   ]) {

@@ -123,26 +123,29 @@ function App() {
     }
   }
 
-  if (path === '/login' || path === '/signup' || path === '/auth/callback') {
+  // A visitor who is not signed in starts on the account choice, not the floor.
+  // These screens are standalone: they bring their own brand panel, no nav.
+  const firstVisit = ready && !session?.user
+  const accountScreen =
+    path === '/login' ||
+    path === '/signup' ||
+    path === '/auth/callback' ||
+    (path === '/' && firstVisit)
+
+  if (accountScreen) {
+    let screen = <AuthCallbackPage />
+    if (path === '/login') screen = <LoginPage />
+    else if (path === '/signup') screen = <SignupPage />
+    else if (path === '/') screen = <WelcomePage />
+
     return (
       <AppContext.Provider value={state}>
-        {!ready ? (
-          <p className="wrap loading">Loading the floor…</p>
-        ) : path === '/login' ? (
-          <LoginPage />
-        ) : path === '/signup' ? (
-          <SignupPage />
-        ) : (
-          <AuthCallbackPage />
-        )}
+        {ready ? screen : <p className="wrap loading">Loading the floor…</p>}
       </AppContext.Provider>
     )
   }
 
-  // A visitor who is not signed in starts on the account choice, not the floor.
-  const firstVisit = ready && !session?.user
-
-  let page = firstVisit && path === '/' ? <WelcomePage /> : <HomePage />
+  let page = <HomePage />
   if (path === '/library') page = <LibraryPage />
   else if (path.startsWith('/library/'))
     page = <ExercisePage id={decodeURIComponent(path.slice('/library/'.length))} />
@@ -151,7 +154,6 @@ function App() {
   else if (path === '/me') page = <MePage />
   else if (path === '/admin')
     page = isAdmin ? <AdminPage /> : <MePage />
-  else if (path !== '/') page = <HomePage />
 
   return (
     <AppContext.Provider value={state}>
