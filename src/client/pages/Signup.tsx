@@ -205,9 +205,6 @@ export function SignupPage() {
             {signedIn ? 'Back to the floor' : 'Back to sign in'}
           </Link>
 
-          <span className="eyebrow">
-            {signedIn ? 'Member details' : 'Create account'}
-          </span>
           <h2>{signedIn ? 'Tell us who you are' : 'Create your account'}</h2>
           <p className="lede">
             {signedIn
