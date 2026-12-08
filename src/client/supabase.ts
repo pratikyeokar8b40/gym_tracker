@@ -34,7 +34,9 @@ export function supabase(): SupabaseClient | null {
     auth: {
       persistSession: true,
       autoRefreshToken: true,
-      detectSessionInUrl: !isNative(),
+      // The callback page exchanges the code itself, so the real Supabase
+      // error can be shown instead of a silent background attempt.
+      detectSessionInUrl: false,
       flowType: 'pkce',
       storageKey: 'ironhouse-auth',
     },
@@ -113,28 +115,195 @@ export async function syncProfile(session: Session): Promise<void> {
   if (error) throw new Error(error.message)
 }
 
+/** One checkpoint of the callback, shown on the screen while it runs. */
+export type AuthStep = {
+  id: string
+  label: string
+  status: 'ok' | 'working' | 'failed'
+  detail?: string
+}
+
+/** A failed sign-in, carrying every step that ran so the screen can show them. */
+export class SignInError extends Error {
+  steps: AuthStep[]
+  constructor(message: string, steps: AuthStep[]) {
+    super(message)
+    this.name = 'SignInError'
+    this.steps = steps
+  }
+}
+
+/** Enough of a value to recognise it without printing the whole secret. */
+function mask(value: string): string {
+  return value.length <= 12
+    ? `${value.slice(0, 4)}…`
+    : `${value.slice(0, 6)}…${value.slice(-4)}`
+}
+
+/** The message, code and HTTP status Supabase gave for a failed call. */
+function describe(error: {
+  message?: string
+  code?: string
+  status?: number
+}): string {
+  const parts = [error.message || 'Supabase reported an error.']
+  if (error.code) parts.push(`code ${error.code}`)
+  if (error.status) parts.push(`HTTP ${error.status}`)
+  return parts.join(' · ')
+}
+
 /**
- * Returns the session for a callback URL. The web client already exchanges the
- * code while it initializes, so this waits for that session; the native shell
- * holds the code from the deep link and exchanges it here.
+ * Finishes a callback URL and reports each step as it runs. The page shows
+ * those steps, so a failure names the stage and the underlying error instead
+ * of ending on a spinner with no explanation.
  */
-export async function completeSignIn(href: string): Promise<Session> {
+export async function completeSignIn(
+  href: string,
+  steps: AuthStep[] = [],
+  report?: (steps: AuthStep[]) => void,
+): Promise<Session> {
+  const push = (step: AuthStep) => {
+    steps.push(step)
+    report?.(steps.map((item) => ({ ...item })))
+  }
+
   const auth = supabase()
-  if (!auth) throw new Error('Supabase is not configured for this build.')
+  if (!auth) {
+    push({
+      id: 'settings',
+      label: 'Supabase settings',
+      status: 'failed',
+      detail:
+        'VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY are missing from this build.',
+    })
+    throw new SignInError('Supabase is not configured for this build.', steps)
+  }
+  push({ id: 'settings', label: 'Supabase settings', status: 'ok', detail: url })
+
+  let parsed: URL | null = null
+  try {
+    parsed = new URL(href)
+  } catch {
+    parsed = null
+  }
+  const hash = new URLSearchParams(parsed?.hash.replace(/^#/, '') ?? '')
+  const hashToken = hash.get('access_token')
   const { code, error } = readAuthParams(href)
-  if (error) throw new Error(error.replace(/\+/g, ' '))
-  if (code && isNative()) {
-    const exchanged = await auth.auth.exchangeCodeForSession(code)
-    if (exchanged.error) throw exchanged.error
-    if (exchanged.data.session) return exchanged.data.session
-  }
-  const tries = isNative() ? 8 : 24
-  for (let attempt = 0; attempt < tries; attempt += 1) {
+  const where = [
+    parsed ? `${parsed.origin}${parsed.pathname}` : 'unreadable URL',
+    code ? `code ${mask(code)}` : 'no code',
+    hashToken ? 'token in fragment' : '',
+    error ? `provider error: ${error}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  push({
+    id: 'callback',
+    label: 'Callback URL',
+    status: error ? 'failed' : 'ok',
+    detail: where,
+  })
+  if (error) throw new SignInError(error.replace(/\+/g, ' '), steps)
+
+  let session: Session | null = null
+  let failure = ''
+
+  if (code) {
+    const { data, error: exchangeError } =
+      await auth.auth.exchangeCodeForSession(code)
+    if (!exchangeError && data.session) {
+      session = data.session
+      push({
+        id: 'exchange',
+        label: 'Token exchange',
+        status: 'ok',
+        detail: data.session.user.email ?? data.session.user.id,
+      })
+    } else {
+      failure = exchangeError
+        ? describe(exchangeError)
+        : 'Supabase returned no session for this code.'
+      push({
+        id: 'exchange',
+        label: 'Token exchange',
+        status: 'failed',
+        detail: failure,
+      })
+    }
+  } else if (hashToken) {
+    const { data, error: setError } = await auth.auth.setSession({
+      access_token: hashToken,
+      refresh_token: hash.get('refresh_token') ?? '',
+    })
+    if (!setError && data.session) {
+      session = data.session
+      push({
+        id: 'exchange',
+        label: 'Session from link',
+        status: 'ok',
+        detail: data.session.user.email ?? data.session.user.id,
+      })
+    } else {
+      failure = setError
+        ? describe(setError)
+        : 'The link carried a token but no session was created.'
+      push({
+        id: 'exchange',
+        label: 'Session from link',
+        status: 'failed',
+        detail: failure,
+      })
+    }
+  } else {
     const { data } = await auth.auth.getSession()
-    if (data.session) return data.session
-    await new Promise((resolve) => window.setTimeout(resolve, 250))
+    if (data.session) {
+      session = data.session
+      push({
+        id: 'exchange',
+        label: 'Stored session',
+        status: 'ok',
+        detail: data.session.user.email ?? data.session.user.id,
+      })
+    } else {
+      failure = 'The URL has no auth code, so there was nothing to exchange.'
+      push({
+        id: 'exchange',
+        label: 'Token exchange',
+        status: 'failed',
+        detail: failure,
+      })
+    }
   }
-  throw new Error('The sign-in link has expired. Please try again.')
+
+  // A second visit to the callback URL has no usable code, but the session
+  // from the first visit may still be on this device.
+  if (!session) {
+    const { data } = await auth.auth.getSession()
+    if (data.session) {
+      session = data.session
+      push({
+        id: 'stored',
+        label: 'Stored session',
+        status: 'ok',
+        detail: data.session.user.email ?? data.session.user.id,
+      })
+    }
+  }
+  if (!session)
+    throw new SignInError(
+      failure || 'No Supabase session was created for this link.',
+      steps,
+    )
+
+  push({
+    id: 'session',
+    label: 'Session',
+    status: 'ok',
+    detail: session.expires_at
+      ? `expires ${new Date(session.expires_at * 1000).toISOString()}`
+      : 'access token stored',
+  })
+  return session
 }
 
 export async function signOutNow(): Promise<void> {

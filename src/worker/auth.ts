@@ -152,8 +152,13 @@ export async function currentUser(
 ): Promise<FreebuffUser | null> {
   const auth = getAuth(env)
   if (auth) {
-    const user = await auth.getUser(request)
-    if (user) return user
+    try {
+      const user = await auth.getUser(request)
+      if (user) return user
+    } catch {
+      // A gym Supabase token is not a Freebuff token; it is not an error, so
+      // fall through to the Supabase check instead of failing the request.
+    }
   }
   const supabase = await supabaseUser(request, env)
   if (supabase) return supabase

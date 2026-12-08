@@ -344,6 +344,79 @@
   color: var(--hot);
 }
 
+/* Callback trace: one row per sign-in step, with the error under its name. */
+.login-steps {
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.login-step {
+  display: grid;
+  grid-template-columns: 14px 1fr;
+  gap: 9px;
+  align-items: start;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.login-step svg {
+  margin-top: 2px;
+  flex: none;
+}
+
+.login-step.ok svg {
+  color: var(--accent);
+}
+
+.login-step.failed {
+  border-color: rgba(229, 72, 77, 0.45);
+  background: rgba(229, 72, 77, 0.06);
+}
+
+.login-step.failed svg {
+  color: var(--hot);
+}
+
+.login-step .step-label {
+  display: block;
+  color: var(--text);
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  font-weight: 600;
+}
+
+.login-step .step-detail {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.login-debug {
+  width: 100%;
+  margin-top: 12px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: #0a0c0b;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.login-card .actions {
+  margin-top: 16px;
+}
+
 .spin {
   animation: spin 900ms linear infinite;
 }
