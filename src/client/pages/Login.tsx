@@ -115,6 +115,12 @@ export function LoginPage() {
       if (result.error) throw result.error
       if (result.data.session) {
         void syncProfile(result.data.session).catch(() => undefined)
+        // A brand new account finishes its member details before the floor.
+        if (mode === 'signup') {
+          await reload()
+          navigate('/signup')
+          return
+        }
         await finish()
         return
       }
@@ -238,6 +244,7 @@ export function LoginPage() {
               <div className="login-divider">or use email</div>
 
               <div className="login-tabs" role="tablist" aria-label="Email">
+                {/* Creating an account continues on the details form. */}
                 <button
                   type="button"
                   role="tab"

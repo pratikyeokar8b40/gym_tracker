@@ -433,3 +433,45 @@ test('members cannot read, delete or reuse another member\'s diet data', async (
     })).status,
   ).toBe(403)
 })
+
+test('a new account saves its personal details onto the member record', async () => {
+  expect((await call('/api/me/profile', undefined, 'POST', {})).status).toBe(401)
+  for (const body of [
+    { name: 'A' },
+    { name: 'Owner Name', gender: 'male', age: 200, goal: 'cut' },
+    { name: 'Owner Name', gender: 'male', age: 30, goal: 'shred' },
+    { name: 'Owner Name', gender: 'male', age: 30, goal: 'cut', role: 'admin' },
+  ]) {
+    expect((await call('/api/me/profile', 'owner-sub', 'POST', body)).status).toBe(400)
+  }
+  const saved = await call('/api/me/profile', 'owner-sub', 'POST', {
+    name: 'Pratik Yeokar',
+    gender: 'male',
+    age: 31,
+    phone: '+91 90000 00001',
+    goal: 'bulk',
+  })
+  expect(saved.status).toBe(200)
+  const { me } = await json<{
+    me: {
+      name: string
+      gender: string
+      age: number
+      goal: string
+      phone: string
+      profileComplete: boolean
+    }
+  }>(saved)
+  expect(me).toMatchObject({
+    name: 'Pratik Yeokar',
+    gender: 'male',
+    age: 31,
+    phone: '+91 90000 00001',
+    goal: 'bulk',
+    profileComplete: true,
+  })
+  const mine = await json<{ me: { name: string } }>(
+    await call('/api/me', 'owner-sub'),
+  )
+  expect(mine.me.name).toBe('Pratik Yeokar')
+})

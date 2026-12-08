@@ -406,6 +406,21 @@
     margin-left: auto;
     gap: 8px;
   }
+  .who {
+    max-width: 86px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 10.5px;
+  }
+  /* The header keeps the sign-out icon, the label moves off the narrow bar. */
+  .account .btn.small span {
+    display: none;
+  }
+  .account .btn.small {
+    width: 38px;
+    padding: 0;
+  }
   .install-btn {
     width: 32px;
     padding: 0;
@@ -528,6 +543,87 @@
   }
   .login-tabs button {
     font-size: 11px;
+  }
+}
+
+/* Account choice on the first visit, and the details form at sign-up. */
+
+.welcome-choices {
+  display: grid;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.welcome-choice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: #0e120f;
+  color: var(--text);
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.welcome-choice > svg:first-child {
+  flex: none;
+  color: var(--muted);
+}
+
+.welcome-choice > svg:last-child {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+}
+
+.welcome-choice strong {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 14px;
+  letter-spacing: 0.03em;
+}
+
+.welcome-choice span {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.welcome-choice:hover {
+  border-color: var(--muted);
+}
+
+.welcome-choice.primary {
+  border-color: var(--accent);
+  background: rgba(158, 255, 0, 0.06);
+}
+
+.welcome-choice.primary > svg:first-child,
+.welcome-choice.primary > svg:last-child {
+  color: var(--accent);
+}
+
+.form-two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 12px;
+}
+
+.profile-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+@media (max-width: 520px) {
+  .form-two {
+    grid-template-columns: 1fr;
   }
 }
 

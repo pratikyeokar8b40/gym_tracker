@@ -23,6 +23,8 @@ import { MePage } from './pages/Me'
 import { AdminPage } from './pages/Admin'
 import { DietPage } from './pages/Diet'
 import { LoginPage } from './pages/Login'
+import { SignupPage } from './pages/Signup'
+import { WelcomePage } from './pages/Welcome'
 import { AuthCallbackPage } from './pages/AuthCallback'
 import { InstallButton } from './components/InstallButton'
 import { signOutNow, startNativeAuth, watchAuth } from './supabase'
@@ -121,15 +123,26 @@ function App() {
     }
   }
 
-  if (path === '/login' || path === '/auth/callback') {
+  if (path === '/login' || path === '/signup' || path === '/auth/callback') {
     return (
       <AppContext.Provider value={state}>
-        {path === '/login' ? <LoginPage /> : <AuthCallbackPage />}
+        {!ready ? (
+          <p className="wrap loading">Loading the floor…</p>
+        ) : path === '/login' ? (
+          <LoginPage />
+        ) : path === '/signup' ? (
+          <SignupPage />
+        ) : (
+          <AuthCallbackPage />
+        )}
       </AppContext.Provider>
     )
   }
 
-  let page = <HomePage />
+  // A visitor who is not signed in starts on the account choice, not the floor.
+  const firstVisit = ready && !session?.user
+
+  let page = firstVisit && path === '/' ? <WelcomePage /> : <HomePage />
   if (path === '/library') page = <LibraryPage />
   else if (path.startsWith('/library/'))
     page = <ExercisePage id={decodeURIComponent(path.slice('/library/'.length))} />
@@ -169,20 +182,24 @@ function App() {
             <span className="badge">Local preview</span>
           ) : session?.user ? (
             <>
-              <span className="who">{me?.nickname ?? 'Signed in'}</span>
+              {/* The name confirms whose account is signed in on this device. */}
+              <span className="who" title={session.user.email ?? undefined}>
+                {me?.name ?? session.user.name ?? session.user.email ?? 'Signed in'}
+              </span>
               {session.mode === 'supabase' ? (
                 <button
                   className="btn ghost small"
                   onClick={() => void signOut()}
+                  aria-label="Sign out"
                 >
                   <LogOut size={14} strokeWidth={1.5} aria-hidden="true" />
-                  Sign out
+                  <span>Sign out</span>
                 </button>
               ) : (
                 <form method="post" action="/auth/freebuff/signout">
-                  <button className="btn ghost small">
+                  <button className="btn ghost small" aria-label="Sign out">
                     <LogOut size={14} strokeWidth={1.5} aria-hidden="true" />
-                    Sign out
+                    <span>Sign out</span>
                   </button>
                 </form>
               )}

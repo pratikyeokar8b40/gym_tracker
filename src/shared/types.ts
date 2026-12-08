@@ -6,10 +6,18 @@ export type Session = {
 
 export type Role = 'admin' | 'member'
 
+export type Gender = 'male' | 'female' | 'other' | 'unspecified'
+
 export type Me = {
   id: string
   name: string
   nickname: string
+  phone: string
+  gender: Gender
+  age: number | null
+  goal: DietGoal
+  /** False until the member has given their name, gender and age. */
+  profileComplete: boolean
   role: Role
   plan: string
   active: boolean

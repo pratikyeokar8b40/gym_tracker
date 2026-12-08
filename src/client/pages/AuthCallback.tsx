@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { AlertTriangle, ArrowLeft, Check, Loader2 } from 'lucide-react'
-import { Link, navigate, useApp } from '../core'
+import type { Me } from '../../shared/types'
+import { Link, api, navigate, useApp } from '../core'
+import { detailsFromMetadata, saveDetails } from '../profile'
 import { completeSignIn, supabaseConfigured, syncProfile } from '../supabase'
 
 type Stage = 'working' | 'done' | 'error'
@@ -20,10 +22,27 @@ export function AuthCallbackPage() {
         // The name/avatar mirror is cosmetic; it must not hold up the redirect.
         void syncProfile(session).catch(() => undefined)
         await reload()
+        // Details given at sign-up are kept in the account metadata, so they can
+        // still be written onto the member record after an email confirmation.
+        const mine = await api<{ me: Me }>('/api/me').catch(() => null)
+        let complete = mine?.me.profileComplete ?? true
+        if (mine && !complete) {
+          const details = detailsFromMetadata(
+            session.user.user_metadata as Record<string, unknown>,
+          )
+          if (details) {
+            const saved = await saveDetails(details).catch(() => null)
+            if (saved) complete = saved.profileComplete
+          }
+        }
         if (!live) return
         setStage('done')
-        setMessage('Signed in. Opening the floor…')
-        window.setTimeout(() => navigate('/'), 500)
+        setMessage(
+          complete
+            ? 'Signed in. Opening the floor…'
+            : 'Signed in. One step left — tell us who you are.',
+        )
+        window.setTimeout(() => navigate(complete ? '/' : '/signup'), 500)
       } catch (error) {
         if (!live) return
         setStage('error')

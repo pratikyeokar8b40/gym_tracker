@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ArrowUpRight, LogIn, LogOut, Save } from 'lucide-react'
-import { GYM } from '../../shared/config'
+import { GOALS, GYM } from '../../shared/config'
 import { Link, elapsed, send, timeAgo, useApp } from '../core'
 import { WorkoutLog } from './WorkoutLog'
 
@@ -150,11 +150,27 @@ export function MePage() {
           <span className="eyebrow">
             {me.role === 'admin' ? 'Owner account' : `${me.plan} member`}
           </span>
-          <h1>{me.nickname}</h1>
+          <h1>{me.name || me.nickname}</h1>
           <p className="lede">
             {me.inside
               ? `You are checked in${me.since ? ` · ${elapsed(me.since)} on the floor` : ''}.`
               : 'You are not checked in right now.'}
+          </p>
+          <p className="profile-facts">
+            {[
+              me.gender === 'unspecified'
+                ? ''
+                : me.gender.charAt(0).toUpperCase() + me.gender.slice(1),
+              me.age ? `${me.age} yrs` : '',
+              me.phone,
+              `${GOALS[me.goal].label} goal`,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+            {' · '}
+            <Link href="/signup" className="link">
+              Edit details
+            </Link>
           </p>
         </div>
         <button

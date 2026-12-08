@@ -18,6 +18,7 @@ import {
   ensureSchema,
   leaderboard,
   listMembers,
+  loadMember,
   memberProgress,
   memberStats,
   occupancy,
@@ -154,6 +155,50 @@ export function createApp(authenticate: Authenticate = currentUser) {
       progress: await memberProgress(base.db, base.member.id),
       openSince: stats.open_since,
     })
+  })
+
+  /**
+   * The personal details given when creating an account. They belong to the
+   * member row the account is already linked to, so nothing here can touch
+   * another member's record.
+   */
+  app.post('/api/me/profile', async (c) => {
+    const base = await resolve(c, authenticate)
+    if ('error' in base) return base.error
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return bad(c, 'Send your name and details.')
+    const raw = body as Record<string, unknown>
+    const allowed = ['name', 'gender', 'age', 'phone', 'goal']
+    if (Object.keys(raw).some((key) => !allowed.includes(key)))
+      return bad(c, 'Unexpected field in the request.')
+    const name = text(raw.name, 80)
+    if (name.length < 2) return bad(c, 'Enter your full name.')
+    const gender = text(raw.gender, 12).toLowerCase()
+    if (!['male', 'female', 'other', 'unspecified'].includes(gender))
+      return bad(c, 'Choose a gender.')
+    const age = raw.age
+    if (
+      typeof age !== 'number' ||
+      !Number.isInteger(age) ||
+      age < 13 ||
+      age > 100
+    )
+      return bad(c, 'Enter an age between 13 and 100.')
+    const phone = text(raw.phone, 20)
+    if (phone && !/^[+0-9][0-9\s-]{5,19}$/.test(phone))
+      return bad(c, 'Enter a phone number with 6 to 20 characters.')
+    const goal = text(raw.goal, 10).toLowerCase()
+    if (!['cut', 'bulk', 'maintain'].includes(goal))
+      return bad(c, 'Choose a goal: cut, bulk or maintain.')
+    await base.db
+      .prepare(
+        'UPDATE members SET name = ?, phone = ?, gender = ?, age = ?, goal = ? WHERE id = ?',
+      )
+      .bind(name, phone, gender, age, goal, base.member.id)
+      .run()
+    const updated = await loadMember(base.db, base.user.sub)
+    return c.json({ me: await toMe(base.db, updated ?? base.member) })
   })
 
   app.post('/api/me/checkin', async (c) => {

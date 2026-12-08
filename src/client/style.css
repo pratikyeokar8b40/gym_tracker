@@ -2554,7 +2554,11 @@ textarea.input {
     margin-left: auto;
   }
   .who {
-    display: none;
+    max-width: 96px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
   }
   .display {
     font-size: clamp(2.7rem, 13vw, 4rem);

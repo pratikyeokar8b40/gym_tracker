@@ -1,5 +1,7 @@
 import type {
   AdminMember,
+  DietGoal,
+  Gender,
   LeaderRow,
   Me,
   ProgressEntry,
@@ -24,6 +26,9 @@ const schema = [
     nickname TEXT NOT NULL,
     phone TEXT NOT NULL DEFAULT '',
     email TEXT NOT NULL DEFAULT '',
+    gender TEXT NOT NULL DEFAULT '',
+    age INTEGER,
+    goal TEXT NOT NULL DEFAULT 'maintain',
     plan TEXT NOT NULL DEFAULT 'monthly',
     role TEXT NOT NULL DEFAULT 'member',
     active INTEGER NOT NULL DEFAULT 1,
@@ -67,6 +72,9 @@ const upgrades = [
   'ALTER TABLE progress ADD COLUMN reps INTEGER',
   'ALTER TABLE progress ADD COLUMN exercise_id TEXT',
   'CREATE INDEX IF NOT EXISTS progress_member_exercise ON progress(member_id, exercise_id)',
+  "ALTER TABLE members ADD COLUMN gender TEXT NOT NULL DEFAULT ''",
+  'ALTER TABLE members ADD COLUMN age INTEGER',
+  "ALTER TABLE members ADD COLUMN goal TEXT NOT NULL DEFAULT 'maintain'",
 ]
 
 export function ensureSchema(db: D1Database): Promise<void> {
@@ -94,6 +102,9 @@ export type MemberRow = {
   nickname: string
   phone: string
   email: string
+  gender: string
+  age: number | null
+  goal: string
   plan: string
   role: Role
   active: number
@@ -150,6 +161,9 @@ export async function bootstrapMember(
     nickname: isFirst ? 'Owner' : label.split(/\s+/)[0]!.slice(0, 24),
     phone: '',
     email,
+    gender: '',
+    age: null,
+    goal: 'maintain',
     plan: 'monthly',
     role: isFirst ? 'admin' : 'member',
     active: isFirst ? 1 : 0,
@@ -245,12 +259,23 @@ async function streakDays(db: D1Database, id: string): Promise<number> {
   return streak
 }
 
+const GENDERS: Gender[] = ['male', 'female', 'other', 'unspecified']
+const GOALS: DietGoal[] = ['cut', 'bulk', 'maintain']
+
 export async function toMe(db: D1Database, row: MemberRow): Promise<Me> {
   const stats = await memberStats(db, row.id)
+  const gender = (row.gender || '') as Gender
   return {
     id: row.id,
     name: row.name,
     nickname: row.nickname,
+    phone: row.phone,
+    gender: GENDERS.includes(gender) ? gender : 'unspecified',
+    age: typeof row.age === 'number' ? row.age : null,
+    goal: GOALS.includes(row.goal as DietGoal)
+      ? (row.goal as DietGoal)
+      : 'maintain',
+    profileComplete: Boolean(row.name && row.gender && row.age),
     role: row.role,
     plan: row.plan,
     active: row.active === 1,
