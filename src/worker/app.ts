@@ -194,12 +194,24 @@ export function createApp(authenticate: Authenticate = currentUser) {
       return bad(c, 'Choose a goal: cut, bulk or maintain.')
     await base.db
       .prepare(
-        'UPDATE members SET name = ?, phone = ?, gender = ?, age = ?, goal = ? WHERE id = ?',
+        `UPDATE members SET name = ?, phone = ?, gender = ?, age = ?, goal = ?,
+          profile_skipped = 0 WHERE id = ?`,
       )
       .bind(name, phone, gender, age, goal, base.member.id)
       .run()
     const updated = await loadMember(base.db, base.user.sub)
     return c.json({ me: await toMe(base.db, updated ?? base.member) })
+  })
+
+  /** "Not now" on the details form: this account is not asked again. */
+  app.post('/api/me/profile/skip', async (c) => {
+    const base = await resolve(c, authenticate)
+    if ('error' in base) return base.error
+    await base.db
+      .prepare('UPDATE members SET profile_skipped = 1 WHERE id = ?')
+      .bind(base.member.id)
+      .run()
+    return c.json({ ok: true })
   })
 
   app.post('/api/me/checkin', async (c) => {

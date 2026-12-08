@@ -368,6 +368,20 @@ ol {
   border-bottom-color: var(--text);
 }
 
+button.link {
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--line-strong);
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+button.link:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .link.back {
   margin-bottom: 20px;
   color: var(--muted);

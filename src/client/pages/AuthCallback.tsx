@@ -22,27 +22,21 @@ export function AuthCallbackPage() {
         // The name/avatar mirror is cosmetic; it must not hold up the redirect.
         void syncProfile(session).catch(() => undefined)
         await reload()
-        // Details given at sign-up are kept in the account metadata, so they can
-        // still be written onto the member record after an email confirmation.
+        // Details from the sign-up form live on the account metadata, so they
+        // are written onto the member record even after an email confirmation.
+        // The app asks for whatever is still missing once this redirect lands.
+        const details = detailsFromMetadata(
+          session.user.user_metadata as Record<string, unknown>,
+        )
         const mine = await api<{ me: Me }>('/api/me').catch(() => null)
-        let complete = mine?.me.profileComplete ?? true
-        if (mine && !complete) {
-          const details = detailsFromMetadata(
-            session.user.user_metadata as Record<string, unknown>,
-          )
-          if (details) {
-            const saved = await saveDetails(details).catch(() => null)
-            if (saved) complete = saved.profileComplete
-          }
+        if (details && mine && !mine.me.profileComplete) {
+          const saved = await saveDetails(details).catch(() => null)
+          if (saved) await reload()
         }
         if (!live) return
         setStage('done')
-        setMessage(
-          complete
-            ? 'Signed in. Opening the floor…'
-            : 'Signed in. One step left — tell us who you are.',
-        )
-        window.setTimeout(() => navigate(complete ? '/' : '/signup'), 500)
+        setMessage('Signed in. Opening the floor…')
+        window.setTimeout(() => navigate('/'), 500)
       } catch (error) {
         if (!live) return
         setStage('error')

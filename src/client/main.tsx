@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import type { Me, ProgressEntry, Session } from '../shared/types'
 import { GYM } from '../shared/config'
-import { AppContext, Link, api, usePath, type AppState } from './core'
+import { AppContext, Link, api, navigate, usePath, type AppState } from './core'
 import { HomePage } from './pages/Home'
 import { LibraryPage } from './pages/Library'
 import { ExercisePage } from './pages/Exercise'
@@ -106,6 +106,17 @@ function App() {
     // reload only resets session state, so it is stable for this shell.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // An account still missing details (older accounts have no phone number) is
+  // asked once, wherever it lands. Declining sets profileSkipped so the form
+  // does not come back.
+  useEffect(() => {
+    if (!ready || !me || me.profileComplete || me.profileSkipped) return
+    if (session?.mode === 'local') return
+    if (path === '/signup' || path === '/login' || path === '/auth/callback')
+      return
+    navigate('/signup')
+  }, [ready, me, path, session?.mode])
 
   const state: AppState = { session, me, progress, reload }
   const isAdmin = me?.role === 'admin'

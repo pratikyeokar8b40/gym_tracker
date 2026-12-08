@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { Check, Dumbbell } from 'lucide-react'
 import { GYM } from '../../shared/config'
 import { Link } from '../core'
+import { InstallButton } from './InstallButton'
 
 /** The three promises shown beside every account screen. */
 const AUTH_POINTS = [
@@ -24,10 +25,14 @@ export function AuthBrand({
 }) {
   return (
     <aside className="login-brand">
-      <Link href="/" className="wordmark">
-        <Dumbbell size={18} strokeWidth={1.5} aria-hidden="true" />
-        {GYM.name}
-      </Link>
+      <div className="login-brand-top">
+        <Link href="/" className="wordmark">
+          <Dumbbell size={18} strokeWidth={1.5} aria-hidden="true" />
+          {GYM.name}
+        </Link>
+        {/* Installing works before signing in, so it sits on this panel too. */}
+        <InstallButton />
+      </div>
       <div className="login-brand-copy">
         <span className="eyebrow">{eyebrow}</span>
         <h1 className="display">{title}</h1>

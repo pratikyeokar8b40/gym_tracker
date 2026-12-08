@@ -7,7 +7,7 @@ import { AuthBrand } from '../components/AuthBrand'
 import { GoogleMark } from '../components/GoogleMark'
 import { Link, navigate, useApp } from '../core'
 import { authRedirect, isNative, openExternal } from '../native'
-import { GENDERS, isGoalId, saveDetails } from '../profile'
+import { GENDERS, isGoalId, saveDetails, skipDetails } from '../profile'
 import {
   signInWithGoogle,
   supabase,
@@ -141,6 +141,21 @@ export function SignupPage() {
       setError(
         e instanceof Error ? e.message : 'Could not save your details.',
       )
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function skip() {
+    if (busy) return
+    setBusy('details')
+    setError('')
+    try {
+      await skipDetails()
+      await reload()
+      navigate('/')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save that choice.')
     } finally {
       setBusy(null)
     }
@@ -389,9 +404,14 @@ export function SignupPage() {
 
           <p className="login-foot">
             {signedIn ? (
-              <Link href="/" className="link">
-                Skip for now and go to the floor
-              </Link>
+              <button
+                type="button"
+                className="link"
+                onClick={() => void skip()}
+                disabled={busy !== null}
+              >
+                Not now — back to the floor
+              </button>
             ) : (
               <>
                 Already have an account?{' '}

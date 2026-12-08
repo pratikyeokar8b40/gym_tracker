@@ -29,6 +29,11 @@ export async function saveDetails(details: ProfileDetails): Promise<Me> {
   return body.me
 }
 
+/** "Not now": records the decline so the account is not asked again. */
+export async function skipDetails(): Promise<void> {
+  await send<{ ok: boolean }>('/api/me/profile/skip', 'POST')
+}
+
 /**
  * Supabase keeps the signup details in the new account's metadata, which is
  * still there after the email confirmation link is opened. This rebuilds them

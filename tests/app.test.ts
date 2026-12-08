@@ -476,3 +476,36 @@ test('a new account saves its personal details onto the member record', async ()
   )
   expect(mine.me.name).toBe('Pratik Yeokar')
 })
+
+test('an account without a phone is asked once and can decline', async () => {
+  type Mine = {
+    me: { phone: string; profileComplete: boolean; profileSkipped: boolean }
+  }
+  const before = await json<Mine>(await call('/api/me', 'phone-sub'))
+  expect(before.me.phone).toBe('')
+  expect(before.me.profileComplete).toBe(false)
+  expect(before.me.profileSkipped).toBe(false)
+
+  expect((await call('/api/me/profile/skip', 'phone-sub', 'POST')).status).toBe(200)
+  expect(
+    (await json<Mine>(await call('/api/me', 'phone-sub'))).me.profileSkipped,
+  ).toBe(true)
+
+  // Filling the details clears the decline and completes the record.
+  const saved = await call('/api/me/profile', 'phone-sub', 'POST', {
+    name: 'Phone Person',
+    gender: 'female',
+    age: 29,
+    phone: '9999999999',
+    goal: 'cut',
+  })
+  expect(saved.status).toBe(200)
+  expect((await json<Mine>(saved)).me).toMatchObject({
+    phone: '9999999999',
+    profileComplete: true,
+    profileSkipped: false,
+  })
+  // Another member's record is untouched by the decline.
+  const other = await json<Mine>(await call('/api/me', 'guest-sub'))
+  expect(other.me.profileSkipped).toBe(false)
+})

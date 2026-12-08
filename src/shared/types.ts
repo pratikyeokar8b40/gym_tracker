@@ -16,8 +16,10 @@ export type Me = {
   gender: Gender
   age: number | null
   goal: DietGoal
-  /** False until the member has given their name, gender and age. */
+  /** False until the member has given their name, gender, age and phone. */
   profileComplete: boolean
+  /** The member chose "not now" on the details form, so it is not asked again. */
+  profileSkipped: boolean
   role: Role
   plan: string
   active: boolean

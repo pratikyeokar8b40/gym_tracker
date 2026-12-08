@@ -24,6 +24,13 @@
   background: #0b0e0c;
 }
 
+.login-brand-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .login-brand .wordmark {
   align-self: flex-start;
 }

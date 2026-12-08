@@ -29,6 +29,7 @@ const schema = [
     gender TEXT NOT NULL DEFAULT '',
     age INTEGER,
     goal TEXT NOT NULL DEFAULT 'maintain',
+    profile_skipped INTEGER NOT NULL DEFAULT 0,
     plan TEXT NOT NULL DEFAULT 'monthly',
     role TEXT NOT NULL DEFAULT 'member',
     active INTEGER NOT NULL DEFAULT 1,
@@ -75,6 +76,7 @@ const upgrades = [
   "ALTER TABLE members ADD COLUMN gender TEXT NOT NULL DEFAULT ''",
   'ALTER TABLE members ADD COLUMN age INTEGER',
   "ALTER TABLE members ADD COLUMN goal TEXT NOT NULL DEFAULT 'maintain'",
+  'ALTER TABLE members ADD COLUMN profile_skipped INTEGER NOT NULL DEFAULT 0',
 ]
 
 export function ensureSchema(db: D1Database): Promise<void> {
@@ -105,6 +107,7 @@ export type MemberRow = {
   gender: string
   age: number | null
   goal: string
+  profile_skipped: number
   plan: string
   role: Role
   active: number
@@ -164,6 +167,7 @@ export async function bootstrapMember(
     gender: '',
     age: null,
     goal: 'maintain',
+    profile_skipped: 0,
     plan: 'monthly',
     role: isFirst ? 'admin' : 'member',
     active: isFirst ? 1 : 0,
@@ -275,7 +279,8 @@ export async function toMe(db: D1Database, row: MemberRow): Promise<Me> {
     goal: GOALS.includes(row.goal as DietGoal)
       ? (row.goal as DietGoal)
       : 'maintain',
-    profileComplete: Boolean(row.name && row.gender && row.age),
+    profileComplete: Boolean(row.name && row.gender && row.age && row.phone),
+    profileSkipped: row.profile_skipped === 1,
     role: row.role,
     plan: row.plan,
     active: row.active === 1,
