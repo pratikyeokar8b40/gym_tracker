@@ -56,14 +56,27 @@ export function searchExercises(
 const OBLIQUE_MOVEMENT =
   /\b(oblique|twist|side[- ]?bend|side[- ]?plank|side[- ]?bridge|windmill|woodchop|bicycle|russian|cross[- ]?body|heel touch|windshield)\b/i
 
+const COMPOUND_MUSCLE_GROUPS: Record<string, string[]> = {
+  legs: ['quadriceps', 'hamstrings', 'glutes', 'calves', 'abductors', 'adductors'],
+  back: ['lats', 'middle back', 'lower back', 'traps'],
+  arms: ['biceps', 'triceps', 'forearms'],
+  abs: ['abdominals'],
+}
+
 /**
- * Filters exercises for a tapped anatomy muscle. `free-exercise-db` files
- * rotational/oblique exercises under `abdominals`, so selecting `obliques`
- * returns dedicated oblique/rotational movements followed by core exercises.
+ * Filters exercises for a tapped anatomy muscle or quick group pill.
+ * `free-exercise-db` files rotational/oblique exercises under `abdominals`, so
+ * selecting `obliques` returns dedicated oblique/rotational movements first.
  */
 export function filterByMuscle(items: Exercise[], muscle: string): Exercise[] {
   const target = muscle.trim().toLowerCase()
   if (!target || target === 'all') return items
+  const group = COMPOUND_MUSCLE_GROUPS[target]
+  if (group) {
+    return items.filter((exercise) =>
+      exercise.primaryMuscles.some((m) => group.includes(m)),
+    )
+  }
   if (target === 'obliques') {
     const dedicated: Exercise[] = []
     const abdominal: Exercise[] = []

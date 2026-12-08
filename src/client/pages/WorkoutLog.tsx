@@ -239,10 +239,26 @@ function ExerciseCard({
   onChart: () => void
 }) {
   const { reload } = useApp()
-  const meta = catalog.get(exercise.exerciseId)
+  const catalogItem = catalog.get(exercise.exerciseId)
   const last = exercise.sets[exercise.sets.length - 1]
-  const [weight, setWeight] = useState(last ? String(last.weightKg) : '')
-  const [reps, setReps] = useState(last ? String(last.reps) : String(exercise.targetReps))
+  const prevNext =
+    exercise.previous?.sets[exercise.sets.length] ?? exercise.previous?.sets[0]
+  const seedSet = last ?? prevNext
+  const [weight, setWeight] = useState(seedSet ? String(seedSet.weightKg) : '')
+  const [reps, setReps] = useState(
+    seedSet ? String(seedSet.reps) : String(exercise.targetReps),
+  )
+
+  useEffect(() => {
+    const curLast = exercise.sets[exercise.sets.length - 1]
+    const curPrev =
+      exercise.previous?.sets[exercise.sets.length] ?? exercise.previous?.sets[0]
+    const nextSeed = curLast ?? curPrev
+    if (nextSeed) {
+      setWeight(String(nextSeed.weightKg))
+      setReps(String(nextSeed.reps))
+    }
+  }, [exercise.sets.length, exercise.previous?.date])
   const [rpe, setRpe] = useState('')
   const [setType, setSetType] = useState<SetType>('working')
   const [editingSetId, setEditingSetId] = useState<string | null>(null)
@@ -403,25 +419,32 @@ function ExerciseCard({
     <article className="ex-card">
       <header className="ex-head">
         <ExerciseThumbnail
-          name={meta?.name ?? exercise.exerciseId.replace(/_/g, ' ')}
-          gifUrl={meta?.gifUrl}
-          muscle={meta?.primaryMuscles[0]}
+          name={catalogItem?.name ?? exercise.exerciseId.replace(/_/g, ' ')}
+          gifUrl={catalogItem?.gifUrl}
+          muscle={catalogItem?.primaryMuscles[0]}
           size="sm"
         />
         <div>
-          <h4>{meta?.name ?? exercise.exerciseId.replace(/_/g, ' ')}</h4>
+          <h4>{catalogItem?.name ?? exercise.exerciseId.replace(/_/g, ' ')}</h4>
           <div className="ex-tags">
             <span className="tag">
-              {titleCase(meta?.primaryMuscles[0] ?? 'full body')}
+              {titleCase(catalogItem?.primaryMuscles[0] ?? 'full body')}
             </span>
-            {meta?.equipment && (
+            {catalogItem?.equipment && (
               <span className="tag">
-                {meta.equipment === 'body only' ? 'Bodyweight' : titleCase(meta.equipment)}
+                {catalogItem.equipment === 'body only'
+                  ? 'Bodyweight'
+                  : titleCase(catalogItem.equipment)}
               </span>
             )}
             <button
               type="button"
-              className="chip-btn target-chip"
+              className={`chip-btn target-chip${
+                exercise.sets.filter((s) => s.setType !== 'warmup').length >=
+                exercise.targetSets
+                  ? ' on'
+                  : ''
+              }`}
               onClick={() => {
                 setTargetSets(String(exercise.targetSets))
                 setTargetReps(String(exercise.targetReps))
@@ -431,12 +454,14 @@ function ExerciseCard({
               title="Edit target sets, reps, and rest"
             >
               <SlidersHorizontal size={11} strokeWidth={1.6} aria-hidden="true" />
-              target {exercise.targetSets} × {exercise.targetReps} · {exercise.defaultRestSec}s
+              {exercise.sets.filter((s) => s.setType !== 'warmup').length}/
+              {exercise.targetSets} sets · {exercise.targetReps} reps ·{' '}
+              {exercise.defaultRestSec}s
             </button>
             <ExerciseSparkline
               points={exercise.recent ?? []}
               onOpen={onChart}
-              label={meta?.name ?? exercise.exerciseId}
+              label={catalogItem?.name ?? exercise.exerciseId}
             />
           </div>
         </div>
@@ -445,7 +470,7 @@ function ExerciseCard({
             type="button"
             className="btn ghost small"
             onClick={onChart}
-            aria-label={`Progress for ${meta?.name ?? exercise.exerciseId}`}
+            aria-label={`Progress for ${catalogItem?.name ?? exercise.exerciseId}`}
           >
             <BarChart3 size={14} strokeWidth={1.5} aria-hidden="true" />
           </button>
@@ -730,6 +755,17 @@ function SessionHeader({
     setEditing(false)
   }
 
+  const doneSets = session.exercises.reduce(
+    (sum, ex) => sum + ex.sets.filter((s) => s.setType !== 'warmup').length,
+    0,
+  )
+  const targetTotalSets = session.exercises.reduce(
+    (sum, ex) => sum + Math.max(1, ex.targetSets),
+    0,
+  )
+  const sessionPct =
+    targetTotalSets > 0 ? Math.min(100, Math.round((doneSets / targetTotalSets) * 100)) : 0
+
   return (
     <div className="wl-session-block-head">
       <div className="wl-session-head">
@@ -741,6 +777,7 @@ function SessionHeader({
           <span className="muted small mono">
             {session.exercises.length}{' '}
             {session.exercises.length === 1 ? 'movement' : 'movements'}
+            {targetTotalSets > 0 ? ` · ${doneSets}/${targetTotalSets} sets` : ''}
             {session.completedAt ? ` · ${Math.max(1, Math.round(session.durationSec / 60))} min` : ''}
           </span>
           <button
@@ -785,6 +822,19 @@ function SessionHeader({
           </button>
         </div>
       </div>
+
+      {targetTotalSets > 0 && (
+        <div
+          className="jf-session-progress"
+          role="progressbar"
+          aria-valuenow={sessionPct}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-label="Session set completion"
+        >
+          <span style={{ width: `${sessionPct}%` }} />
+        </div>
+      )}
 
       {editing && (
         <form className="session-meta-form" onSubmit={save}>

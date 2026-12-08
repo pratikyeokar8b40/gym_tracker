@@ -125,6 +125,7 @@ function LibraryCard({ exercise }: { exercise: Exercise }) {
             : titleCase(exercise.equipment ?? 'Any')}
         </p>
         <div className="chips">
+          {exercise.gifUrl && <span className="chip jf-gif-chip">GIF demo</span>}
           <span className={`chip level-${exercise.level}`}>{exercise.level}</span>
           {exercise.mechanic && (
             <span className="chip">{exercise.mechanic}</span>
@@ -177,6 +178,21 @@ function LibraryCard({ exercise }: { exercise: Exercise }) {
   )
 }
 
+const JEFIT_QUICK_PARTS = [
+  { key: 'all', label: 'All' },
+  { key: 'chest', label: 'Chest' },
+  { key: 'back', label: 'Back' },
+  { key: 'shoulders', label: 'Shoulders' },
+  { key: 'biceps', label: 'Biceps' },
+  { key: 'triceps', label: 'Triceps' },
+  { key: 'legs', label: 'Legs' },
+  { key: 'abdominals', label: 'Abs' },
+  { key: 'obliques', label: 'Obliques' },
+  { key: 'glutes', label: 'Glutes' },
+  { key: 'calves', label: 'Calves' },
+  { key: 'forearms', label: 'Forearms' },
+]
+
 export function LibraryPage() {
   const [all, setAll] = useState<Exercise[] | null>(null)
   const [error, setError] = useState('')
@@ -185,6 +201,9 @@ export function LibraryPage() {
   const [muscle, setMuscle] = useState('all')
   const [level, setLevel] = useState('all')
   const [visible, setVisible] = useState(48)
+  const [mapOpen, setMapOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 760 : true,
+  )
   const [listening, setListening] = useState(false)
   const [voiceNote, setVoiceNote] = useState('')
   const recognitionRef = useRef<VoiceRecognition | null>(null)
@@ -215,7 +234,7 @@ export function LibraryPage() {
   }, [all])
 
   const muscleOptions = useMemo(() => {
-    const set = new Set<string>(['obliques'])
+    const set = new Set<string>(['back', 'legs', 'obliques'])
     for (const exercise of all ?? [])
       for (const name of exercise.primaryMuscles) set.add(name)
     return [...set].sort()
@@ -343,34 +362,61 @@ export function LibraryPage() {
       </form>
       {voiceNote && <p className="muted small lib-search-note">{voiceNote}</p>}
 
-      <section className="body-filter">
-        <div className="body-filter-copy">
-          <span className="eyebrow">Filter by body part</span>
-          <h2>Tap a muscle.</h2>
-          <p className="muted small">
-            Tap any muscle on the front or back map to list every exercise that
-            targets it. Tap it again to clear.
-          </p>
-          <p className="body-filter-pick">
-            {muscle === 'all'
-              ? 'No body part selected'
-              : `${titleCase(muscle)} · ${filtered.length} ${
-                  filtered.length === 1 ? 'exercise' : 'exercises'
-                }`}
-          </p>
-          {muscle !== 'all' && (
-            <button className="btn ghost small" onClick={() => setMuscle('all')}>
-              <X size={14} strokeWidth={1.5} aria-hidden="true" />
-              Clear body filter
+      <div className="jf-muscle-bar">
+        <div className="jf-muscle-rail" role="group" aria-label="Quick muscle filter">
+          {JEFIT_QUICK_PARTS.map((part) => (
+            <button
+              key={part.key}
+              type="button"
+              className={muscle === part.key ? 'chip-btn on' : 'chip-btn'}
+              onClick={() =>
+                setMuscle((cur) => (cur === part.key && part.key !== 'all' ? 'all' : part.key))
+              }
+            >
+              {part.label}
             </button>
-          )}
+          ))}
         </div>
-        <Anatomy
-          variant="filter"
-          selected={muscle === 'all' ? [] : [muscle]}
-          onPick={pick}
-        />
-      </section>
+        <button
+          type="button"
+          className="btn ghost small jf-map-toggle"
+          onClick={() => setMapOpen((v) => !v)}
+          aria-expanded={mapOpen}
+        >
+          {mapOpen ? 'Hide body map' : 'Body map'}
+        </button>
+      </div>
+
+      {mapOpen && (
+        <section className="body-filter">
+          <div className="body-filter-copy">
+            <span className="eyebrow">Filter by body part</span>
+            <h2>Tap a muscle.</h2>
+            <p className="muted small">
+              Tap any muscle on the front or back map to list every exercise that
+              targets it. Tap it again to clear.
+            </p>
+            <p className="body-filter-pick">
+              {muscle === 'all'
+                ? 'No body part selected'
+                : `${titleCase(muscle)} · ${filtered.length} ${
+                    filtered.length === 1 ? 'exercise' : 'exercises'
+                  }`}
+            </p>
+            {muscle !== 'all' && (
+              <button className="btn ghost small" onClick={() => setMuscle('all')}>
+                <X size={14} strokeWidth={1.5} aria-hidden="true" />
+                Clear body filter
+              </button>
+            )}
+          </div>
+          <Anatomy
+            variant="filter"
+            selected={muscle === 'all' ? [] : [muscle]}
+            onPick={pick}
+          />
+        </section>
+      )}
 
       <div className="filters">
         <select

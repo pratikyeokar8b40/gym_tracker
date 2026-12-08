@@ -64,7 +64,7 @@ const call = (path: string, user?: string, method = 'GET', body?: unknown) =>
   )
 const json = async <T>(response: Response) => (await response.json()) as T
 
-const TODAY = new Date().toISOString().slice(0, 10)
+const TODAY = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10)
 let guestId = ''
 let memberOfTheDay = ''
 

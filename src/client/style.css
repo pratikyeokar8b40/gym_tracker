@@ -2733,3 +2733,396 @@ textarea.input {
   justify-content: space-between;
   gap: 10px;
 }
+
+/* ---------------- FatSecret-inspired Food Diary & Macro UI ---------------- */
+
+.diary-week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 16px;
+}
+
+.diary-day {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  padding: 8px 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.diary-day:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+.diary-day:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.diary-day.today {
+  border-color: rgba(130, 214, 22, 0.35);
+}
+
+.diary-day.on {
+  border-color: var(--accent);
+  background: #1a221c;
+  color: var(--text);
+}
+
+.diary-dow {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.diary-num {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.fs-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 20px;
+  margin-bottom: 18px;
+}
+
+.fs-cal-block,
+.fs-macros-block {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+
+.fs-cal-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.fs-cal-hero {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 4px 0 2px;
+}
+
+.fs-cal-hero strong {
+  font-family: var(--font-display);
+  font-size: 42px;
+  font-weight: 700;
+  line-height: 0.95;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.fs-cal-hero.over strong {
+  color: var(--hot);
+}
+
+.fs-cal-hero span {
+  font-size: 13px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.fs-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fs-cal-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.fs-cal-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 300ms ease;
+}
+
+.fs-cal-bar > span.over {
+  background: var(--hot);
+}
+
+.fs-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.fs-split-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.fs-split-bar {
+  display: flex;
+  height: 10px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+
+.fs-split-bar .split-carbs {
+  background: var(--gold);
+}
+
+.fs-split-bar .split-protein {
+  background: var(--accent);
+}
+
+.fs-split-bar .split-fat {
+  background: var(--hot);
+}
+
+.fs-macro-rows {
+  display: grid;
+  gap: 10px;
+}
+
+.fs-macro-row {
+  display: grid;
+  gap: 4px;
+}
+
+.fs-macro-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+}
+
+.fs-macro-track {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.fs-macro-track > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 300ms ease;
+}
+
+.fs-macro-row.carbs .fs-macro-track > span {
+  background: var(--gold);
+}
+
+.fs-macro-row.fat .fs-macro-track > span {
+  background: var(--hot);
+}
+
+.fs-fiber-line {
+  display: flex;
+  justify-content: space-between;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.fs-targets-drawer {
+  margin-bottom: 18px;
+}
+
+.fs-diary-list {
+  display: grid;
+  gap: 14px;
+}
+
+.fs-meal-card {
+  margin-bottom: 0;
+  padding: 16px;
+}
+
+.fs-meal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.fs-meal-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fs-meal-toggle svg {
+  flex-shrink: 0;
+  color: var(--muted);
+  transition: transform 160ms ease;
+}
+
+.fs-meal-toggle svg.rotated {
+  transform: rotate(-90deg);
+}
+
+.fs-meal-toggle h2 {
+  font-size: 1.15rem;
+}
+
+.fs-meal-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.fs-meal-kcal {
+  font-size: 13px;
+  color: var(--text);
+}
+
+.fs-meal-empty {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.diet-finder {
+  max-width: 640px;
+}
+
+.fs-finder-pane {
+  display: grid;
+  gap: 10px;
+}
+
+.fs-serving-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.fs-serving-macros {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg);
+  font-size: 12px;
+  color: var(--accent);
+}
+
+/* ---------------- Jefit-inspired Exercise Library & Guide ---------------- */
+
+.jf-muscle-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0;
+}
+
+.jf-muscle-rail {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.jf-muscle-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.jf-muscle-rail .chip-btn {
+  flex-shrink: 0;
+}
+
+.jf-map-toggle {
+  flex-shrink: 0;
+}
+
+.jf-gif-chip {
+  border-color: rgba(130, 214, 22, 0.45);
+  color: var(--accent);
+}
+
+.jf-guide-summary {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+
+.jf-target-badges {
+  display: grid;
+  gap: 10px;
+}
+
+.jf-target-badges .eyebrow {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.jf-guide-tabs {
+  margin: 18px 0 14px;
+}
+
+.jf-session-progress {
+  height: 5px;
+  margin-top: 8px;
+  border-radius: 3px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.jf-session-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 260ms ease;
+}
+
+@media (max-width: 760px) {
+  .fs-summary {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  .fs-cal-hero strong {
+    font-size: 36px;
+  }
+
+  .fs-meal-kcal {
+    display: none;
+  }
+}

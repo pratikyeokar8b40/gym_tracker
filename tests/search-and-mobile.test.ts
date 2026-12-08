@@ -152,6 +152,9 @@ describe('Exercise search: body parts, typos, splits & GIF-first ordering', () =
       const matched = filterByMuscle(EXERCISES, muscle)
       expect(matched.length).toBeGreaterThan(0)
     }
+    for (const group of ['legs', 'back', 'arms', 'abs']) {
+      expect(filterByMuscle(EXERCISES, group).length).toBeGreaterThan(20)
+    }
     const obliques = filterByMuscle(sortByPopularity(EXERCISES), 'obliques')
     expect(obliques.length).toBeGreaterThan(20)
     expect(

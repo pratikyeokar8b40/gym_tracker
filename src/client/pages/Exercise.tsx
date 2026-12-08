@@ -43,6 +43,7 @@ export function ExercisePage({ id }: { id: string }) {
   const { me, reload } = useApp()
   const [exercise, setExercise] = useState<Exercise | null>(null)
   const [missing, setMissing] = useState(false)
+  const [guideTab, setGuideTab] = useState<'steps' | 'muscles' | 'poses'>('steps')
   const [logging, setLogging] = useState(false)
   const [mine, setMine] = useState<MySets | null>(null)
   const [weight, setWeight] = useState('')
@@ -206,24 +207,50 @@ export function ExercisePage({ id }: { id: string }) {
 
       <div className="detail-hero">
         <MovementMedia exercise={exercise} variant="detail" />
-        <section className="panel anatomy-panel">
+        <section className="panel jf-guide-summary">
           <div className="anatomy-head">
-            <h2>What it trains</h2>
-            <span className="muted small">Hover or tap any muscle</span>
+            <h2>Quick specs &amp; PR</h2>
+            <span className="muted small">{titleCase(exercise.primaryMuscles[0] ?? 'full body')}</span>
           </div>
-          <Anatomy exercise={exercise} showLegend />
+          <dl className="lift-stats">
+            <div>
+              <dt>Your best set</dt>
+              <dd>{best ? `${best.weightKg} kg × ${best.reps}` : '—'}</dd>
+            </div>
+            <div>
+              <dt>Est. 1RM</dt>
+              <dd>{best ? `${best.e1rm} kg` : '—'}</dd>
+            </div>
+            <div>
+              <dt>Tracked sets</dt>
+              <dd>{mine?.count ?? 0}</dd>
+            </div>
+          </dl>
+          <div className="jf-target-badges">
+            <div>
+              <span className="eyebrow">Primary</span>
+              <div className="chips">
+                {exercise.primaryMuscles.map((muscle) => (
+                  <span key={muscle} className="chip on">
+                    {titleCase(muscle)}
+                  </span>
+                ))}
+              </div>
+            </div>
+            {exercise.secondaryMuscles.length > 0 && (
+              <div>
+                <span className="eyebrow">Secondary</span>
+                <div className="chips">
+                  {exercise.secondaryMuscles.map((muscle) => (
+                    <span key={muscle} className="chip">
+                      {titleCase(muscle)}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         </section>
-      </div>
-
-      <div className="poses">
-        {[0, 1].map((index) => (
-          <PoseShot
-            key={index}
-            path={exercise.images[index]}
-            label={index === 0 ? 'Start position' : 'Finish position'}
-            name={exercise.name}
-          />
-        ))}
       </div>
 
       {logging && me?.active && (
@@ -250,20 +277,6 @@ export function ExercisePage({ id }: { id: string }) {
               </button>
             </div>
           </div>
-          <dl className="lift-stats">
-            <div>
-              <dt>Your best set</dt>
-              <dd>{best ? `${best.weightKg} kg × ${best.reps}` : '—'}</dd>
-            </div>
-            <div>
-              <dt>Est. 1RM</dt>
-              <dd>{best ? `${best.e1rm} kg` : '—'}</dd>
-            </div>
-            <div>
-              <dt>Tracked sets</dt>
-              <dd>{mine?.count ?? 0}</dd>
-            </div>
-          </dl>
           <form className="form lift-form" onSubmit={logSet}>
             <label className="field">
               <span>Weight (kg)</span>
@@ -294,7 +307,37 @@ export function ExercisePage({ id }: { id: string }) {
         </section>
       )}
 
-      <div className="detail-grid">
+      <div className="wl-tabs jf-guide-tabs" role="tablist" aria-label="Exercise guide">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={guideTab === 'steps'}
+          className={guideTab === 'steps' ? 'on' : undefined}
+          onClick={() => setGuideTab('steps')}
+        >
+          Instructions
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={guideTab === 'muscles'}
+          className={guideTab === 'muscles' ? 'on' : undefined}
+          onClick={() => setGuideTab('muscles')}
+        >
+          Muscle map
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={guideTab === 'poses'}
+          className={guideTab === 'poses' ? 'on' : undefined}
+          onClick={() => setGuideTab('poses')}
+        >
+          Start &amp; Finish
+        </button>
+      </div>
+
+      {guideTab === 'steps' && (
         <section className="panel">
           <h2>How to do it</h2>
           <ol className="steps-list">
@@ -306,26 +349,51 @@ export function ExercisePage({ id }: { id: string }) {
             ))}
           </ol>
         </section>
-        <aside className="panel">
-          <h2>Targets</h2>
-          <h3 className="label">Primary</h3>
-          <ul className="muscles">
-            {exercise.primaryMuscles.map((muscle) => (
-              <li key={muscle}>{titleCase(muscle)}</li>
-            ))}
-          </ul>
-          <h3 className="label">Secondary</h3>
-          {exercise.secondaryMuscles.length ? (
+      )}
+
+      {guideTab === 'muscles' && (
+        <div className="detail-grid">
+          <section className="panel anatomy-panel">
+            <div className="anatomy-head">
+              <h2>What it trains</h2>
+              <span className="muted small">Hover or tap any muscle</span>
+            </div>
+            <Anatomy exercise={exercise} showLegend />
+          </section>
+          <aside className="panel">
+            <h2>Targets</h2>
+            <h3 className="label">Primary</h3>
             <ul className="muscles">
-              {exercise.secondaryMuscles.map((muscle) => (
+              {exercise.primaryMuscles.map((muscle) => (
                 <li key={muscle}>{titleCase(muscle)}</li>
               ))}
             </ul>
-          ) : (
-            <p className="muted small">None listed.</p>
-          )}
-        </aside>
-      </div>
+            <h3 className="label">Secondary</h3>
+            {exercise.secondaryMuscles.length ? (
+              <ul className="muscles">
+                {exercise.secondaryMuscles.map((muscle) => (
+                  <li key={muscle}>{titleCase(muscle)}</li>
+                ))}
+              </ul>
+            ) : (
+              <p className="muted small">None listed.</p>
+            )}
+          </aside>
+        </div>
+      )}
+
+      {guideTab === 'poses' && (
+        <div className="poses">
+          {[0, 1].map((index) => (
+            <PoseShot
+              key={index}
+              path={exercise.images[index]}
+              label={index === 0 ? 'Start position' : 'Finish position'}
+              name={exercise.name}
+            />
+          ))}
+        </div>
+      )}
     </main>
   )
 }
