@@ -1,6 +1,8 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
+import type { AppVersionInfo } from '../shared/appVersion'
 import type { Me, ProgressEntry, Session } from '../shared/types'
+import { nativeVersionHeaders, triggerForcedUpdate } from './appUpdate'
 import { apiUrl } from './native'
 import { authHeaders } from './supabase'
 
@@ -12,10 +14,29 @@ export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   } catch {
     // Sign-in is optional; the server answers 401 when a session is required.
   }
+  try {
+    for (const [name, value] of Object.entries(await nativeVersionHeaders()))
+      headers.set(name, value)
+  } catch {
+    // Non-native builds omit Android build headers.
+  }
   const response = await fetch(apiUrl(url), { ...init, headers })
   const body = (await response.json().catch(() => {
     throw new Error('Could not reach the server. Please try again.')
-  })) as T & { error?: string }
+  })) as T & Partial<AppVersionInfo> & { error?: string; code?: string }
+  if (response.status === 426 || body.code === 'UPDATE_REQUIRED') {
+    if (body.downloadUrl && body.latestVersion && typeof body.minBuild === 'number') {
+      triggerForcedUpdate({
+        platform: 'android',
+        minBuild: body.minBuild,
+        latestBuild: body.latestBuild ?? body.minBuild,
+        latestVersion: body.latestVersion,
+        downloadUrl: body.downloadUrl,
+        forceUpdate: true,
+        updateRequired: true,
+      })
+    }
+  }
   if (!response.ok)
     throw new Error(body.error || 'The request failed. Please try again.')
   return body

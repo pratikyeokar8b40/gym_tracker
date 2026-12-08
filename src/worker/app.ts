@@ -67,6 +67,7 @@ import {
   toFood,
 } from './nutrition'
 import { workoutStreak } from './streak'
+import { APP_RELEASE, type AppVersionInfo } from '../shared/appVersion'
 import type { DietGoal, Food, SetType } from '../shared/types'
 
 type AppContext = { Bindings: Env }
@@ -111,6 +112,30 @@ async function resolve(c: Ctx, authenticate: Authenticate): Promise<Resolved> {
 const text = (value: unknown, max: number) =>
   typeof value === 'string' ? value.trim().slice(0, max) : ''
 
+function androidReleaseConfig(env: Env, clientBuild?: number | null): AppVersionInfo {
+  const configuredMin = Number.parseInt(String(env.MIN_ANDROID_BUILD ?? '').trim(), 10)
+  const minBuild =
+    Number.isFinite(configuredMin) && configuredMin > 0
+      ? configuredMin
+      : APP_RELEASE.versionCode
+  const latestBuild = Math.max(minBuild, APP_RELEASE.versionCode)
+  const downloadUrl = env.APK_DOWNLOAD_URL?.trim() || APP_RELEASE.downloadUrl
+  const updateRequired =
+    typeof clientBuild === 'number' &&
+    Number.isFinite(clientBuild) &&
+    clientBuild > 0 &&
+    clientBuild < minBuild
+  return {
+    platform: 'android',
+    minBuild,
+    latestBuild,
+    latestVersion: APP_RELEASE.versionName,
+    downloadUrl,
+    forceUpdate: true,
+    updateRequired,
+  }
+}
+
 export function createApp(authenticate: Authenticate = currentUser) {
   const app = new Hono<AppContext>()
   app.get('/api/health', (c) => c.json({ ok: true }))
@@ -131,11 +156,44 @@ export function createApp(authenticate: Authenticate = currentUser) {
     if (!isNativeAppOrigin(origin)) return next()
     c.header('Access-Control-Allow-Origin', origin as string)
     c.header('Vary', 'Origin')
-    c.header('Access-Control-Allow-Headers', 'Authorization, Content-Type')
+    c.header(
+      'Access-Control-Allow-Headers',
+      'Authorization, Content-Type, X-App-Platform, X-App-Build',
+    )
     c.header('Access-Control-Allow-Methods', 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS')
     c.header('Access-Control-Max-Age', '600')
     if (c.req.method === 'OPTIONS') return c.body(null, 204)
     await next()
+  })
+  app.use('/api/*', async (c, next) => {
+    if (c.req.path === '/api/health' || c.req.path === '/api/app-version') {
+      return next()
+    }
+    const platform = c.req.header('X-App-Platform')?.trim().toLowerCase()
+    if (platform === 'android') {
+      const rawBuild = c.req.header('X-App-Build')
+      const build = rawBuild ? Number.parseInt(rawBuild, 10) : NaN
+      if (Number.isFinite(build) && build > 0) {
+        const cfg = androidReleaseConfig(c.env, build)
+        if (cfg.updateRequired) {
+          return c.json(
+            {
+              error: `Update required. Please install v${cfg.latestVersion} to continue.`,
+              code: 'UPDATE_REQUIRED',
+              ...cfg,
+            },
+            426,
+          )
+        }
+      }
+    }
+    await next()
+  })
+  app.get('/api/app-version', (c) => {
+    const rawBuild = c.req.query('build') ?? c.req.header('X-App-Build') ?? ''
+    const parsed = Number.parseInt(rawBuild, 10)
+    const clientBuild = Number.isFinite(parsed) && parsed > 0 ? parsed : null
+    return c.json(androidReleaseConfig(c.env, clientBuild))
   })
   app.use(
     '/api/*',

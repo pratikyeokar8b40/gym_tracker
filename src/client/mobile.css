@@ -729,3 +729,82 @@
     touch-action: manipulation;
   }
 }
+
+.update-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: grid;
+  place-items: center;
+  padding: 20px 16px calc(20px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
+  background: var(--bg);
+}
+
+.update-gate-card {
+  width: 100%;
+  max-width: 440px;
+  display: grid;
+  gap: 16px;
+  padding: 22px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.update-gate-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.update-gate-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--accent-line, rgba(130, 214, 22, 0.35));
+  border-radius: 4px;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.update-gate-card h1 {
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.2;
+}
+
+.update-gate-card p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.update-gate-versions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg);
+}
+
+.update-gate-versions > div {
+  display: grid;
+  gap: 4px;
+}
+
+.update-gate-actions {
+  display: grid;
+  gap: 10px;
+}
+
+.update-gate-actions .btn {
+  width: 100%;
+  min-height: 46px;
+  justify-content: center;
+}

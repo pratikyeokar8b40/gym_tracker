@@ -11,6 +11,8 @@ export type Env = {
   SUPABASE_URL?: string
   SUPABASE_ANON_KEY?: string
   USDA_API_KEY?: string
+  MIN_ANDROID_BUILD?: string
+  APK_DOWNLOAD_URL?: string
 }
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]'])

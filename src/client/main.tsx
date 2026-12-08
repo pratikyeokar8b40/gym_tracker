@@ -12,8 +12,10 @@ import {
   Trophy,
   UserRound,
 } from 'lucide-react'
+import type { AppVersionInfo } from '../shared/appVersion'
 import type { Me, ProgressEntry, Session } from '../shared/types'
 import { GYM } from '../shared/config'
+import { checkForAppUpdate, subscribeAppUpdate } from './appUpdate'
 import { AppContext, Link, api, navigate, usePath, type AppState } from './core'
 import { HomePage } from './pages/Home'
 import { LibraryPage } from './pages/Library'
@@ -26,6 +28,7 @@ import { LoginPage } from './pages/Login'
 import { SignupPage } from './pages/Signup'
 import { WelcomePage } from './pages/Welcome'
 import { AuthCallbackPage } from './pages/AuthCallback'
+import { ForceUpdateModal } from './components/ForceUpdateModal'
 import { InstallButton } from './components/InstallButton'
 import {
   forceRefreshSession,
@@ -95,6 +98,7 @@ function App() {
   const [me, setMe] = useState<Me | null>(null)
   const [progress, setProgress] = useState<ProgressEntry[]>([])
   const [ready, setReady] = useState(false)
+  const [forcedUpdate, setForcedUpdate] = useState<AppVersionInfo | null>(null)
   const path = usePath()
 
   // Stable identity: the account screens run effects that must not restart
@@ -125,11 +129,14 @@ function App() {
   }, [])
 
   useEffect(() => {
+    const stopUpdateWatch = subscribeAppUpdate(setForcedUpdate)
+    void checkForAppUpdate()
     void reload()
     const stopWatching = watchAuth(() => void reload())
     let dispose: (() => void) | undefined
     let live = true
     void startNativeAuth((source) => {
+      if (source === 'resume') void checkForAppUpdate()
       void reload().then(() => {
         if (
           source === 'oauth' &&
@@ -147,6 +154,7 @@ function App() {
       live = false
       dispose?.()
       stopWatching()
+      stopUpdateWatch()
     }
   }, [reload])
 
@@ -168,6 +176,10 @@ function App() {
 
   const state: AppState = { session, me, progress, reload }
   const isAdmin = me?.role === 'admin'
+
+  if (forcedUpdate) {
+    return <ForceUpdateModal update={forcedUpdate} />
+  }
 
   async function signOut() {
     await signOutNow().catch(() => undefined)
