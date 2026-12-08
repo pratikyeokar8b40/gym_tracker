@@ -3399,17 +3399,17 @@ textarea.input {
 }
 
 .fs-icon-lunch {
-  color: #38bdf8;
+  color: var(--accent);
   flex-shrink: 0;
 }
 
 .fs-icon-dinner {
-  color: #fb7185;
+  color: var(--hot);
   flex-shrink: 0;
 }
 
 .fs-icon-snack {
-  color: #a855f7;
+  color: var(--muted);
   flex-shrink: 0;
 }
 
@@ -3475,11 +3475,11 @@ textarea.input {
 }
 
 .fs-extra-icon.custom {
-  color: #fb7185;
+  color: var(--gold);
 }
 
 .fs-extra-icon.water {
-  color: #38bdf8;
+  color: var(--accent);
 }
 
 .fs-extra-icon.exercise {
@@ -3501,7 +3501,7 @@ textarea.input {
 }
 
 .fs-macro-track > span.water-fill {
-  background: #38bdf8;
+  background: var(--accent);
 }
 
 .fs-water-btns {
