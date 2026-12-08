@@ -255,10 +255,14 @@ export async function searchD1Foods(
   const tokens = queryTokens(term).filter((t) => t.length >= 2).slice(0, 5)
   if (!tokens.length) return []
   const clauses = tokens.map(
-    (_, index) => `(LOWER(name) LIKE ?${index + 1} OR LOWER(local_name) LIKE ?${index + 1})`,
+    (_, index) =>
+      `(LOWER(name) LIKE ?${index + 1} OR LOWER(local_name) LIKE ?${index + 1}` +
+      ` OR REPLACE(REPLACE(LOWER(name), ' ', ''), '-', '') LIKE ?${index + 1}` +
+      ` OR REPLACE(REPLACE(LOWER(local_name), ' ', ''), '-', '') LIKE ?${index + 1})`,
   )
   const bindings: (string | number)[] = tokens.map((token) => `%${token}%`)
   const phraseStr = tokens.join(' ')
+  const compactPhrase = tokens.join('')
   const exact = phraseStr
   const wordPrefix = `${phraseStr} %`
   const wordCommaPrefix = `${phraseStr},%`
@@ -266,7 +270,18 @@ export async function searchD1Foods(
   const wordInside = `% ${phraseStr} %`
   const prefix = `${phraseStr}%`
   const phrase = `%${phraseStr}%`
-  bindings.push(exact, wordPrefix, wordCommaPrefix, wordSuffix, wordInside, prefix, phrase, limit)
+  const compactLike = `%${compactPhrase}%`
+  bindings.push(
+    exact,
+    wordPrefix,
+    wordCommaPrefix,
+    wordSuffix,
+    wordInside,
+    prefix,
+    phrase,
+    compactLike,
+    limit,
+  )
   const exactIdx = tokens.length + 1
   const wordPrefixIdx = tokens.length + 2
   const wordCommaIdx = tokens.length + 3
@@ -274,7 +289,8 @@ export async function searchD1Foods(
   const wordInsideIdx = tokens.length + 5
   const prefixIdx = tokens.length + 6
   const phraseIdx = tokens.length + 7
-  const limitIdx = tokens.length + 8
+  const compactIdx = tokens.length + 8
+  const limitIdx = tokens.length + 9
   const rows = await db
     .prepare(
       `SELECT id, name, local_name, category, serving_unit, serving_grams,
@@ -286,7 +302,7 @@ export async function searchD1Foods(
            WHEN LOWER(name) = ?${exactIdx} THEN 0
            WHEN LOWER(name) LIKE ?${wordPrefixIdx} OR LOWER(name) LIKE ?${wordCommaIdx} THEN 1
            WHEN LOWER(name) LIKE ?${wordSuffixIdx} OR LOWER(name) LIKE ?${wordInsideIdx} THEN 2
-           WHEN source IN ('usda', 'Open Food Facts') AND LOWER(name) LIKE ?${phraseIdx} THEN 3
+           WHEN source IN ('usda', 'Open Food Facts') AND (LOWER(name) LIKE ?${phraseIdx} OR REPLACE(REPLACE(LOWER(name), ' ', ''), '-', '') LIKE ?${compactIdx} OR REPLACE(REPLACE(LOWER(local_name), ' ', ''), '-', '') LIKE ?${compactIdx}) THEN 3
            WHEN LOWER(name) LIKE ?${prefixIdx} THEN 4
            ELSE 5
          END,

@@ -399,3 +399,57 @@ test('workout sessions earn leaderboard points, unify history, edit/complete, an
   expect(leftoverSessions?.n).toBe(0)
   expect(leftoverRoutines?.n).toBe(0)
 })
+
+test('space-insensitive D1 search and Open Food Facts merge return "Yogabar" / "Yoga Bar" items directly in foods', async () => {
+  const realFetch = globalThis.fetch
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+    if (url.startsWith('https://api.nal.usda.gov/fdc/v1/foods/search')) {
+      return new Response(JSON.stringify({ foods: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
+    if (url.startsWith('https://world.openfoodfacts.org/cgi/search.pl')) {
+      return new Response(
+        JSON.stringify({
+          products: [
+            {
+              code: '8904335601883',
+              product_name: 'High Protein Oats Chocolate',
+              brands: 'Yoga Bar',
+              serving_quantity: 50,
+              nutriments: {
+                'energy-kcal_100g': 380,
+                proteins_100g: 22,
+                carbohydrates_100g: 56,
+                fat_100g: 7,
+                fiber_100g: 8,
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    }
+    return realFetch(input, init)
+  }) as typeof fetch
+
+  try {
+    // 1. Fresh lookup returns Open Food Facts Yoga Bar item directly in `foods` (not fallback Dal/Lentil)
+    const first = await json<{ foods: { id: string; name: string; localName: string }[]; fallback: boolean }>(
+      await call('/api/nutrition/search?q=yogabar', 'owner-usda'),
+    )
+    expect(first.fallback).toBe(false)
+    expect(first.foods.some((f) => f.id === 'off:8904335601883' && f.localName === 'Yoga Bar')).toBe(true)
+
+    // 2. Subsequent space-collapsed query matches the upserted D1 "Yoga Bar" item directly
+    const d1Hit = await json<{ foods: { id: string; localName: string }[]; fallback: boolean }>(
+      await call('/api/nutrition/search?q=Yogabar', 'owner-usda'),
+    )
+    expect(d1Hit.fallback).toBe(false)
+    expect(d1Hit.foods.some((f) => f.localName === 'Yoga Bar')).toBe(true)
+  } finally {
+    globalThis.fetch = realFetch
+  }
+})

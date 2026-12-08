@@ -52,3 +52,40 @@ export function searchExercises(
     items: [...withGif, ...withoutGif],
   }
 }
+
+const OBLIQUE_MOVEMENT =
+  /\b(oblique|twist|side[- ]?bend|side[- ]?plank|side[- ]?bridge|windmill|woodchop|bicycle|russian|cross[- ]?body|heel touch|windshield)\b/i
+
+/**
+ * Filters exercises for a tapped anatomy muscle. `free-exercise-db` files
+ * rotational/oblique exercises under `abdominals`, so selecting `obliques`
+ * returns dedicated oblique/rotational movements followed by core exercises.
+ */
+export function filterByMuscle(items: Exercise[], muscle: string): Exercise[] {
+  const target = muscle.trim().toLowerCase()
+  if (!target || target === 'all') return items
+  if (target === 'obliques') {
+    const dedicated: Exercise[] = []
+    const abdominal: Exercise[] = []
+    for (const exercise of items) {
+      const hasPrimaryAbs = exercise.primaryMuscles.includes('abdominals')
+      const hasObliqueTag =
+        exercise.primaryMuscles.includes('obliques') ||
+        exercise.secondaryMuscles.includes('obliques')
+      const isObliqueMove = OBLIQUE_MOVEMENT.test(exercise.name)
+      if (hasObliqueTag || isObliqueMove) {
+        dedicated.push(exercise)
+      } else if (hasPrimaryAbs) {
+        abdominal.push(exercise)
+      }
+    }
+    return [...dedicated, ...abdominal]
+  }
+  const primary = items.filter((exercise) =>
+    exercise.primaryMuscles.includes(target),
+  )
+  if (primary.length > 0) return primary
+  return items.filter((exercise) =>
+    exercise.secondaryMuscles.includes(target),
+  )
+}

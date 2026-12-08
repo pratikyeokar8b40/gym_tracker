@@ -1118,7 +1118,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
 
     const seen = new Set<string>()
     const merged: Food[] = []
-    for (const food of [...d1Matches, ...usdaFoods]) {
+    for (const food of [...d1Matches, ...usdaFoods, ...external]) {
       if (seen.has(food.id)) continue
       seen.add(food.id)
       merged.push(food)
@@ -1129,7 +1129,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
         exact: true,
         fallback: false,
         suggestions: [],
-        external,
+        external: [],
         cached,
       })
     }

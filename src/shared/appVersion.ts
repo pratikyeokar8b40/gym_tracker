@@ -14,8 +14,8 @@ export type AppVersionInfo = {
  * requires outdated APKs to update before continuing.
  */
 export const APP_RELEASE = {
-  versionCode: 4,
-  versionName: '1.3',
+  versionCode: 5,
+  versionName: '1.4',
   downloadUrl:
     'https://github.com/pratikyeokar8b40/gym_tracker/actions/workflows/build-android-apk.yml',
 } as const

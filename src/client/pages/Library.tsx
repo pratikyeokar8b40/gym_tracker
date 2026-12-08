@@ -3,7 +3,11 @@ import { Check, ChevronDown, Mic, Plus, Search, X } from 'lucide-react'
 import type { Exercise } from '../../shared/types'
 import { Link, useApp } from '../core'
 import { addExerciseToToday } from '../logApi'
-import { searchExercises, type ExerciseSearch } from '../exerciseSearch'
+import {
+  filterByMuscle,
+  searchExercises,
+  type ExerciseSearch,
+} from '../exerciseSearch'
 import { Anatomy } from '../components/Anatomy'
 import { MovementMedia } from '../components/MovementMedia'
 import { sortByPopularity } from '../popularity'
@@ -211,22 +215,19 @@ export function LibraryPage() {
   }, [all])
 
   const muscleOptions = useMemo(() => {
-    const set = new Set<string>()
+    const set = new Set<string>(['obliques'])
     for (const exercise of all ?? [])
       for (const name of exercise.primaryMuscles) set.add(name)
     return [...set].sort()
   }, [all])
 
   const search = useMemo((): ExerciseSearch & { widened?: boolean } => {
-    const base = sortByPopularity(
-      (all ?? []).filter((exercise) => {
-        if (equipment !== 'all' && exercise.equipment !== equipment) return false
-        if (muscle !== 'all' && !exercise.primaryMuscles.includes(muscle))
-          return false
-        if (level !== 'all' && exercise.level !== level) return false
-        return true
-      }),
-    )
+    const prefiltered = (all ?? []).filter((exercise) => {
+      if (equipment !== 'all' && exercise.equipment !== equipment) return false
+      if (level !== 'all' && exercise.level !== level) return false
+      return true
+    })
+    const base = filterByMuscle(sortByPopularity(prefiltered), muscle)
     if (!query.trim())
       return {
         items: base,

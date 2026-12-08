@@ -163,7 +163,7 @@ export function DietPage() {
         .finally(() => {
           if (live) setSearching(false)
         })
-    }, 250)
+    }, 400)
     return () => {
       live = false
       window.clearTimeout(timer)

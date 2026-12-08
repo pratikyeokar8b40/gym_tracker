@@ -11,7 +11,8 @@ import type { CustomFood, Food } from '../shared/types'
  */
 
 const CACHE_TTL = 7 * 24 * 60 * 60 * 1000
-const TIMEOUT_MS = 6000
+const EMPTY_CACHE_TTL = 5 * 60 * 1000
+const TIMEOUT_MS = 9000
 const USER_AGENT = 'IRONHOUSE-GymTracker/1.0 (gym nutrition lookup)'
 
 export type NutritionProduct = {
@@ -117,7 +118,10 @@ async function readCache(
     .prepare('SELECT payload, fetched_at FROM nutrition_cache WHERE key = ?')
     .bind(key)
     .first<{ payload: string; fetched_at: number }>()
-  if (!row || Date.now() - Number(row.fetched_at) > ttl) return null
+  if (!row) return null
+  const age = Date.now() - Number(row.fetched_at)
+  const effectiveTtl = row.payload === '[]' ? Math.min(ttl, EMPTY_CACHE_TTL) : ttl
+  if (age > effectiveTtl) return null
   return row.payload
 }
 

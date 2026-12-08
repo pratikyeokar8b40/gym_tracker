@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, test } from 'bun:test'
-import { searchExercises } from '../src/client/exerciseSearch'
+import { filterByMuscle, searchExercises } from '../src/client/exerciseSearch'
 import { sortByPopularity } from '../src/client/popularity'
+import { MUSCLE_ID_MAP } from '../src/utils/muscleMapper'
 import type { Exercise } from '../src/shared/types'
 
 const rawLibrary = JSON.parse(
@@ -144,5 +145,19 @@ describe('Exercise search: body parts, typos, splits & GIF-first ordering', () =
     const sorted = sortByPopularity(sample)
     expect(sorted[0]?.id).toBe('gif-pushup')
     assertGifFirst(sorted, 'sortByPopularity')
+  })
+
+  test('every anatomy body-map muscle filter (including obliques and abdominals) returns exercises', () => {
+    for (const muscle of Object.keys(MUSCLE_ID_MAP)) {
+      const matched = filterByMuscle(EXERCISES, muscle)
+      expect(matched.length).toBeGreaterThan(0)
+    }
+    const obliques = filterByMuscle(sortByPopularity(EXERCISES), 'obliques')
+    expect(obliques.length).toBeGreaterThan(20)
+    expect(
+      /oblique|twist|side|windmill|woodchop|bicycle|russian/i.test(
+        obliques[0]!.name,
+      ),
+    ).toBe(true)
   })
 })
