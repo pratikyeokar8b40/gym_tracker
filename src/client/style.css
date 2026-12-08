@@ -3126,3 +3126,743 @@ textarea.input {
     display: none;
   }
 }
+
+/* ---------------- Reference FatSecret Diary UI ---------------- */
+
+.fs-diary-shell {
+  max-width: 780px;
+}
+
+.fs-top-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.fs-top-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.fs-top-title h1 {
+  font-size: 1.7rem;
+}
+
+.fs-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fs-round-btn {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.fs-round-btn.on,
+.fs-round-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.fs-date-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.fs-week-circles {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.fs-circle-day {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.fs-circle-day:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.fs-circle {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: 1.5px solid var(--line-strong);
+  background: transparent;
+  transition: transform 120ms ease, background 120ms ease;
+}
+
+.fs-circle.past {
+  border-color: transparent;
+  background: var(--panel-2);
+}
+
+.fs-circle.logged {
+  border-color: rgba(130, 214, 22, 0.55);
+  background: #1b2817;
+}
+
+.fs-circle.active {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.fs-circle-lbl {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.fs-streak-strip {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.fs-streak-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fs-flame-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--panel);
+  font-size: 12px;
+}
+
+.fs-flame-pill svg {
+  color: var(--gold);
+}
+
+.fs-explore-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+}
+
+.fs-explore-link svg.rotated {
+  transform: rotate(180deg);
+}
+
+.fs-summary-bar {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+  padding: 14px;
+  margin-bottom: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.fs-waffle {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 2px;
+  width: 78px;
+  height: 78px;
+}
+
+.fs-waffle-cell {
+  border-radius: 1.5px;
+  background: #232c27;
+}
+
+.fs-waffle-cell.on {
+  background: var(--accent);
+}
+
+.fs-waffle-cell.over {
+  background: var(--hot);
+}
+
+.fs-summary-numbers {
+  display: grid;
+  gap: 5px;
+}
+
+.fs-sum-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 14px;
+}
+
+.fs-sum-line strong.hot {
+  color: var(--hot);
+}
+
+.fs-sum-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding-top: 5px;
+  margin-top: 2px;
+  border-top: 1px solid var(--line);
+}
+
+.fs-sum-foot em {
+  font-style: normal;
+  color: var(--text);
+}
+
+.fs-meals-stack {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.fs-meals-stack .fs-meal-card {
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.fs-meal-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+}
+
+.fs-meal-tap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fs-meal-info {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fs-meal-info strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.fs-icon-breakfast {
+  color: var(--gold);
+  flex-shrink: 0;
+}
+
+.fs-icon-lunch {
+  color: #38bdf8;
+  flex-shrink: 0;
+}
+
+.fs-icon-dinner {
+  color: #fb7185;
+  flex-shrink: 0;
+}
+
+.fs-icon-snack {
+  color: #a855f7;
+  flex-shrink: 0;
+}
+
+.fs-plus-btn {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.fs-plus-btn:hover:not(:disabled) {
+  background: #1a241b;
+}
+
+.fs-plus-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.fs-meal-logs {
+  margin: 0;
+  padding: 0 14px 8px;
+}
+
+.fs-extras-stack {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.fs-extra-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fs-water-card {
+  cursor: default;
+}
+
+.fs-extra-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  background: var(--panel-2);
+  flex-shrink: 0;
+}
+
+.fs-extra-icon.custom {
+  color: #fb7185;
+}
+
+.fs-extra-icon.water {
+  color: #38bdf8;
+}
+
+.fs-extra-icon.exercise {
+  color: var(--accent);
+}
+
+.fs-extra-copy {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.fs-extra-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fs-macro-track > span.water-fill {
+  background: #38bdf8;
+}
+
+.fs-water-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.fs-macros-drawer {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.fs-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 8px;
+}
+
+.fs-quick-item {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 10px 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.fs-quick-item.active,
+.fs-quick-item:hover {
+  border-color: var(--accent);
+  background: #182118;
+}
+
+/* ---------------- Reference Jefit Workout & Planner UI ---------------- */
+
+.jf-top-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr auto;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.jf-top-tabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 10px 8px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.jf-top-tabs button.on {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+.jf-plan-banner {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  margin-bottom: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+
+.jf-plan-banner-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.jf-plan-title {
+  font-size: 1.55rem;
+  line-height: 1.05;
+}
+
+.jf-plan-pills {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.jf-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.jf-pill-btn.icon {
+  width: 32px;
+  padding: 0;
+  justify-content: center;
+}
+
+.jf-pill-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.jf-plan-dashes {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.jf-plan-dashes > span {
+  height: 4px;
+  border-radius: 999px;
+  background: #2b3530;
+}
+
+.jf-plan-dashes > span.on {
+  background: var(--accent);
+}
+
+.jf-plan-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.jf-subtabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.jf-subtabs button {
+  padding: 10px 8px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.jf-subtabs button.on {
+  color: var(--text);
+  border-bottom-color: var(--text);
+}
+
+.jf-overview {
+  display: grid;
+  gap: 10px;
+}
+
+.jf-day-list {
+  display: grid;
+  gap: 10px;
+}
+
+.jf-day-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.jf-day-card.active,
+.jf-day-card.today {
+  border-color: var(--accent);
+}
+
+.jf-grip {
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.jf-day-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.jf-day-thumb {
+  width: 50px;
+  height: 50px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.jf-day-thumb .anat {
+  width: 48px;
+  height: 48px;
+}
+
+.jf-day-thumb .anat-views {
+  grid-template-columns: 1fr;
+}
+
+.jf-day-thumb .anat-figure:nth-child(2),
+.jf-day-thumb .anat figcaption {
+  display: none;
+}
+
+.jf-day-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.jf-day-copy strong {
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.jf-weekday-pill {
+  display: inline-block;
+  width: fit-content;
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: #1b2817;
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.jf-weekday-pill.active {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.jf-day-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.jf-day-status {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.jf-day-status.done {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.jf-overview-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 8px;
+}
+
+.jf-add-day-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.jf-add-day-btn:hover {
+  background: #1a241b;
+}
+
+.jf-find-pane {
+  display: grid;
+  gap: 12px;
+}
+
+.jf-find-list,
+.jf-builder-list {
+  display: grid;
+  gap: 8px;
+  max-height: 360px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.jf-find-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.jf-find-copy {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.jf-find-copy strong {
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.jf-builder-list .picker-item.on {
+  border-color: var(--accent);
+  background: #182319;
+}

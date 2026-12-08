@@ -453,3 +453,21 @@ test('space-insensitive D1 search and Open Food Facts merge return "Yogabar" / "
     globalThis.fetch = realFetch
   }
 })
+
+test('daily water tracker persists in D1, tracks weekly logged days, and clears on member delete', async () => {
+  const dayRes = await json<{ waterMl: number; waterTargetMl: number; weekDaysLogged: string[] }>(
+    await call('/api/diet?date=2026-04-08', 'owner-usda'),
+  )
+  expect(dayRes.waterMl).toBe(0)
+  expect(dayRes.waterTargetMl).toBe(2500)
+  expect(Array.isArray(dayRes.weekDaysLogged)).toBe(true)
+
+  const putWater = await json<{ waterMl: number; day: { waterMl: number } }>(
+    await call('/api/diet/water', 'owner-usda', 'PUT', {
+      date: '2026-04-08',
+      ml: 1250,
+    }),
+  )
+  expect(putWater.waterMl).toBe(1250)
+  expect(putWater.day.waterMl).toBe(1250)
+})

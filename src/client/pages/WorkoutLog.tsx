@@ -1,16 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
+  ArrowLeftRight,
   BarChart3,
   Check,
   ChevronLeft,
   ChevronRight,
   Clock,
+  Dumbbell,
+  GripVertical,
   Minus,
+  MoreHorizontal,
   Pencil,
   Plus,
   Save,
+  Search,
   SlidersHorizontal,
+  Sparkles,
   Timer,
   Trash2,
   Trophy,
@@ -26,11 +32,13 @@ import type {
   WorkoutSet,
   WorkoutStreak,
 } from '../../shared/types'
-import { api, send, useApp } from '../core'
+import { Link, api, send, useApp } from '../core'
 import { localDay, shiftDay } from '../logApi'
 import { useCatalog } from '../catalog'
 import { searchExercises } from '../exerciseSearch'
+import { sortByPopularity } from '../popularity'
 import { titleCase } from './Library'
+import { Anatomy } from '../components/Anatomy'
 import { ExercisePicker } from '../components/ExercisePicker'
 import { ExerciseSparkline, ProgressPanel } from '../components/ProgressChart'
 import { StreakPill, StreakSheet } from '../components/StreakHeatmap'
@@ -938,15 +946,51 @@ function ProgressTab({ catalog }: { catalog: Map<string, Exercise> | null }) {
 
 /* -------------------------------- page -------------------------------- */
 
+function routinePreviewExercise(
+  routine: WorkoutRoutine,
+  catalog: Map<string, Exercise> | null,
+): Exercise | null {
+  if (!catalog || !routine.exercises.length) return null
+  const primary = new Set<string>()
+  const secondary = new Set<string>()
+  for (const item of routine.exercises) {
+    const ex = catalog.get(item.exerciseId)
+    if (!ex) continue
+    for (const m of ex.primaryMuscles) primary.add(m)
+    for (const m of ex.secondaryMuscles) secondary.add(m)
+  }
+  if (!primary.size && !secondary.size) return null
+  return {
+    id: `preview-${routine.id}`,
+    name: routine.name,
+    category: 'strength',
+    primaryMuscles: [...primary],
+    secondaryMuscles: [...secondary],
+    equipment: null,
+    level: 'intermediate',
+    force: null,
+    mechanic: null,
+    instructions: [],
+    images: [],
+  }
+}
+
 export function WorkoutLog() {
   const { me, reload } = useApp()
   const catalog = useCatalog()
-  const [tab, setTab] = useState<'log' | 'progress'>('log')
+  const [tab, setTab] = useState<'find' | 'planned' | 'instant' | 'progress'>('planned')
+  const [planView, setPlanView] = useState<'overview' | 'details'>('overview')
   const [date, setDate] = useState(localDay())
   const [day, setDay] = useState<DayLog | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [picker, setPicker] = useState(false)
+  const [dayBuilderOpen, setDayBuilderOpen] = useState(false)
+  const [dayBuilderName, setDayBuilderName] = useState('')
+  const [dayBuilderWeekday, setDayBuilderWeekday] = useState<string>('1')
+  const [dayBuilderQuery, setDayBuilderQuery] = useState('')
+  const [dayBuilderIds, setDayBuilderIds] = useState<string[]>([])
+  const [findQuery, setFindQuery] = useState('')
   const [chart, setChart] = useState<{ id: string; name: string } | null>(null)
   const [rest, setRest] = useState<{ endsAt: number; duration: number } | null>(null)
   const [restOpen, setRestOpen] = useState(true)
@@ -959,12 +1003,17 @@ export function WorkoutLog() {
   const [notice, setNotice] = useState('')
   const [streak, setStreak] = useState<WorkoutStreak | null>(null)
   const [streakOpen, setStreakOpen] = useState(false)
+  const autoSwitched = useRef(false)
 
   const load = useCallback(async (value: string) => {
     try {
       setError('')
       const data = await api<DayLog>(`/api/logs/by-date?date=${encodeURIComponent(value)}`)
       setDay(data)
+      if (!autoSwitched.current && data.sessions.some((s) => s.exercises.length > 0)) {
+        autoSwitched.current = true
+        setPlanView('details')
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load that day.')
     }
@@ -1033,6 +1082,8 @@ export function WorkoutLog() {
     try {
       const result = await send<{ day: DayLog }>('/api/logs/sessions', 'POST', { date })
       setDay(result.day)
+      setTab('planned')
+      setPlanView('details')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not start that workout.')
     } finally {
@@ -1051,6 +1102,8 @@ export function WorkoutLog() {
         routineId,
       })
       setDay(result.day)
+      setTab('planned')
+      setPlanView('details')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not start that routine.')
     } finally {
@@ -1197,8 +1250,44 @@ export function WorkoutLog() {
       )
       setDay(result.day)
       setPicker(false)
+      setTab('planned')
+      setPlanView('details')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not add those movements.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function createPlannedDay(event: FormEvent) {
+    event.preventDefault()
+    if (busy) return
+    const name = dayBuilderName.trim()
+    if (name.length < 2) return setError('Give this workout day a name.')
+    if (!dayBuilderIds.length)
+      return setError('Pick at least one exercise for this workout day.')
+    setBusy(true)
+    setError('')
+    try {
+      const dayOfWeek = dayBuilderWeekday === '' ? null : Number(dayBuilderWeekday)
+      const result = await send<{ routine: WorkoutRoutine }>('/api/routines', 'POST', {
+        name,
+        dayOfWeek,
+        exercises: dayBuilderIds.map((exerciseId) => ({
+          exerciseId,
+          targetSets: 3,
+          targetReps: 10,
+          defaultRestSec: 90,
+        })),
+      })
+      setRoutines((current) => [...current, result.routine])
+      setDayBuilderOpen(false)
+      setDayBuilderName('')
+      setDayBuilderIds([])
+      setDayBuilderQuery('')
+      setNotice(`Added “${result.routine.name}” to your workout plan.`)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not add that workout day.')
     } finally {
       setBusy(false)
     }
@@ -1210,19 +1299,65 @@ export function WorkoutLog() {
   )
   const selectedWeekday = new Date(`${date}T00:00:00`).getDay()
 
+  const orderedRoutines = useMemo(() => {
+    const order = (d: number | null) => (d === null ? 99 : d === 0 ? 7 : d)
+    return [...routines].sort((a, b) => order(a.dayOfWeek) - order(b.dayOfWeek))
+  }, [routines])
+
+  const findResults = useMemo(() => {
+    if (!catalog) return []
+    const all = [...catalog.values()]
+    if (!findQuery.trim()) return sortByPopularity(all).slice(0, 12)
+    return searchExercises(all, findQuery).items.slice(0, 20)
+  }, [catalog, findQuery])
+
+  const builderResults = useMemo(() => {
+    if (!catalog) return []
+    const all = [...catalog.values()]
+    if (!dayBuilderQuery.trim()) return sortByPopularity(all).slice(0, 30)
+    return searchExercises(all, dayBuilderQuery).items.slice(0, 30)
+  }, [catalog, dayBuilderQuery])
+
+  const activeSession = day?.sessions[0] ?? null
+  const planHeadline =
+    activeSession?.title ||
+    orderedRoutines.find((r) => r.dayOfWeek === selectedWeekday)?.name ||
+    'New Workout'
+  const weekDashes = streak?.weekProgress.days ?? Array(7).fill(false)
+
   if (!me?.active) return null
 
   return (
     <section className="workout-log">
-      <div className="wl-tabs" role="tablist" aria-label="My log sections">
+      {/* Jefit Top Navigation Bar: Find | Planned | Instant | Progress */}
+      <div className="jf-top-tabs" role="tablist" aria-label="Workout sections">
         <button
           type="button"
           role="tab"
-          aria-selected={tab === 'log'}
-          className={tab === 'log' ? 'on' : undefined}
-          onClick={() => setTab('log')}
+          aria-selected={tab === 'find'}
+          className={tab === 'find' ? 'on' : undefined}
+          onClick={() => setTab('find')}
         >
-          Log
+          Find
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'planned'}
+          className={tab === 'planned' ? 'on' : undefined}
+          onClick={() => setTab('planned')}
+        >
+          Planned
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'instant'}
+          className={tab === 'instant' ? 'on' : undefined}
+          onClick={() => setTab('instant')}
+        >
+          Instant
+          <Sparkles size={14} strokeWidth={1.8} aria-hidden="true" />
         </button>
         <button
           type="button"
@@ -1230,224 +1365,582 @@ export function WorkoutLog() {
           aria-selected={tab === 'progress'}
           className={tab === 'progress' ? 'on' : undefined}
           onClick={() => setTab('progress')}
+          aria-label="Progress charts"
         >
-          Progress
+          <BarChart3 size={16} strokeWidth={1.7} aria-hidden="true" />
         </button>
       </div>
 
       {tab === 'progress' ? (
         <ProgressTab catalog={catalog} />
-      ) : (
-        <>
-          <header className="wl-head">
+      ) : tab === 'find' ? (
+        <div className="jf-find-pane">
+          <div className="section-head tight">
             <div>
-              <span className="eyebrow">Workout log</span>
-              <h2 className="display">{longDate(date)}</h2>
+              <span className="eyebrow">Movement &amp; routine finder</span>
+              <h2>Add exercises to today</h2>
             </div>
-            <StreakPill data={streak} onOpen={() => setStreakOpen(true)} />
-            <div className="date-nav">
-              <button
-                type="button"
-                className="btn ghost small"
-                onClick={() => setDate((value) => shiftDay(value, -1))}
-                aria-label="Previous day"
-              >
-                <ChevronLeft size={16} strokeWidth={1.5} aria-hidden="true" />
-              </button>
-              <input
-                className="input date-input"
-                type="date"
-                value={date}
-                onChange={(event) => {
-                  if (event.target.value) setDate(event.target.value)
-                }}
-                aria-label="Workout date"
-              />
-              <button
-                type="button"
-                className="btn ghost small"
-                onClick={() => setDate((value) => shiftDay(value, 1))}
-                aria-label="Next day"
-              >
-                <ChevronRight size={16} strokeWidth={1.5} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className="btn ghost small"
-                onClick={() => setDate(localDay())}
-              >
-                Today
-              </button>
-            </div>
-          </header>
-
-          <div className="cal-nav">
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => setDate((value) => shiftDay(value, -7))}
-              aria-label="Previous week"
-            >
-              <ChevronLeft size={15} strokeWidth={1.5} aria-hidden="true" />
-            </button>
-            <CalendarStrip
-              date={date}
-              logged={day?.daysWithWorkouts ?? []}
-              onPick={setDate}
+            <Link href="/library" className="btn ghost small">
+              Full library
+            </Link>
+          </div>
+          <label className="search-field">
+            <Search size={16} strokeWidth={1.5} aria-hidden="true" />
+            <input
+              type="search"
+              placeholder="Search bench, squat, chest, obliques…"
+              value={findQuery}
+              onChange={(event) => setFindQuery(event.target.value)}
+              aria-label="Search exercises to add"
             />
+          </label>
+          <ul className="jf-find-list">
+            {findResults.map((exercise) => {
+              const already = added.includes(exercise.id)
+              return (
+                <li key={exercise.id} className="jf-find-row">
+                  <ExerciseThumbnail
+                    name={exercise.name}
+                    gifUrl={exercise.gifUrl}
+                    muscle={exercise.primaryMuscles[0]}
+                    size="sm"
+                  />
+                  <Link href={`/library/${encodeURIComponent(exercise.id)}`} className="jf-find-copy">
+                    <strong>{exercise.name}</strong>
+                    <span className="muted small">
+                      {titleCase(exercise.primaryMuscles[0] ?? 'full body')} ·{' '}
+                      {exercise.equipment === 'body only'
+                        ? 'Bodyweight'
+                        : titleCase(exercise.equipment ?? 'Any')}
+                    </span>
+                  </Link>
+                  <button
+                    type="button"
+                    className={`btn small${already ? ' ghost' : ''}`}
+                    disabled={busy || already}
+                    onClick={() => void addExercises([exercise.id])}
+                  >
+                    {already ? <Check size={14} strokeWidth={1.8} /> : <Plus size={14} strokeWidth={1.8} />}
+                    {already ? 'Added' : 'Add'}
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      ) : tab === 'instant' ? (
+        <div className="jf-instant-pane empty-card">
+          <span className="eyebrow">Instant workout</span>
+          <h2 className="display">{activeSession ? activeSession.title || 'Active session' : 'Freestyle session'}</h2>
+          <p className="muted">
+            {activeSession
+              ? `${activeSession.exercises.length} exercises already queued for ${longDate(date)}. Jump straight in or add more movements.`
+              : `Start an open workout for ${longDate(date)} and add exercises on the fly without locking into a weekly split.`}
+          </p>
+          <div className="actions">
             <button
               type="button"
-              className="icon-btn"
-              onClick={() => setDate((value) => shiftDay(value, 7))}
-              aria-label="Next week"
+              className="btn"
+              disabled={busy}
+              onClick={() => {
+                if (activeSession) {
+                  setTab('planned')
+                  setPlanView('details')
+                } else {
+                  void startSession()
+                }
+              }}
             >
-              <ChevronRight size={15} strokeWidth={1.5} aria-hidden="true" />
+              <Sparkles size={16} strokeWidth={1.7} aria-hidden="true" />
+              {activeSession ? 'Resume session' : 'Start empty workout'}
+            </button>
+            <button type="button" className="btn ghost" onClick={() => setPicker(true)}>
+              <Plus size={16} strokeWidth={1.6} aria-hidden="true" />
+              Pick exercises
             </button>
           </div>
+        </div>
+      ) : (
+        <>
+          {/* Jefit Plan Hero Banner */}
+          <div className="jf-plan-banner">
+            <div className="jf-plan-banner-top">
+              <div>
+                <h2 className="jf-plan-title">{planHeadline}</h2>
+                <span className="muted small">
+                  Week Streak · {streak?.weekProgress.completedCount ?? 0}/
+                  {streak?.weekProgress.weeklyTarget ?? 5} days
+                </span>
+              </div>
+              <div className="jf-plan-pills">
+                <button
+                  type="button"
+                  className="jf-pill-btn"
+                  onClick={() => setPlanView((v) => (v === 'overview' ? 'details' : 'overview'))}
+                >
+                  <ArrowLeftRight size={13} strokeWidth={1.8} aria-hidden="true" />
+                  Plan
+                </button>
+                <button
+                  type="button"
+                  className="jf-pill-btn icon"
+                  onClick={() => {
+                    if (activeSession && activeSession.exercises.length > 0) {
+                      openRoutine(activeSession)
+                    } else {
+                      setDayBuilderOpen(true)
+                    }
+                  }}
+                  aria-label="Manage routine"
+                  title="Save or create workout day"
+                >
+                  <MoreHorizontal size={15} strokeWidth={1.8} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
 
-          <dl className="day-stats">
-            <div>
-              <dt>Exercises</dt>
-              <dd>{day?.stats.exercises ?? 0}</dd>
+            <div className="jf-plan-dashes" aria-hidden="true">
+              {weekDashes.map((done, idx) => (
+                <span key={idx} className={done ? 'on' : undefined} />
+              ))}
             </div>
-            <div>
-              <dt>Working sets</dt>
-              <dd>{day?.stats.workingSets ?? 0}</dd>
+
+            <div className="jf-plan-meta mono">
+              <span>{longDate(date)}</span>
+              <span>{routines.length ? `${routines.length} planned days` : 'Ready to train'}</span>
             </div>
-            <div>
-              <dt>Volume</dt>
-              <dd>{volume(day?.stats.volumeKg ?? 0, 1)} kg</dd>
-            </div>
-            <div>
-              <dt>PRs</dt>
-              <dd className={day?.stats.prs ? 'accent' : undefined}>
-                {day?.stats.prs ? (
-                  <>
-                    <Trophy size={13} strokeWidth={1.6} aria-hidden="true" />
-                    {day.stats.prs}
-                  </>
-                ) : (
-                  0
-                )}
-              </dd>
-            </div>
-          </dl>
+          </div>
+
+          {/* Jefit Sub-Tabs: Overview | Day Details */}
+          <div className="jf-subtabs" role="tablist" aria-label="Plan view">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={planView === 'overview'}
+              className={planView === 'overview' ? 'on' : undefined}
+              onClick={() => setPlanView('overview')}
+            >
+              Overview
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={planView === 'details'}
+              className={planView === 'details' ? 'on' : undefined}
+              onClick={() => setPlanView('details')}
+            >
+              Day Details
+            </button>
+          </div>
 
           {error && <p className="error">{error}</p>}
           {notice && <p className="notice small">{notice}</p>}
 
-          {!day && !error && <p className="muted small">Loading this day…</p>}
+          {planView === 'overview' ? (
+            <div className="jf-overview">
+              {activeSession && (
+                <div className="jf-day-card active" onClick={() => setPlanView('details')}>
+                  <span className="jf-grip" aria-hidden="true">
+                    <GripVertical size={16} />
+                  </span>
+                  <div className="jf-day-thumb">
+                    <Dumbbell size={20} strokeWidth={1.7} />
+                  </div>
+                  <div className="jf-day-copy">
+                    <span className="jf-weekday-pill active">TODAY</span>
+                    <strong>{activeSession.title || 'Active Workout'}</strong>
+                    <span className="muted small">
+                      {activeSession.exercises.length} exercises · {day?.stats.workingSets ?? 0} sets logged
+                    </span>
+                  </div>
+                  <span className={`jf-day-status${activeSession.completedAt ? ' done' : ''}`}>
+                    {activeSession.completedAt ? 'Completed' : 'In Progress'}
+                  </span>
+                </div>
+              )}
 
-          {day && !day.sessions.length && (
-            <div className="empty-card">
-              <p className="muted">
-                Nothing logged for {date}. Start a workout to add movements and
-                sets.
-              </p>
-              <div className="actions">
-                <button type="button" className="btn" onClick={() => void startSession()} disabled={busy}>
-                  <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
-                  Start workout
-                </button>
-                <button type="button" className="btn ghost" onClick={() => setPicker(true)}>
-                  <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
-                  Add exercise
-                </button>
-              </div>
-              {!!routines.length && (
-                <div className="routine-picks">
-                  <span className="eyebrow">Start from a routine</span>
-                  <div className="chip-row">
-                    {routines.map((routine) => {
-                      const forToday = routine.dayOfWeek === selectedWeekday
-                      return (
-                        <span className="chip-group" key={routine.id}>
+              {orderedRoutines.length > 0 ? (
+                <div className="jf-day-list">
+                  {orderedRoutines.map((routine) => {
+                    const previewEx = routinePreviewExercise(routine, catalog)
+                    const estMins = Math.max(15, routine.exercises.length * 9)
+                    const isTodayRoutine = routine.dayOfWeek === selectedWeekday
+                    const dayShort =
+                      routine.dayOfWeek !== null
+                        ? WEEKDAY_NAMES[routine.dayOfWeek]!.slice(0, 3).toUpperCase()
+                        : 'ANY'
+                    return (
+                      <div
+                        key={routine.id}
+                        className={`jf-day-card${isTodayRoutine ? ' today' : ''}`}
+                      >
+                        <span className="jf-grip" aria-hidden="true">
+                          <GripVertical size={16} />
+                        </span>
+                        <button
+                          type="button"
+                          className="jf-day-main"
+                          disabled={busy}
+                          onClick={() => void startFromRoutine(routine.id)}
+                        >
+                          <div className="jf-day-thumb">
+                            {previewEx ? (
+                              <Anatomy exercise={previewEx} variant="card" />
+                            ) : (
+                              <Dumbbell size={20} strokeWidth={1.7} />
+                            )}
+                          </div>
+                          <div className="jf-day-copy">
+                            <span className={`jf-weekday-pill${isTodayRoutine ? ' active' : ''}`}>
+                              {dayShort}
+                            </span>
+                            <strong>{routine.name}</strong>
+                            <span className="muted small">
+                              Est. {estMins}m, {routine.exercises.length} exercises
+                            </span>
+                          </div>
+                        </button>
+                        <div className="jf-day-right">
+                          <span className="jf-day-status">
+                            {isTodayRoutine && activeSession?.routineId === routine.id
+                              ? activeSession.completedAt
+                                ? 'Completed'
+                                : 'Active'
+                              : 'Not Started'}
+                          </span>
                           <button
                             type="button"
-                            className={`chip-btn${forToday ? ' on' : ''}`}
+                            className="icon-btn"
+                            disabled={busy}
+                            onClick={() => void removeRoutine(routine)}
+                            aria-label={`Delete ${routine.name}`}
+                            title="Delete day"
+                          >
+                            <Trash2 size={14} strokeWidth={1.6} />
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : (
+                !activeSession && (
+                  <div className="empty-card">
+                    <p className="muted">
+                      No weekly workout days yet. Tap <strong>+ Add a day</strong> below to create your split (like Mon: Push, Wed: Legs) or start today&apos;s log right away.
+                    </p>
+                    <div className="actions">
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={busy}
+                        onClick={() => void startSession()}
+                      >
+                        <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+                        Start workout today
+                      </button>
+                    </div>
+                  </div>
+                )
+              )}
+
+              <div className="jf-overview-foot">
+                <span className="muted small">Day Limit · {routines.length} / 7 days</span>
+                <button
+                  type="button"
+                  className="jf-add-day-btn"
+                  onClick={() => setDayBuilderOpen(true)}
+                >
+                  <Plus size={15} strokeWidth={2} aria-hidden="true" />
+                  Add a day
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <header className="wl-head">
+                <div>
+                  <span className="eyebrow">Workout log</span>
+                  <h2 className="display">{longDate(date)}</h2>
+                </div>
+                <StreakPill data={streak} onOpen={() => setStreakOpen(true)} />
+                <div className="date-nav">
+                  <button
+                    type="button"
+                    className="btn ghost small"
+                    onClick={() => setDate((value) => shiftDay(value, -1))}
+                    aria-label="Previous day"
+                  >
+                    <ChevronLeft size={16} strokeWidth={1.5} aria-hidden="true" />
+                  </button>
+                  <input
+                    className="input date-input"
+                    type="date"
+                    value={date}
+                    onChange={(event) => {
+                      if (event.target.value) setDate(event.target.value)
+                    }}
+                    aria-label="Workout date"
+                  />
+                  <button
+                    type="button"
+                    className="btn ghost small"
+                    onClick={() => setDate((value) => shiftDay(value, 1))}
+                    aria-label="Next day"
+                  >
+                    <ChevronRight size={16} strokeWidth={1.5} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn ghost small"
+                    onClick={() => setDate(localDay())}
+                  >
+                    Today
+                  </button>
+                </div>
+              </header>
+
+              <div className="cal-nav">
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setDate((value) => shiftDay(value, -7))}
+                  aria-label="Previous week"
+                >
+                  <ChevronLeft size={15} strokeWidth={1.5} aria-hidden="true" />
+                </button>
+                <CalendarStrip
+                  date={date}
+                  logged={day?.daysWithWorkouts ?? []}
+                  onPick={setDate}
+                />
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setDate((value) => shiftDay(value, 7))}
+                  aria-label="Next week"
+                >
+                  <ChevronRight size={15} strokeWidth={1.5} aria-hidden="true" />
+                </button>
+              </div>
+
+              <dl className="day-stats">
+                <div>
+                  <dt>Exercises</dt>
+                  <dd>{day?.stats.exercises ?? 0}</dd>
+                </div>
+                <div>
+                  <dt>Working sets</dt>
+                  <dd>{day?.stats.workingSets ?? 0}</dd>
+                </div>
+                <div>
+                  <dt>Volume</dt>
+                  <dd>{volume(day?.stats.volumeKg ?? 0, 1)} kg</dd>
+                </div>
+                <div>
+                  <dt>PRs</dt>
+                  <dd className={day?.stats.prs ? 'accent' : undefined}>
+                    {day?.stats.prs ? (
+                      <>
+                        <Trophy size={13} strokeWidth={1.6} aria-hidden="true" />
+                        {day.stats.prs}
+                      </>
+                    ) : (
+                      0
+                    )}
+                  </dd>
+                </div>
+              </dl>
+
+              {!day && !error && <p className="muted small">Loading this day…</p>}
+
+              {day && !day.sessions.length && (
+                <div className="empty-card">
+                  <p className="muted">
+                    Nothing logged for {date}. Start a workout to add movements and sets.
+                  </p>
+                  <div className="actions">
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => void startSession()}
+                      disabled={busy}
+                    >
+                      <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+                      Start workout
+                    </button>
+                    <button type="button" className="btn ghost" onClick={() => setPicker(true)}>
+                      <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+                      Add exercise
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {day?.sessions.map((session) => (
+                <div className="wl-session" key={session.id}>
+                  <SessionHeader
+                    session={session}
+                    busy={busy}
+                    onSaveMeta={updateSessionMeta}
+                    onComplete={toggleCompleteSession}
+                    onSaveRoutine={openRoutine}
+                    onDeleteSession={removeSession}
+                  />
+                  {!session.exercises.length && !!routines.length && (
+                    <div className="routine-picks">
+                      <span className="eyebrow">Load a saved routine</span>
+                      <div className="chip-row">
+                        {routines.map((routine) => (
+                          <button
+                            key={routine.id}
+                            type="button"
+                            className={`chip-btn${routine.dayOfWeek === selectedWeekday ? ' on' : ''}`}
                             disabled={busy}
                             onClick={() => void startFromRoutine(routine.id)}
                           >
                             {routine.name} · {routine.exercises.length}
-                            {routine.dayOfWeek !== null &&
-                              ` · ${WEEKDAY_NAMES[routine.dayOfWeek]!.slice(0, 3)}`}
                           </button>
-                          <button
-                            type="button"
-                            className="chip-del"
-                            disabled={busy}
-                            onClick={() => void removeRoutine(routine)}
-                            aria-label={`Delete routine ${routine.name}`}
-                            title={`Delete ${routine.name}`}
-                          >
-                            <X size={12} strokeWidth={1.7} aria-hidden="true" />
-                          </button>
-                        </span>
-                      )
-                    })}
-                  </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {session.exercises.map((exercise) => (
+                    <ExerciseCard
+                      key={`${session.id}-${exercise.exerciseId}`}
+                      session={session}
+                      exercise={exercise}
+                      catalog={catalog ?? new Map()}
+                      onDay={setDay}
+                      onRest={startRest}
+                      onChart={() =>
+                        setChart({
+                          id: exercise.exerciseId,
+                          name:
+                            catalog?.get(exercise.exerciseId)?.name ??
+                            exercise.exerciseId.replace(/_/g, ' '),
+                        })
+                      }
+                    />
+                  ))}
+                  <button
+                    type="button"
+                    className="btn ghost wl-add"
+                    onClick={() => setPicker(true)}
+                  >
+                    <Plus size={15} strokeWidth={1.5} aria-hidden="true" />
+                    Add exercise
+                  </button>
                 </div>
-              )}
-            </div>
-          )}
-
-          {day?.sessions.map((session) => (
-            <div className="wl-session" key={session.id}>
-              <SessionHeader
-                session={session}
-                busy={busy}
-                onSaveMeta={updateSessionMeta}
-                onComplete={toggleCompleteSession}
-                onSaveRoutine={openRoutine}
-                onDeleteSession={removeSession}
-              />
-              {!session.exercises.length && !!routines.length && (
-                <div className="routine-picks">
-                  <span className="eyebrow">Load a saved routine</span>
-                  <div className="chip-row">
-                    {routines.map((routine) => (
-                      <button
-                        key={routine.id}
-                        type="button"
-                        className={`chip-btn${routine.dayOfWeek === selectedWeekday ? ' on' : ''}`}
-                        disabled={busy}
-                        onClick={() => void startFromRoutine(routine.id)}
-                      >
-                        {routine.name} · {routine.exercises.length}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {session.exercises.map((exercise) => (
-                <ExerciseCard
-                  key={`${session.id}-${exercise.exerciseId}`}
-                  session={session}
-                  exercise={exercise}
-                  catalog={catalog ?? new Map()}
-                  onDay={setDay}
-                  onRest={startRest}
-                  onChart={() =>
-                    setChart({
-                      id: exercise.exerciseId,
-                      name:
-                        catalog?.get(exercise.exerciseId)?.name ??
-                        exercise.exerciseId.replace(/_/g, ' '),
-                    })
-                  }
-                />
               ))}
+            </>
+          )}
+        </>
+      )}
+
+      {dayBuilderOpen && (
+        <div
+          className="picker-scrim"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Add a workout day"
+        >
+          <form className="picker chart-sheet routine-form" onSubmit={createPlannedDay}>
+            <header className="picker-head">
+              <div>
+                <span className="eyebrow">Weekly split</span>
+                <h2>Add a workout day</h2>
+              </div>
               <button
                 type="button"
-                className="btn ghost wl-add"
-                onClick={() => setPicker(true)}
+                className="btn ghost small"
+                onClick={() => setDayBuilderOpen(false)}
               >
-                <Plus size={15} strokeWidth={1.5} aria-hidden="true" />
-                Add exercise
+                <X size={14} strokeWidth={1.5} aria-hidden="true" />
+                Close
               </button>
-            </div>
-          ))}
-        </>
+            </header>
+
+            <label className="field">
+              <span>Day title</span>
+              <input
+                className="input"
+                maxLength={60}
+                placeholder="Leg and shoulders, Back tricep…"
+                value={dayBuilderName}
+                onChange={(event) => setDayBuilderName(event.target.value)}
+                autoFocus
+              />
+            </label>
+
+            <label className="field">
+              <span>Weekday</span>
+              <select
+                className="input"
+                value={dayBuilderWeekday}
+                onChange={(event) => setDayBuilderWeekday(event.target.value)}
+              >
+                {WEEKDAY_NAMES.map((name, idx) => (
+                  <option key={name} value={String(idx)}>
+                    {name}
+                  </option>
+                ))}
+                <option value="">Any day</option>
+              </select>
+            </label>
+
+            <label className="field">
+              <span>Pick exercises ({dayBuilderIds.length} selected)</span>
+              <input
+                className="input"
+                type="search"
+                placeholder="Search bench, squat, lateral raise…"
+                value={dayBuilderQuery}
+                onChange={(event) => setDayBuilderQuery(event.target.value)}
+              />
+            </label>
+
+            <ul className="picker-list jf-builder-list">
+              {builderResults.map((ex) => {
+                const picked = dayBuilderIds.includes(ex.id)
+                return (
+                  <li key={ex.id}>
+                    <button
+                      type="button"
+                      className={`picker-item${picked ? ' on' : ''}`}
+                      onClick={() =>
+                        setDayBuilderIds((cur) =>
+                          cur.includes(ex.id)
+                            ? cur.filter((id) => id !== ex.id)
+                            : [...cur, ex.id],
+                        )
+                      }
+                    >
+                      <ExerciseThumbnail
+                        name={ex.name}
+                        gifUrl={ex.gifUrl}
+                        muscle={ex.primaryMuscles[0]}
+                        size="sm"
+                      />
+                      <span className="picker-copy">
+                        <strong>{ex.name}</strong>
+                        <span className="muted small">
+                          {titleCase(ex.primaryMuscles[0] ?? 'full body')}
+                        </span>
+                      </span>
+                      <span className="picker-mark">{picked ? <Check size={15} /> : <Plus size={15} />}</span>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+
+            <button className="btn" disabled={busy}>
+              <Save size={15} strokeWidth={1.5} aria-hidden="true" />
+              {busy ? 'Saving…' : `Save day (${dayBuilderIds.length} exercises)`}
+            </button>
+          </form>
+        </div>
       )}
 
       {routineFor && (

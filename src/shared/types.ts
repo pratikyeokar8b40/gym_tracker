@@ -127,6 +127,9 @@ export type DietDay = {
   proteinPct: number
   bonus: boolean
   customFoods: CustomFood[]
+  waterMl?: number
+  waterTargetMl?: number
+  weekDaysLogged?: string[]
 }
 
 export type AdminDietRow = {

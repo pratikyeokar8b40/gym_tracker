@@ -122,6 +122,14 @@ export const dietSchema = [
     awarded_at INTEGER NOT NULL,
     PRIMARY KEY (member_id, day)
   )`,
+  `CREATE TABLE IF NOT EXISTS water_logs (
+    member_id TEXT NOT NULL,
+    day TEXT NOT NULL,
+    ml INTEGER NOT NULL DEFAULT 0,
+    target_ml INTEGER NOT NULL DEFAULT 2500,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (member_id, day)
+  )`,
   ...nutritionSchema,
 ]
 
@@ -494,17 +502,75 @@ async function hasBonus(db: D1Database, memberId: string, day: string) {
   return Boolean(row)
 }
 
+async function getWater(
+  db: D1Database,
+  memberId: string,
+  day: string,
+): Promise<{ ml: number; targetMl: number }> {
+  const row = await db
+    .prepare('SELECT ml, target_ml FROM water_logs WHERE member_id = ? AND day = ?')
+    .bind(memberId, day)
+    .first<{ ml: number; target_ml: number }>()
+    .catch(() => null)
+  return {
+    ml: Number(row?.ml ?? 0),
+    targetMl: Number(row?.target_ml ?? 2500),
+  }
+}
+
+export async function setWater(
+  db: D1Database,
+  memberId: string,
+  day: string,
+  ml: number,
+): Promise<{ ml: number; targetMl: number }> {
+  const cleanMl = Math.max(0, Math.min(10000, Math.round(ml)))
+  await db
+    .prepare(
+      `INSERT INTO water_logs (member_id, day, ml, target_ml, updated_at)
+       VALUES (?, ?, ?, 2500, ?)
+       ON CONFLICT(member_id, day) DO UPDATE SET ml = excluded.ml, updated_at = excluded.updated_at`,
+    )
+    .bind(memberId, day, cleanMl, Date.now())
+    .run()
+  return { ml: cleanMl, targetMl: 2500 }
+}
+
+function shiftIsoDay(day: string, delta: number): string {
+  const base = new Date(`${day}T00:00:00Z`)
+  base.setUTCDate(base.getUTCDate() + delta)
+  return base.toISOString().slice(0, 10)
+}
+
+async function weekLoggedDays(
+  db: D1Database,
+  memberId: string,
+  day: string,
+): Promise<string[]> {
+  const at = new Date(`${day}T00:00:00Z`)
+  const offset = (at.getUTCDay() + 6) % 7
+  const mon = shiftIsoDay(day, -offset)
+  const sun = shiftIsoDay(mon, 6)
+  const rows = await db
+    .prepare('SELECT DISTINCT day FROM diet_logs WHERE member_id = ? AND day BETWEEN ? AND ?')
+    .bind(memberId, mon, sun)
+    .all<{ day: string }>()
+  return rows.results.map((r) => String(r.day))
+}
+
 export async function dietDay(
   db: D1Database,
   memberId: string,
   day: string,
 ): Promise<DietDay> {
-  const [targets, plan, logs, bonus, custom] = await Promise.all([
+  const [targets, plan, logs, bonus, custom, water, weekDaysLogged] = await Promise.all([
     getTargets(db, memberId),
     latestPlan(db, memberId),
     dietLogs(db, memberId, day),
     hasBonus(db, memberId, day),
     customFoods(db, memberId),
+    getWater(db, memberId, day),
+    weekLoggedDays(db, memberId, day),
   ])
   const totals = sumLogs(logs)
   return {
@@ -518,6 +584,9 @@ export async function dietDay(
       : 0,
     bonus,
     customFoods: custom,
+    waterMl: water.ml,
+    waterTargetMl: water.targetMl,
+    weekDaysLogged,
   }
 }
 

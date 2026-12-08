@@ -1,16 +1,29 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
+  Activity,
+  BarChart2,
   Barcode,
+  Calendar,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Download,
+  Droplets,
+  Flame,
+  Info,
   LogIn,
+  Moon,
+  PieChart,
   Plus,
   Search,
-  SlidersHorizontal,
+  Settings,
+  Sun,
+  Sunrise,
+  Sunset,
   Trash2,
+  Utensils,
   X,
 } from 'lucide-react'
 import { GYM, GOALS, MEALS, PROTEIN_TARGET_RATIO } from '../../shared/config'
@@ -22,14 +35,14 @@ import type {
   Food,
   Meal,
 } from '../../shared/types'
-import { Link, api, send, useApp } from '../core'
+import { Link, api, navigate, send, useApp } from '../core'
 import { localDay, shiftDay } from '../logApi'
 
 const kcal = (value: number) => Math.round(value).toLocaleString('en-IN')
 const round1 = (value: number) => Math.round(value * 10) / 10
 
-const weekdayShort = (date: string) =>
-  new Date(`${date}T00:00:00`).toLocaleDateString('en-US', { weekday: 'short' })
+const weekdayLetter = (date: string) =>
+  new Date(`${date}T00:00:00`).toLocaleDateString('en-US', { weekday: 'short' }).slice(0, 1)
 
 type Selected = {
   kind: 'food' | 'custom'
@@ -44,13 +57,49 @@ type Selected = {
   fiber: number
 }
 
+const MEAL_ORDER: { id: Meal; label: string }[] = [
+  { id: 'breakfast', label: 'Breakfast' },
+  { id: 'lunch', label: 'Lunch' },
+  { id: 'dinner', label: 'Dinner' },
+  { id: 'pre_post', label: 'Pre / Post-Workout' },
+]
+
+function MealIcon({ meal }: { meal: Meal }) {
+  if (meal === 'breakfast')
+    return <Sunrise size={20} strokeWidth={1.8} className="fs-icon-breakfast" aria-hidden="true" />
+  if (meal === 'lunch')
+    return <Sun size={20} strokeWidth={1.8} className="fs-icon-lunch" aria-hidden="true" />
+  if (meal === 'dinner')
+    return <Sunset size={20} strokeWidth={1.8} className="fs-icon-dinner" aria-hidden="true" />
+  return <Moon size={20} strokeWidth={1.8} className="fs-icon-snack" aria-hidden="true" />
+}
+
+function CalorieWaffleGrid({ pct, over }: { pct: number; over: boolean }) {
+  const filled = Math.max(0, Math.min(100, Math.round(pct)))
+  return (
+    <div className="fs-waffle" aria-hidden="true">
+      {Array.from({ length: 100 }, (_, i) => {
+        const isOn = i < filled
+        return (
+          <span
+            key={i}
+            className={`fs-waffle-cell${isOn ? (over ? ' over' : ' on') : ''}`}
+          />
+        )
+      })}
+    </div>
+  )
+}
+
 function DiaryWeekStrip({
   date,
   today,
+  loggedDays,
   onPick,
 }: {
   date: string
   today: string
+  loggedDays: string[]
   onPick: (day: string) => void
 }) {
   const days = useMemo(() => {
@@ -60,22 +109,30 @@ function DiaryWeekStrip({
     return Array.from({ length: 7 }, (_, i) => shiftDay(monday, i))
   }, [date])
 
+  const loggedSet = new Set(loggedDays)
+
   return (
-    <div className="diary-week" role="group" aria-label="Diary week">
+    <div className="fs-week-circles" role="group" aria-label="Diary week">
       {days.map((day) => {
         const future = day > today
         const active = day === date
+        const pastOrLogged = day < today || loggedSet.has(day)
         return (
           <button
             key={day}
             type="button"
             disabled={future}
-            className={`diary-day${active ? ' on' : ''}${day === today ? ' today' : ''}`}
+            className="fs-circle-day"
             onClick={() => onPick(day)}
             aria-pressed={active}
+            aria-label={day}
           >
-            <span className="diary-dow">{weekdayShort(day)}</span>
-            <span className="diary-num">{Number(day.slice(8))}</span>
+            <span
+              className={`fs-circle${active ? ' active' : pastOrLogged ? ' past' : ''}${
+                loggedSet.has(day) && !active ? ' logged' : ''
+              }`}
+            />
+            <span className="fs-circle-lbl">{weekdayLetter(day)}</span>
           </button>
         )
       })}
@@ -94,7 +151,9 @@ export function DietPage() {
   const [finderOpen, setFinderOpen] = useState(false)
   const [finderTab, setFinderTab] = useState<'search' | 'saved' | 'barcode'>('search')
   const [targetsOpen, setTargetsOpen] = useState(false)
-  const [collapsedMeals, setCollapsedMeals] = useState<Record<string, boolean>>({})
+  const [calendarOpen, setCalendarOpen] = useState(false)
+  const [macroOpen, setMacroOpen] = useState(false)
+  const [expandedMeals, setExpandedMeals] = useState<Record<string, boolean>>({})
 
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<Food[]>([])
@@ -225,7 +284,7 @@ export function DietPage() {
         fat: Number(form.fat),
       })
       setTargetsOpen(false)
-      setFlash('Daily targets updated.')
+      setFlash('Daily targets saved.')
       await load(date)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save your targets.')
@@ -234,9 +293,9 @@ export function DietPage() {
     }
   }
 
-  function openMealFinder(targetMeal: Meal) {
+  function openMealFinder(targetMeal: Meal, tab: 'search' | 'saved' | 'barcode' = 'search') {
     setMeal(targetMeal)
-    setFinderTab('search')
+    setFinderTab(tab)
     setFinderOpen(true)
     setError('')
   }
@@ -270,17 +329,65 @@ export function DietPage() {
       setSelected(null)
       setQuery('')
       setFinderOpen(false)
-      setCollapsedMeals((prev) => ({ ...prev, [meal]: false }))
+      setExpandedMeals((prev) => ({ ...prev, [meal]: true }))
       setFlash(
         data.awarded
-          ? `Logged to ${MEALS.find((m) => m.id === meal)?.label ?? meal}. Protein goal hit — +10 pts.`
-          : `Added to ${MEALS.find((m) => m.id === meal)?.label ?? meal}.`,
+          ? `Logged. Protein target hit — +10 ranking points today.`
+          : `Added to ${MEAL_ORDER.find((m) => m.id === meal)?.label ?? meal}.`,
       )
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not log that food.')
     } finally {
       setBusy(false)
     }
+  }
+
+  async function updateWater(deltaMl: number) {
+    if (busy) return
+    const nextMl = Math.max(0, Math.min(10000, (day?.waterMl ?? 0) + deltaMl))
+    setBusy(true)
+    setError('')
+    try {
+      const data = await send<{ day: DietDay }>('/api/diet/water', 'PUT', {
+        date,
+        ml: nextMl,
+      })
+      setDay(data.day)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not update water intake.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function exportCsv() {
+    const rows = [
+      ['Date', 'Meal', 'Food', 'Quantity', 'Unit', 'Grams', 'Calories', 'Protein_g', 'Carbs_g', 'Fat_g', 'Fiber_g'],
+      ...(day?.logs ?? []).map((log) => [
+        log.day,
+        log.meal,
+        `"${log.name.replace(/"/g, '""')}"`,
+        String(log.quantity),
+        log.unit,
+        String(log.grams),
+        String(log.calories),
+        String(log.protein),
+        String(log.carbs),
+        String(log.fat),
+        String(log.fiber),
+      ]),
+    ]
+    const csv = rows.map((r) => r.join(',')).join('\n')
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `ironhouse-diary-${date}.csv`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
+    setFlash(`Exported ${day?.logs.length ?? 0} entries for ${date}.`)
   }
 
   async function lookupBarcode(event: FormEvent) {
@@ -430,7 +537,7 @@ export function DietPage() {
           <span className="eyebrow">Members</span>
           <h1>Food Diary &amp; Macros</h1>
           <p className="lede">
-            Sign in to track daily calories, meals, and macros against your goal.
+            Sign in to track daily calories, meals, hydration, and macros against your goal.
           </p>
         </header>
         <div className="actions">
@@ -482,11 +589,13 @@ export function DietPage() {
 
   const remainingKcal = Math.round(targets.calories - totals.calories)
   const overBudget = remainingKcal < 0
-  const calPct = targets.calories > 0 ? Math.min(100, (totals.calories / targets.calories) * 100) : 0
+  const calPct = targets.calories > 0 ? Math.round((totals.calories / targets.calories) * 100) : 0
+  const loggedDays = day?.weekDaysLogged ?? []
+  const waterMl = day?.waterMl ?? 0
+  const waterTargetMl = day?.waterTargetMl ?? 2500
 
-  // FatSecret-style proportional macro calorie split (C×4, P×4, F×9)
   const macroKcal = totals.protein * 4 + totals.carbs * 4 + totals.fat * 9
-  const splitSource =
+  const splitBase =
     macroKcal > 0
       ? { p: totals.protein * 4, c: totals.carbs * 4, f: totals.fat * 9, total: macroKcal }
       : {
@@ -496,17 +605,16 @@ export function DietPage() {
           total: Math.max(1, targets.protein * 4 + targets.carbs * 4 + targets.fat * 9),
         }
   const splitPct = {
-    protein: Math.round((splitSource.p / splitSource.total) * 100),
-    carbs: Math.round((splitSource.c / splitSource.total) * 100),
+    protein: Math.round((splitBase.p / splitBase.total) * 100),
+    carbs: Math.round((splitBase.c / splitBase.total) * 100),
     fat: Math.max(
       0,
       100 -
-        Math.round((splitSource.p / splitSource.total) * 100) -
-        Math.round((splitSource.c / splitSource.total) * 100),
+        Math.round((splitBase.p / splitBase.total) * 100) -
+        Math.round((splitBase.c / splitBase.total) * 100),
     ),
   }
 
-  // Live portion calculator preview for the selected food
   const parsedQty = Number(quantity)
   const previewGrams =
     selected && Number.isFinite(parsedQty) && parsedQty > 0
@@ -516,19 +624,56 @@ export function DietPage() {
       : 0
   const previewFactor = previewGrams / 100
 
+  const dayLabel =
+    date === today
+      ? 'Today'
+      : date === shiftDay(today, -1)
+        ? 'Yesterday'
+        : new Date(`${date}T00:00:00`).toLocaleDateString('en-US', {
+            weekday: 'short',
+            day: 'numeric',
+            month: 'short',
+          })
+
   return (
-    <main className="wrap section diet-page">
-      <header className="page-head split">
-        <div>
-          <span className="eyebrow">Food Diary · {date === today ? 'Today' : date}</span>
-          <h1>Nutrition</h1>
+    <main className="wrap section diet-page fs-diary-shell">
+      {/* FatSecret Top Diary Bar */}
+      <header className="fs-top-bar">
+        <div className="fs-top-title">
+          <h1>{dayLabel}</h1>
+          <span className={`tag ${proteinDone ? 'on' : ''}`}>
+            {day?.bonus ? '+10 pts earned' : `${day?.proteinPct ?? 0}% protein`}
+          </span>
         </div>
-        <div className="date-nav">
+        <div className="fs-top-actions">
+          <button
+            type="button"
+            className="fs-round-btn"
+            disabled={!canLogOnDate}
+            onClick={() => openMealFinder('breakfast', 'search')}
+            aria-label="Search food database"
+            title="Search food"
+          >
+            <Search size={18} strokeWidth={1.8} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className={`fs-round-btn${calendarOpen ? ' on' : ''}`}
+            onClick={() => setCalendarOpen((v) => !v)}
+            aria-label="Pick date"
+            title="Change date"
+          >
+            <Calendar size={18} strokeWidth={1.8} aria-hidden="true" />
+          </button>
+        </div>
+      </header>
+
+      {calendarOpen && (
+        <div className="fs-date-bar">
           <button
             type="button"
             className="btn ghost small"
             onClick={() => setDate((value) => shiftDay(value, -1))}
-            title="Previous day"
             aria-label="Previous day"
           >
             <ChevronLeft size={16} strokeWidth={1.5} aria-hidden="true" />
@@ -548,151 +693,57 @@ export function DietPage() {
             className="btn ghost small"
             onClick={() => setDate((value) => shiftDay(value, 1))}
             disabled={date >= today}
-            title="Next day"
             aria-label="Next day"
           >
             <ChevronRight size={16} strokeWidth={1.5} aria-hidden="true" />
           </button>
           {date !== today && (
-            <button
-              type="button"
-              className="btn ghost small"
-              onClick={() => setDate(today)}
-            >
+            <button type="button" className="btn ghost small" onClick={() => setDate(today)}>
               Today
             </button>
           )}
         </div>
-      </header>
+      )}
 
-      <DiaryWeekStrip date={date} today={today} onPick={setDate} />
+      {/* FatSecret 7 Circular Day Pills + Weekly Flame Streak */}
+      <DiaryWeekStrip date={date} today={today} loggedDays={loggedDays} onPick={setDate} />
+
+      <div className="fs-streak-strip">
+        <div className="fs-streak-left">
+          <span className="fs-flame-pill">
+            <strong>{loggedDays.length}</strong>
+            <Flame size={13} strokeWidth={1.8} aria-hidden="true" />
+          </span>
+          <span className="muted small">
+            {loggedDays.length >= 3
+              ? `${loggedDays.length} days logged this week`
+              : `Log food 3 days this week (${loggedDays.length}/3)`}
+          </span>
+        </div>
+        <button
+          type="button"
+          className="fs-explore-link"
+          onClick={() => setTargetsOpen((v) => !v)}
+          aria-expanded={targetsOpen}
+        >
+          <span>EXPLORE MEAL PLANS</span>
+          <ChevronDown
+            size={14}
+            strokeWidth={1.8}
+            className={targetsOpen ? 'rotated' : undefined}
+            aria-hidden="true"
+          />
+        </button>
+      </div>
 
       {error && <p className="error">{error}</p>}
       {flash && <p className="notice">{flash}</p>}
 
-      {/* FatSecret-style Calories Remaining & Macro Breakdown Diary Hero */}
-      <section className="fs-summary panel" aria-label="Daily calorie and macro summary">
-        <div className="fs-cal-block">
-          <div className="fs-cal-top">
-            <div>
-              <span className="eyebrow">
-                {overBudget ? 'Over calorie goal' : 'Calories remaining'}
-              </span>
-              <div className={`fs-cal-hero${overBudget ? ' over' : ''}`}>
-                <strong>{kcal(Math.abs(remainingKcal))}</strong>
-                <span>kcal</span>
-              </div>
-              <p className="muted small mono">
-                Goal {kcal(targets.calories)} − Food {kcal(totals.calories)}
-              </p>
-            </div>
-            <div className="fs-hero-actions">
-              <button
-                type="button"
-                className="btn small"
-                disabled={!canLogOnDate}
-                onClick={() => openMealFinder('breakfast')}
-              >
-                <Plus size={15} strokeWidth={1.7} aria-hidden="true" />
-                Add food
-              </button>
-              <button
-                type="button"
-                className="btn ghost small"
-                onClick={() => setTargetsOpen((open) => !open)}
-              >
-                <SlidersHorizontal size={14} strokeWidth={1.5} aria-hidden="true" />
-                Targets
-              </button>
-            </div>
-          </div>
-
-          <div className="fs-cal-bar" role="progressbar" aria-valuenow={Math.round(calPct)} aria-valuemin={0} aria-valuemax={100}>
-            <span
-              className={overBudget ? 'over' : undefined}
-              style={{ width: `${calPct}%` }}
-            />
-          </div>
-
-          <div className="fs-status-row">
-            <span className={`tag ${proteinDone ? 'on' : 'off'}`}>
-              {proteinDone ? 'protein goal met' : 'protein pending'} · {day?.proteinPct ?? 0}%
-            </span>
-            {day?.bonus ? (
-              <span className="tag on">+10 ranking points today</span>
-            ) : (
-              <span className="muted small">90% protein earns +10 pts</span>
-            )}
-            {day?.plan && (
-              <span className="muted small">· Plan: {day.plan.notes || day.plan.goal}</span>
-            )}
-          </div>
-        </div>
-
-        <div className="fs-macros-block">
-          <div className="fs-split-head">
-            <span className="eyebrow">
-              {macroKcal > 0 ? 'Macro breakdown (RDI)' : 'Target macro split'}
-            </span>
-            <span className="muted small mono">
-              C {splitPct.carbs}% · P {splitPct.protein}% · F {splitPct.fat}%
-            </span>
-          </div>
-          <div className="fs-split-bar" aria-hidden="true">
-            <span className="split-carbs" style={{ width: `${splitPct.carbs}%` }} />
-            <span className="split-protein" style={{ width: `${splitPct.protein}%` }} />
-            <span className="split-fat" style={{ width: `${splitPct.fat}%` }} />
-          </div>
-
-          <div className="fs-macro-rows">
-            {[
-              {
-                label: 'Protein',
-                tone: 'protein',
-                val: totals.protein,
-                target: targets.protein,
-              },
-              {
-                label: 'Carbs',
-                tone: 'carbs',
-                val: totals.carbs,
-                target: targets.carbs,
-              },
-              {
-                label: 'Fats',
-                tone: 'fat',
-                val: totals.fat,
-                target: targets.fat,
-              },
-            ].map((macro) => {
-              const pct = macro.target > 0 ? Math.min(100, (macro.val / macro.target) * 100) : 0
-              return (
-                <div className={`fs-macro-row ${macro.tone}`} key={macro.label}>
-                  <div className="fs-macro-labels">
-                    <span>{macro.label}</span>
-                    <span className="mono">
-                      <strong>{round1(macro.val)}</strong> / {macro.target} g
-                    </span>
-                  </div>
-                  <div className="fs-macro-track">
-                    <span style={{ width: `${pct}%` }} />
-                  </div>
-                </div>
-              )
-            })}
-            <div className="fs-fiber-line muted small mono">
-              <span>Fiber logged today</span>
-              <span>{round1(totals.fiber)} g</span>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Collapsible Daily Targets Drawer */}
+      {/* Collapsible Meal Plans & Daily Targets Drawer */}
       {targetsOpen && (
-        <section className="panel fs-targets-drawer" aria-label="Edit daily targets">
+        <section className="panel fs-targets-drawer" aria-label="Meal plans and daily targets">
           <div className="section-head tight">
-            <h2>Daily calorie &amp; macro targets</h2>
+            <h2>Meal plans &amp; calorie targets</h2>
             <button
               type="button"
               className="btn ghost small"
@@ -702,6 +753,13 @@ export function DietPage() {
               Close
             </button>
           </div>
+          {day?.plan && (
+            <p className="notice small">
+              Assigned plan from staff: <strong>{day.plan.goal.toUpperCase()}</strong> ({day.plan.calories} kcal ·{' '}
+              {day.plan.protein}P / {day.plan.carbs}C / {day.plan.fat}F)
+              {day.plan.notes ? ` — ${day.plan.notes}` : ''}
+            </p>
+          )}
           <div className="goal-chips" role="group" aria-label="Diet goal">
             {(Object.keys(GOALS) as (keyof typeof GOALS)[]).map((goal) => (
               <button
@@ -718,7 +776,7 @@ export function DietPage() {
                   })
                 }
               >
-                {GOALS[goal].label}
+                {GOALS[goal].label} ({GOALS[goal].calories} kcal)
               </button>
             ))}
           </div>
@@ -767,96 +825,275 @@ export function DietPage() {
         </section>
       )}
 
+      {/* FatSecret Top Calorie Summary Strip with 10x10 Waffle Grid */}
+      <section className="fs-summary-bar" aria-label="Calorie budget summary">
+        <CalorieWaffleGrid pct={calPct} over={overBudget} />
+        <div className="fs-summary-numbers">
+          <div className="fs-sum-line">
+            <span className="muted">
+              {overBudget ? 'Calories Over Goal' : 'Calories Remaining'}
+            </span>
+            <strong className={`mono${overBudget ? ' hot' : ''}`}>
+              {kcal(Math.abs(remainingKcal))}
+            </strong>
+          </div>
+          <div className="fs-sum-line">
+            <span className="muted">Calories Consumed</span>
+            <strong className="mono">{kcal(totals.calories)}</strong>
+          </div>
+          <div className="fs-sum-foot">
+            <span className="muted small">{calPct}% of Calorie Target</span>
+            <em className="mono small">{kcal(targets.calories)}</em>
+          </div>
+        </div>
+      </section>
+
       {!canLogOnDate && (
         <p className="notice small">
-          Viewing diary history for {date}. Meals can only be added for the last 7 days.
+          Viewing history for {date}. Meal entries can be added within the last 7 days.
         </p>
       )}
 
-      {/* FatSecret Meal Diary Cards */}
-      <div className="fs-diary-list">
-        {MEALS.map((item) => {
+      {/* FatSecret Stacked Meal Cards (Breakfast, Lunch, Dinner, Pre/Post) */}
+      <div className="fs-meals-stack">
+        {MEAL_ORDER.map((item) => {
           const logs = day?.logs.filter((log) => log.meal === item.id) ?? []
           const mealKcal = logs.reduce((sum, log) => sum + log.calories, 0)
           const mealProtein = logs.reduce((sum, log) => sum + log.protein, 0)
           const mealCarbs = logs.reduce((sum, log) => sum + log.carbs, 0)
           const mealFat = logs.reduce((sum, log) => sum + log.fat, 0)
-          const collapsed = Boolean(collapsedMeals[item.id])
+          const isOpen = expandedMeals[item.id] ?? logs.length > 0
 
           return (
-            <section className="panel fs-meal-card" key={item.id}>
-              <div className="fs-meal-head">
+            <section className="fs-meal-card" key={item.id}>
+              <div className="fs-meal-row">
                 <button
                   type="button"
-                  className="fs-meal-toggle"
-                  aria-expanded={!collapsed}
+                  className="fs-meal-tap"
                   onClick={() =>
-                    setCollapsedMeals((prev) => ({ ...prev, [item.id]: !collapsed }))
+                    setExpandedMeals((prev) => ({ ...prev, [item.id]: !isOpen }))
                   }
+                  aria-expanded={isOpen}
                 >
-                  <ChevronDown
-                    size={16}
-                    strokeWidth={1.7}
-                    className={collapsed ? 'rotated' : undefined}
-                    aria-hidden="true"
-                  />
-                  <div>
-                    <h2>{item.label}</h2>
-                    <span className="muted small mono">
-                      {logs.length > 0
-                        ? `${kcal(mealKcal)} kcal · P ${round1(mealProtein)}g · C ${round1(mealCarbs)}g · F ${round1(mealFat)}g`
-                        : 'No foods logged'}
-                    </span>
+                  <MealIcon meal={item.id} />
+                  <div className="fs-meal-info">
+                    <strong>{item.label}</strong>
+                    {logs.length > 0 && (
+                      <span className="muted small mono">
+                        {kcal(mealKcal)} kcal · P {round1(mealProtein)}g · C {round1(mealCarbs)}g · F{' '}
+                        {round1(mealFat)}g
+                      </span>
+                    )}
                   </div>
                 </button>
-                <div className="fs-meal-right">
-                  <strong className="mono fs-meal-kcal">{kcal(mealKcal)} kcal</strong>
-                  <button
-                    type="button"
-                    className="btn small fs-meal-add"
-                    disabled={!canLogOnDate}
-                    onClick={() => openMealFinder(item.id)}
-                  >
-                    <Plus size={14} strokeWidth={1.8} aria-hidden="true" />
-                    Add
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  className="fs-plus-btn"
+                  disabled={!canLogOnDate}
+                  onClick={() => openMealFinder(item.id, 'search')}
+                  aria-label={`Add food to ${item.label}`}
+                  title={`Add to ${item.label}`}
+                >
+                  <Plus size={20} strokeWidth={2.5} aria-hidden="true" />
+                </button>
               </div>
 
-              {!collapsed &&
-                (logs.length > 0 ? (
-                  <ul className="diet-log">
-                    {logs.map((log) => (
-                      <li key={log.id}>
-                        <div>
-                          <strong>{log.name}</strong>
-                          <span className="muted small mono">
-                            {log.quantity} {log.unit === 'g' ? 'g' : log.unit} ({log.grams} g) ·{' '}
-                            {kcal(log.calories)} kcal · P {log.protein}g / C {log.carbs}g / F{' '}
-                            {log.fat}g
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          className="btn ghost small danger"
-                          aria-label={`Remove ${log.name}`}
-                          disabled={busy}
-                          onClick={() => void removeLog(log)}
-                        >
-                          <Trash2 size={14} strokeWidth={1.5} aria-hidden="true" />
-                          Remove
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <div className="fs-meal-empty">
-                    <span className="muted small">Tap + Add to log food to {item.label}.</span>
-                  </div>
-                ))}
+              {isOpen && logs.length > 0 && (
+                <ul className="diet-log fs-meal-logs">
+                  {logs.map((log) => (
+                    <li key={log.id}>
+                      <div>
+                        <strong>{log.name}</strong>
+                        <span className="muted small mono">
+                          {log.quantity} {log.unit === 'g' ? 'g' : log.unit} ({log.grams} g) ·{' '}
+                          {kcal(log.calories)} kcal · P {log.protein}g / C {log.carbs}g / F{' '}
+                          {log.fat}g
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn ghost small danger"
+                        aria-label={`Remove ${log.name}`}
+                        disabled={busy}
+                        onClick={() => void removeLog(log)}
+                      >
+                        <Trash2 size={14} strokeWidth={1.5} aria-hidden="true" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </section>
           )
         })}
+      </div>
+
+      {/* FatSecret Action Cards: Custom Meals, Water Tracker, Add Exercise */}
+      <div className="fs-extras-stack">
+        <button
+          type="button"
+          className="fs-extra-card"
+          onClick={() => openMealFinder('breakfast', 'saved')}
+        >
+          <span className="fs-extra-icon custom">
+            <Utensils size={20} strokeWidth={1.8} aria-hidden="true" />
+          </span>
+          <div className="fs-extra-copy">
+            <div className="fs-extra-title">
+              <strong>Custom Meals</strong>
+              <span className="badge mono">{day?.customFoods.length ?? 0}</span>
+            </div>
+            <span className="muted small">Create dishes or pick saved meals</span>
+          </div>
+          <ChevronRight size={16} strokeWidth={1.6} className="muted" aria-hidden="true" />
+        </button>
+
+        <section className="fs-extra-card fs-water-card" aria-label="Water tracker">
+          <span className="fs-extra-icon water">
+            <Droplets size={20} strokeWidth={1.8} aria-hidden="true" />
+          </span>
+          <div className="fs-extra-copy">
+            <div className="fs-extra-title">
+              <strong>Water Tracker</strong>
+              <span className="mono small">
+                {waterMl} / {waterTargetMl} ml
+              </span>
+            </div>
+            <div className="fs-macro-track">
+              <span
+                className="water-fill"
+                style={{ width: `${Math.min(100, Math.round((waterMl / waterTargetMl) * 100))}%` }}
+              />
+            </div>
+          </div>
+          <div className="fs-water-btns">
+            <button
+              type="button"
+              className="btn ghost small"
+              disabled={busy || waterMl <= 0}
+              onClick={() => void updateWater(-250)}
+              aria-label="Subtract 250 ml water"
+            >
+              −250
+            </button>
+            <button
+              type="button"
+              className="btn small"
+              disabled={busy}
+              onClick={() => void updateWater(250)}
+              aria-label="Add 250 ml water"
+            >
+              +250 ml
+            </button>
+          </div>
+        </section>
+
+        <button
+          type="button"
+          className="fs-extra-card"
+          onClick={() => navigate('/me')}
+        >
+          <span className="fs-extra-icon exercise">
+            <Activity size={20} strokeWidth={1.8} aria-hidden="true" />
+          </span>
+          <div className="fs-extra-copy">
+            <strong>Add Exercise / Workout</strong>
+            <span className="muted small">Open Jefit workout log &amp; sets</span>
+          </div>
+          <ChevronRight size={16} strokeWidth={1.6} className="muted" aria-hidden="true" />
+        </button>
+      </div>
+
+      {/* Macro Breakdown Sheet (inline when toggled or open) */}
+      {macroOpen && (
+        <section className="panel fs-macros-drawer" aria-label="Macro breakdown">
+          <div className="fs-split-head">
+            <div>
+              <span className="eyebrow">
+                {macroKcal > 0 ? 'Macro breakdown (RDI)' : 'Target macro split'}
+              </span>
+              <h2>Nutrition facts today</h2>
+            </div>
+            <span className="muted small mono">
+              C {splitPct.carbs}% · P {splitPct.protein}% · F {splitPct.fat}%
+            </span>
+          </div>
+          <div className="fs-split-bar" aria-hidden="true">
+            <span className="split-carbs" style={{ width: `${splitPct.carbs}%` }} />
+            <span className="split-protein" style={{ width: `${splitPct.protein}%` }} />
+            <span className="split-fat" style={{ width: `${splitPct.fat}%` }} />
+          </div>
+          <div className="fs-macro-rows">
+            {[
+              { label: 'Protein', tone: 'protein', val: totals.protein, target: targets.protein },
+              { label: 'Carbs', tone: 'carbs', val: totals.carbs, target: targets.carbs },
+              { label: 'Fats', tone: 'fat', val: totals.fat, target: targets.fat },
+            ].map((macro) => {
+              const pct = macro.target > 0 ? Math.min(100, (macro.val / macro.target) * 100) : 0
+              return (
+                <div className={`fs-macro-row ${macro.tone}`} key={macro.label}>
+                  <div className="fs-macro-labels">
+                    <span>{macro.label}</span>
+                    <span className="mono">
+                      <strong>{round1(macro.val)}</strong> / {macro.target} g
+                    </span>
+                  </div>
+                  <div className="fs-macro-track">
+                    <span style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+              )
+            })}
+            <div className="fs-fiber-line muted small mono">
+              <span>Dietary Fiber</span>
+              <span>{round1(totals.fiber)} g</span>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* FatSecret Bottom Quick Actions Grid (Today, Macros, Meal Plans, Export, Options) */}
+      <div className="fs-quick-grid" role="group" aria-label="Diary tools">
+        <button
+          type="button"
+          className="fs-quick-item"
+          onClick={() => setDate(today)}
+        >
+          <BarChart2 size={20} strokeWidth={1.8} aria-hidden="true" />
+          <span>Today</span>
+        </button>
+        <button
+          type="button"
+          className={`fs-quick-item${macroOpen ? ' active' : ''}`}
+          onClick={() => setMacroOpen((v) => !v)}
+        >
+          <PieChart size={20} strokeWidth={1.8} aria-hidden="true" />
+          <span>Macros</span>
+        </button>
+        <button
+          type="button"
+          className={`fs-quick-item${targetsOpen ? ' active' : ''}`}
+          onClick={() => setTargetsOpen((v) => !v)}
+        >
+          <Info size={20} strokeWidth={1.8} aria-hidden="true" />
+          <span>Meal Plans</span>
+        </button>
+        <button
+          type="button"
+          className="fs-quick-item"
+          onClick={exportCsv}
+        >
+          <Download size={20} strokeWidth={1.8} aria-hidden="true" />
+          <span>Export</span>
+        </button>
+        <button
+          type="button"
+          className="fs-quick-item"
+          onClick={() => openMealFinder('breakfast', 'barcode')}
+        >
+          <Settings size={20} strokeWidth={1.8} aria-hidden="true" />
+          <span>Barcode</span>
+        </button>
       </div>
 
       {/* FatSecret Food Finder Sheet (Search + Saved/Custom + Barcode + Live Serving Calc) */}
@@ -870,8 +1107,8 @@ export function DietPage() {
           <div className="picker diet-finder">
             <header className="picker-head">
               <div>
-                <span className="eyebrow">FatSecret Food Finder</span>
-                <h2>Add to {MEALS.find((m) => m.id === meal)?.label ?? meal}</h2>
+                <span className="eyebrow">Food Finder</span>
+                <h2>Add to {MEAL_ORDER.find((m) => m.id === meal)?.label ?? meal}</h2>
               </div>
               <button
                 type="button"
@@ -884,7 +1121,7 @@ export function DietPage() {
             </header>
 
             <div className="chip-row" role="group" aria-label="Target meal slot">
-              {MEALS.map((m) => (
+              {MEAL_ORDER.map((m) => (
                 <button
                   key={m.id}
                   type="button"
@@ -1242,7 +1479,7 @@ export function DietPage() {
               </div>
             )}
 
-            {/* Live FatSecret Serving Macro Calculator */}
+            {/* Live Serving Macro Calculator */}
             {selected && (
               <div className="add-food">
                 <div className="fs-serving-head">
@@ -1288,7 +1525,7 @@ export function DietPage() {
                     disabled={busy || !canLogOnDate}
                   >
                     <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
-                    Add to {MEALS.find((m) => m.id === meal)?.label ?? meal}
+                    Add to {MEAL_ORDER.find((m) => m.id === meal)?.label ?? meal}
                   </button>
                 </div>
               </div>

@@ -39,6 +39,7 @@ import {
   saveTargets,
   searchD1Foods,
   searchFoods,
+  setWater,
   syncProteinBonusAfterDelete,
   today,
 } from './diet'
@@ -749,6 +750,27 @@ export function createApp(authenticate: Authenticate = currentUser) {
   app.delete('/api/diet/custom-foods/:id', deleteCustomFoodRoute)
   app.delete('/api/nutrition/foods/custom/:id', deleteCustomFoodRoute)
 
+  const waterRoute = async (c: Ctx) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return bad(c, 'Send date and ml.')
+    const raw = body as Record<string, unknown>
+    const day = isDay(raw.date) ? raw.date : today()
+    const ml = Number(raw.ml)
+    if (!Number.isFinite(ml) || ml < 0 || ml > 10000)
+      return bad(c, 'Water intake must be between 0 and 10000 ml.')
+    const water = await setWater(base.db, base.member.id, day, ml)
+    return c.json({
+      waterMl: water.ml,
+      waterTargetMl: water.targetMl,
+      day: await dietDay(base.db, base.member.id, day),
+    })
+  }
+  app.put('/api/diet/water', waterRoute)
+  app.put('/api/nutrition/water', waterRoute)
+
   /* ---------- Day-wise workout log ---------- */
 
   const logDay = (c: Ctx) => {
@@ -1265,6 +1287,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
       base.db.prepare('DELETE FROM diet_targets WHERE member_id = ?').bind(id),
       base.db.prepare('DELETE FROM diet_plans WHERE member_id = ?').bind(id),
       base.db.prepare('DELETE FROM diet_bonus WHERE member_id = ?').bind(id),
+      base.db.prepare('DELETE FROM water_logs WHERE member_id = ?').bind(id),
     ]
     if (target.user_sub) {
       deletes.push(
