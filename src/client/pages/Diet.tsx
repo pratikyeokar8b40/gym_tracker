@@ -24,8 +24,8 @@ import {
   Pencil,
   PieChart,
   Plus,
+  ScanBarcode,
   Search,
-  Settings,
   Sun,
   Sunrise,
   Sunset,
@@ -43,6 +43,7 @@ import type {
   FoodPortion,
   Meal,
 } from '../../shared/types'
+import { BarcodeScanner } from '../components/BarcodeScanner'
 import { Link, api, navigate, readCached, send, useApp, writeCached } from '../core'
 import { localDay, shiftDay } from '../logApi'
 
@@ -179,6 +180,20 @@ export function DietPage() {
   const [external, setExternal] = useState<Food[]>([])
   const [barcode, setBarcode] = useState('')
   const [barcodeMatch, setBarcodeMatch] = useState<Food | null>(null)
+  const [barcodeNotFound, setBarcodeNotFound] = useState<string | null>(null)
+  const [barcodeAutoScan, setBarcodeAutoScan] = useState(false)
+  const [barcodeDraft, setBarcodeDraft] = useState({
+    name: '',
+    brand: '',
+    servingUnit: 'serving',
+    servingGrams: '100',
+    basis: 'perServing' as 'perServing' | 'per100',
+    calories: '',
+    protein: '',
+    carbs: '',
+    fat: '',
+    fiber: '',
+  })
   const [selected, setSelected] = useState<Selected | null>(null)
   const [meal, setMeal] = useState<Meal>('breakfast')
   const [quantity, setQuantity] = useState('100')
@@ -357,6 +372,9 @@ export function DietPage() {
   async function openMealFinder(targetMeal: Meal, tab: 'search' | 'saved' | 'barcode' = 'search') {
     setMeal(targetMeal)
     setFinderTab(tab)
+    setBarcodeAutoScan(tab === 'barcode')
+    setBarcodeNotFound(null)
+    setBarcodeMatch(null)
     setSelected(null)
     setFinderOpen(true)
     setError('')
@@ -540,23 +558,103 @@ export function DietPage() {
     setFlash(`Exported ${day?.logs.length ?? 0} entries for ${date}.`)
   }
 
+  function selectBarcodeFood(food: Food) {
+    setBarcodeMatch(food)
+    setBarcodeNotFound(null)
+    setBarcode('')
+    pick({
+      kind: 'food',
+      id: food.id,
+      name: food.name,
+      brand: food.brand || food.localName || 'Packaged food',
+      unit: food.servingUnit || 'g',
+      grams: food.servingGrams || 100,
+      calories: food.calories,
+      protein: food.protein,
+      carbs: food.carbs,
+      fat: food.fat,
+      fiber: food.fiber,
+      portions: food.portions,
+    })
+  }
+
+  const resolveBarcode = useCallback(
+    async (rawCode: string) => {
+      const clean = rawCode.replace(/\D/g, '')
+      setBarcode(clean)
+      if (clean.length < 6 || clean.length > 14) {
+        setError('Enter a 6 to 14 digit barcode.')
+        return
+      }
+      if (busy) return
+      setBusy(true)
+      setError('')
+      setFlash('')
+      setBarcodeMatch(null)
+      setBarcodeNotFound(null)
+      try {
+        const data = await api<{ food: Food }>(`/api/nutrition/barcode/${encodeURIComponent(clean)}`)
+        selectBarcodeFood(data.food)
+      } catch {
+        setBarcodeNotFound(clean)
+      } finally {
+        setBusy(false)
+      }
+    },
+    [busy],
+  )
+
   async function lookupBarcode(event: FormEvent) {
     event.preventDefault()
-    const clean = barcode.replace(/\D/g, '')
-    if (clean.length < 6 || clean.length > 14) {
-      setError('Enter a 6 to 14 digit barcode.')
+    await resolveBarcode(barcode)
+  }
+
+  async function saveMissingBarcodeProduct(event: FormEvent) {
+    event.preventDefault()
+    if (!barcodeNotFound || busy) return
+    const servingGrams = Number(barcodeDraft.servingGrams)
+    const calories = Number(barcodeDraft.calories || 0)
+    const protein = Number(barcodeDraft.protein || 0)
+    const carbs = Number(barcodeDraft.carbs || 0)
+    const fat = Number(barcodeDraft.fat || 0)
+    const fiber = Number(barcodeDraft.fiber || 0)
+    if (!barcodeDraft.name.trim() || !Number.isFinite(servingGrams) || servingGrams <= 0) {
+      setError('Enter product name and serving size.')
       return
     }
-    if (busy) return
     setBusy(true)
     setError('')
     setFlash('')
-    setBarcodeMatch(null)
     try {
-      const data = await api<{ food: Food }>(`/api/nutrition/barcode/${encodeURIComponent(clean)}`)
-      setBarcodeMatch(data.food)
+      const data = await send<{ food: Food }>('/api/nutrition/barcode', 'POST', {
+        code: barcodeNotFound,
+        name: barcodeDraft.name.trim(),
+        brand: barcodeDraft.brand.trim(),
+        servingUnit: barcodeDraft.servingUnit,
+        servingGrams,
+        basis: barcodeDraft.basis,
+        calories,
+        protein,
+        carbs,
+        fat,
+        fiber,
+      })
+      setBarcodeDraft({
+        name: '',
+        brand: '',
+        servingUnit: 'serving',
+        servingGrams: '100',
+        basis: 'perServing',
+        calories: '',
+        protein: '',
+        carbs: '',
+        fat: '',
+        fiber: '',
+      })
+      selectBarcodeFood(data.food)
+      setFlash(`${data.food.name} saved for barcode ${barcodeNotFound}. Pick quantity and tap SAVE.`)
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Barcode lookup failed.')
+      setError(e instanceof Error ? e.message : 'Could not save barcode product.')
     } finally {
       setBusy(false)
     }
@@ -1363,7 +1461,7 @@ export function DietPage() {
           className="fs-quick-item"
           onClick={() => openMealFinder('breakfast', 'barcode')}
         >
-          <Settings size={20} strokeWidth={1.8} aria-hidden="true" />
+          <ScanBarcode size={20} strokeWidth={1.8} aria-hidden="true" />
           <span>Barcode</span>
         </button>
       </div>
@@ -1735,6 +1833,18 @@ export function DietPage() {
                       </label>
                       <button
                         type="button"
+                        className="fs-scan-icon-btn"
+                        onClick={() => {
+                          setBarcodeAutoScan(true)
+                          setFinderTab('barcode')
+                        }}
+                        title="Scan product barcode with camera"
+                        aria-label="Scan barcode"
+                      >
+                        <ScanBarcode size={17} strokeWidth={1.9} aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
                         className="fs-search-add-btn"
                         disabled={fetchingWeb || busy}
                         onClick={() => void searchGlobal()}
@@ -1758,7 +1868,10 @@ export function DietPage() {
                     role="tab"
                     aria-selected={finderTab === 'search'}
                     className={finderTab === 'search' ? 'on' : undefined}
-                    onClick={() => setFinderTab('search')}
+                    onClick={() => {
+                      setBarcodeAutoScan(false)
+                      setFinderTab('search')
+                    }}
                   >
                     Food Search
                   </button>
@@ -1767,7 +1880,10 @@ export function DietPage() {
                     role="tab"
                     aria-selected={finderTab === 'saved'}
                     className={finderTab === 'saved' ? 'on' : undefined}
-                    onClick={() => setFinderTab('saved')}
+                    onClick={() => {
+                      setBarcodeAutoScan(false)
+                      setFinderTab('saved')
+                    }}
                   >
                     Saved ({day?.customFoods.length ?? 0})
                   </button>
@@ -1776,7 +1892,10 @@ export function DietPage() {
                     role="tab"
                     aria-selected={finderTab === 'barcode'}
                     className={finderTab === 'barcode' ? 'on' : undefined}
-                    onClick={() => setFinderTab('barcode')}
+                    onClick={() => {
+                      setBarcodeAutoScan(true)
+                      setFinderTab('barcode')
+                    }}
                   >
                     Barcode
                   </button>
@@ -2117,9 +2236,13 @@ export function DietPage() {
 
                 {finderTab === 'barcode' && (
                   <div className="fs-finder-pane">
+                    <BarcodeScanner
+                      autoStart={barcodeAutoScan}
+                      onDetected={(code) => void resolveBarcode(code)}
+                    />
                     <form className="barcode-row" onSubmit={lookupBarcode}>
                       <label className="field">
-                        <span>Barcode lookup (EAN / UPC)</span>
+                        <span>Or type barcode digits (EAN / UPC)</span>
                         <input
                           className="input"
                           inputMode="numeric"
@@ -2134,6 +2257,143 @@ export function DietPage() {
                         Lookup
                       </button>
                     </form>
+                    {barcodeNotFound && (
+                      <form className="barcode-add-form" onSubmit={saveMissingBarcodeProduct}>
+                        <div className="barcode-add-head">
+                          <strong>Product not found for {barcodeNotFound}</strong>
+                          <span className="muted small">Add it once so anyone can scan &amp; set quantity</span>
+                        </div>
+                        <div className="custom-grid">
+                          <label className="field">
+                            <span>Product name</span>
+                            <input
+                              className="input"
+                              placeholder="e.g. Amul Protein Lassi"
+                              required
+                              maxLength={90}
+                              value={barcodeDraft.name}
+                              onChange={(event) => setBarcodeDraft({ ...barcodeDraft, name: event.target.value })}
+                            />
+                          </label>
+                          <label className="field">
+                            <span>Brand (optional)</span>
+                            <input
+                              className="input"
+                              placeholder="e.g. Amul"
+                              maxLength={60}
+                              value={barcodeDraft.brand}
+                              onChange={(event) => setBarcodeDraft({ ...barcodeDraft, brand: event.target.value })}
+                            />
+                          </label>
+                          <label className="field">
+                            <span>Serving size ({barcodeDraft.servingUnit === 'ml' ? 'ml' : 'g'})</span>
+                            <input
+                              className="input"
+                              type="number"
+                              step="any"
+                              min="1"
+                              max="2000"
+                              required
+                              value={barcodeDraft.servingGrams}
+                              onChange={(event) => setBarcodeDraft({ ...barcodeDraft, servingGrams: event.target.value })}
+                            />
+                          </label>
+                          <label className="field">
+                            <span>Serving unit</span>
+                            <select
+                              className="input"
+                              value={barcodeDraft.servingUnit}
+                              onChange={(event) => setBarcodeDraft({ ...barcodeDraft, servingUnit: event.target.value })}
+                            >
+                              <option value="serving">serving</option>
+                              <option value="pack">pack</option>
+                              <option value="piece">piece</option>
+                              <option value="scoop">scoop</option>
+                              <option value="g">g</option>
+                              <option value="ml">ml</option>
+                            </select>
+                          </label>
+                        </div>
+                        <div className="fs-qty-chips" style={{ marginTop: 8 }}>
+                          <button
+                            type="button"
+                            className={barcodeDraft.basis === 'perServing' ? 'chip-btn on' : 'chip-btn'}
+                            onClick={() => setBarcodeDraft({ ...barcodeDraft, basis: 'perServing' })}
+                          >
+                            Label values: Per 1 serving
+                          </button>
+                          <button
+                            type="button"
+                            className={barcodeDraft.basis === 'per100' ? 'chip-btn on' : 'chip-btn'}
+                            onClick={() => setBarcodeDraft({ ...barcodeDraft, basis: 'per100' })}
+                          >
+                            Per 100 {barcodeDraft.servingUnit === 'ml' ? 'ml' : 'g'}
+                          </button>
+                        </div>
+                        <div className="custom-grid" style={{ marginTop: 8 }}>
+                          <label className="field">
+                            <span>Calories</span>
+                            <input
+                              className="input"
+                              type="number"
+                              step="any"
+                              min="0"
+                              max="5000"
+                              required
+                              placeholder="150"
+                              value={barcodeDraft.calories}
+                              onChange={(event) => setBarcodeDraft({ ...barcodeDraft, calories: event.target.value })}
+                            />
+                          </label>
+                          <label className="field">
+                            <span>Protein (g)</span>
+                            <input
+                              className="input"
+                              type="number"
+                              step="any"
+                              min="0"
+                              max="500"
+                              required
+                              placeholder="15"
+                              value={barcodeDraft.protein}
+                              onChange={(event) => setBarcodeDraft({ ...barcodeDraft, protein: event.target.value })}
+                            />
+                          </label>
+                          <label className="field">
+                            <span>Carbs (g)</span>
+                            <input
+                              className="input"
+                              type="number"
+                              step="any"
+                              min="0"
+                              max="500"
+                              required
+                              placeholder="10"
+                              value={barcodeDraft.carbs}
+                              onChange={(event) => setBarcodeDraft({ ...barcodeDraft, carbs: event.target.value })}
+                            />
+                          </label>
+                          <label className="field">
+                            <span>Fat (g)</span>
+                            <input
+                              className="input"
+                              type="number"
+                              step="any"
+                              min="0"
+                              max="500"
+                              required
+                              placeholder="4"
+                              value={barcodeDraft.fat}
+                              onChange={(event) => setBarcodeDraft({ ...barcodeDraft, fat: event.target.value })}
+                            />
+                          </label>
+                        </div>
+                        <button type="submit" className="btn fs-save-btn" disabled={busy}>
+                          <Check size={16} strokeWidth={1.8} aria-hidden="true" />
+                          Save Product &amp; Set Quantity
+                        </button>
+                      </form>
+                    )}
                     {barcodeMatch && (
                       <ul className="food-results">
                         <li>
@@ -2141,7 +2401,7 @@ export function DietPage() {
                             type="button"
                             className="fs-result-pick"
                             disabled={busy}
-                            onClick={() => void importExternal(barcodeMatch)}
+                            onClick={() => selectBarcodeFood(barcodeMatch)}
                           >
                             <div>
                               <strong>
@@ -2149,7 +2409,7 @@ export function DietPage() {
                                 {barcodeMatch.localName ? ` · ${barcodeMatch.localName}` : ''}
                               </strong>
                               <span className="fs-result-sub">
-                                100 g · {kcal(barcodeMatch.calories)} kcal · Tap to import
+                                {barcodeMatch.servingGrams || 100} {barcodeMatch.servingUnit === 'ml' ? 'ml' : 'g'} · {kcal(barcodeMatch.calories)} kcal / 100 · Set quantity
                               </span>
                             </div>
                             <ChevronRight size={18} strokeWidth={1.7} className="muted" />

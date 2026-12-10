@@ -20,6 +20,7 @@
     "@capacitor/core": "^9.0.0",
     "@freebuff/auth": "0.1.0",
     "@supabase/supabase-js": "^2.120.0",
+    "@zxing/browser": "^0.2.1",
     "hono": "^4.13.0",
     "lucide-react": "^1.87.0",
     "react": "^19.2.0",

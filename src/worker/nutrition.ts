@@ -100,7 +100,7 @@ export const toFood = (product: NutritionProduct): Food => ({
   name: product.name,
   localName: product.brand,
   brand: product.brand,
-  aliases: '',
+  aliases: product.code ? `barcode:${product.code}` : '',
   category: 'packaged',
   servingUnit: 'g',
   servingGrams: product.servingGrams || 100,
@@ -271,21 +271,46 @@ export async function upsertFoodsToD1(db: D1Database, foods: Food[]): Promise<nu
         .bind(...values),
     )
   }
-  const portionRows = valid.map((food) => {
+  const portionRows: D1PreparedStatement[] = []
+  for (const food of valid) {
     const grams = food.servingGrams || 100
-    const label =
-      food.servingUnit === 'ml'
-        ? `${grams} ml`
-        : food.servingUnit === 'g'
-          ? '100 g'
+    const metricUnit = food.servingUnit === 'ml' ? 'ml' : 'g'
+    if (grams !== 100) {
+      const servingLabel =
+        food.servingUnit === 'g' || food.servingUnit === 'ml'
+          ? `1 serving (${grams} ${metricUnit})`
           : `1 ${food.servingUnit} (${grams} g)`
-    return db
-      .prepare(
-        `INSERT OR IGNORE INTO food_portions (id, food_id, label, gram_weight, is_default)
-         VALUES (?, ?, ?, ?, 1)`,
+      portionRows.push(
+        db
+          .prepare(
+            `INSERT OR IGNORE INTO food_portions (id, food_id, label, gram_weight, is_default)
+             VALUES (?, ?, ?, ?, 1)`,
+          )
+          .bind(`${food.id}:p0`, food.id, servingLabel, grams),
+        db
+          .prepare(
+            `INSERT OR IGNORE INTO food_portions (id, food_id, label, gram_weight, is_default)
+             VALUES (?, ?, ?, 100, 0)`,
+          )
+          .bind(`${food.id}:p100`, food.id, `100 ${metricUnit}`),
       )
-      .bind(`${food.id}:default`, food.id, label, food.servingUnit === 'g' ? 100 : grams)
-  })
+    } else {
+      const label =
+        food.servingUnit === 'ml'
+          ? '100 ml'
+          : food.servingUnit === 'g'
+            ? '100 g'
+            : `1 ${food.servingUnit} (${grams} g)`
+      portionRows.push(
+        db
+          .prepare(
+            `INSERT OR IGNORE INTO food_portions (id, food_id, label, gram_weight, is_default)
+             VALUES (?, ?, ?, ?, 1)`,
+          )
+          .bind(`${food.id}:default`, food.id, label, food.servingUnit === 'g' || food.servingUnit === 'ml' ? 100 : grams),
+      )
+    }
+  }
   await db.batch([...statements, ...portionRows])
   return insertedCount
 }
@@ -338,28 +363,90 @@ export async function searchUsda(
   return { foods, cached: false, added }
 }
 
+export async function findFoodByBarcodeInD1(
+  db: D1Database,
+  code: string,
+): Promise<Food | null> {
+  const clean = code.replace(/\D/g, '')
+  if (clean.length < 6 || clean.length > 14) return null
+  const row = await db
+    .prepare(
+      `SELECT id, name, local_name, brand, aliases, category, serving_unit, serving_grams,
+              calories, protein_g, carbs_g, fat_g, fiber_g, source
+       FROM foods
+       WHERE id IN (?, ?) OR LOWER(aliases) LIKE ?
+       ORDER BY CASE WHEN id = ? THEN 0 WHEN id = ? THEN 1 ELSE 2 END
+       LIMIT 1`,
+    )
+    .bind(`off:${clean}`, `bc:${clean}`, `%barcode:${clean}%`, `off:${clean}`, `bc:${clean}`)
+    .first<Record<string, unknown>>()
+    .catch(() => null)
+  if (!row) return null
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    localName: String(row.local_name ?? ''),
+    brand: String(row.brand ?? ''),
+    aliases: String(row.aliases ?? ''),
+    category: String(row.category ?? 'packaged'),
+    servingUnit: String(row.serving_unit ?? 'g'),
+    servingGrams: Number(row.serving_grams ?? 100),
+    calories: Number(row.calories ?? 0),
+    protein: Number(row.protein_g ?? 0),
+    carbs: Number(row.carbs_g ?? 0),
+    fat: Number(row.fat_g ?? 0),
+    fiber: Number(row.fiber_g ?? 0),
+    source: String(row.source ?? 'd1'),
+  }
+}
+
 /**
- * One barcode, cached by number. A successful lookup is remembered for a week,
- * then refreshed lazily on the next scan and persisted to D1 foods.
+ * One barcode, cached by number. Checks nutrition_cache and D1 foods first,
+ * then falls back to world.openfoodfacts.org and in.openfoodfacts.org.
  */
 export async function barcodeProduct(
   db: D1Database,
   code: string,
-): Promise<{ product: NutritionProduct; cached: boolean } | null> {
+): Promise<{ product: NutritionProduct; cached: boolean; d1Food?: Food } | null> {
   const clean = code.replace(/\D/g, '')
   if (clean.length < 6 || clean.length > 14) return null
+  const existingD1 = await findFoodByBarcodeInD1(db, clean)
+  if (existingD1) {
+    return {
+      cached: true,
+      d1Food: existingD1,
+      product: {
+        code: clean,
+        name: existingD1.name,
+        brand: existingD1.brand || existingD1.localName,
+        servingGrams: existingD1.servingGrams || 100,
+        calories: existingD1.calories,
+        protein: existingD1.protein,
+        carbs: existingD1.carbs,
+        fat: existingD1.fat,
+        fiber: existingD1.fiber,
+      },
+    }
+  }
   const key = `barcode:${clean}`
   const hit = await readCache(db, key)
   if (hit) {
     try {
-      return { product: JSON.parse(hit) as NutritionProduct, cached: true }
+      const product = JSON.parse(hit) as NutritionProduct
+      await upsertFoodsToD1(db, [toFood(product)])
+      return { product, cached: true }
     } catch {
       // A corrupt cache row is simply refetched below.
     }
   }
-  const data = await fetchJson(
-    `https://world.openfoodfacts.org/api/v2/product/${clean}.json?fields=code,product_name,product_name_en,brands,nutriments,serving_quantity`,
-  )
+  const fields = 'fields=code,product_name,product_name_en,brands,nutriments,serving_quantity'
+  let data = await fetchJson(`https://world.openfoodfacts.org/api/v2/product/${clean}.json?${fields}`)
+  if (!data || Number(data.status) !== 1) {
+    const inData = await fetchJson(`https://in.openfoodfacts.org/api/v2/product/${clean}.json?${fields}`)
+    if (inData && Number(inData.status) === 1) {
+      data = inData
+    }
+  }
   const product = data && Number(data.status) === 1
     ? fromOpenFoodFacts(data.product)
     : null
@@ -367,6 +454,90 @@ export async function barcodeProduct(
   await writeCache(db, key, 'product', JSON.stringify(product))
   await upsertFoodsToD1(db, [toFood(product)])
   return { product, cached: false }
+}
+
+/**
+ * Saves a member-contributed product for a scanned barcode not yet in D1/OFF,
+ * normalized per 100 g (or 100 ml) with portion presets for instant quantity scaling.
+ */
+export async function saveBarcodeProduct(
+  db: D1Database,
+  input: {
+    code: string
+    name: string
+    brand?: string
+    servingUnit: string
+    servingGrams: number
+    basis: 'per100' | 'perServing'
+    calories: number
+    protein: number
+    carbs: number
+    fat: number
+    fiber: number
+  },
+): Promise<{ food: Food; created: boolean } | { error: string }> {
+  const clean = input.code.replace(/\D/g, '')
+  if (clean.length < 6 || clean.length > 14) {
+    return { error: 'Enter a valid 6 to 14 digit barcode.' }
+  }
+  const existing = await findFoodByBarcodeInD1(db, clean)
+  if (existing) {
+    return { food: existing, created: false }
+  }
+
+  const name = input.name.trim().slice(0, 90)
+  if (name.length < 2) {
+    return { error: 'Enter a product name (at least 2 characters).' }
+  }
+  const brand = (input.brand ?? '').trim().slice(0, 60)
+  const servingUnit = ['g', 'ml', 'serving', 'piece', 'pack', 'scoop'].includes(input.servingUnit)
+    ? input.servingUnit
+    : 'serving'
+  const servingGrams = Math.max(1, Math.min(2000, Math.round(input.servingGrams * 10) / 10))
+  const scale = input.basis === 'perServing' ? 100 / servingGrams : 1
+  const calories = Math.round(input.calories * scale)
+  const protein = round(input.protein * scale)
+  const carbs = round(input.carbs * scale)
+  const fat = round(input.fat * scale)
+  const fiber = round(input.fiber * scale)
+
+  if (calories < 0 || calories > 900) {
+    return { error: 'Keep calories per 100 g/ml between 0 and 900.' }
+  }
+  if (protein < 0 || protein > 100 || carbs < 0 || carbs > 100 || fat < 0 || fat > 100 || fiber < 0 || fiber > 100) {
+    return { error: 'Keep macros per 100 g/ml between 0 and 100.' }
+  }
+  if (calories === 0 && protein === 0 && carbs === 0 && fat === 0) {
+    return { error: 'Enter calories or macros for this product.' }
+  }
+
+  const normalizedAliases = [
+    `barcode:${clean}`,
+    name.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim(),
+    brand ? brand.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim() : '',
+  ]
+    .filter(Boolean)
+    .join(', ')
+
+  const food: Food = {
+    id: `bc:${clean}`,
+    name,
+    localName: brand,
+    brand,
+    aliases: normalizedAliases,
+    category: 'packaged',
+    servingUnit,
+    servingGrams,
+    calories,
+    protein,
+    carbs,
+    fat,
+    fiber,
+    source: 'community',
+  }
+
+  await upsertFoodsToD1(db, [food])
+  return { food, created: true }
 }
 
 /**

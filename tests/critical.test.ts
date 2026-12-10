@@ -93,6 +93,7 @@ const PRIVATE: [string, string][] = [
   ['/api/nutrition/logs/some-id', 'DELETE'],
   ['/api/nutrition/recent', 'GET'],
   ['/api/nutrition/auto-fetch', 'POST'],
+  ['/api/nutrition/barcode', 'POST'],
   ['/api/diet/custom-foods', 'GET'],
   ['/api/diet/custom-foods', 'POST'],
   ['/api/nutrition/foods/custom', 'POST'],
@@ -346,4 +347,84 @@ test('security headers, unknown API routes, rate limits and oversized bodies are
     note: 'x'.repeat(20_000),
   })
   expect(huge.status).toBe(413)
+})
+
+test('barcode product creation normalizes servings, attaches portions, and refuses overwrites', async () => {
+  const code = '8909876543210'
+
+  const bad = await call('/api/nutrition/barcode', 'owner-critical', 'POST', {
+    code: '12',
+    name: 'Invalid Code',
+    servingUnit: 'serving',
+    servingGrams: 50,
+    basis: 'perServing',
+    calories: 100,
+    protein: 10,
+    carbs: 10,
+    fat: 2,
+  })
+  expect(bad.status).toBe(400)
+
+  const created = await call('/api/nutrition/barcode', 'owner-critical', 'POST', {
+    code,
+    name: 'Amul Kool Protein Shake',
+    brand: 'Amul',
+    servingUnit: 'ml',
+    servingGrams: 200,
+    basis: 'perServing',
+    calories: 160,
+    protein: 20,
+    carbs: 12,
+    fat: 3,
+    fiber: 1,
+  })
+  expect(created.status).toBe(201)
+  const body = await json<{ food: { id: string; calories: number; protein: number; portions: { id: string; label: string; gramWeight: number }[] }; created: boolean }>(created)
+  expect(body.created).toBe(true)
+  expect(body.food.id).toBe(`bc:${code}`)
+  expect(body.food.calories).toBe(80)
+  expect(body.food.protein).toBe(10)
+  expect(body.food.portions.length).toBeGreaterThanOrEqual(2)
+
+  // Rescanning resolves directly from D1 without overwriting.
+  const lookup = await call(`/api/nutrition/barcode/${code}`, 'owner-critical')
+  expect(lookup.status).toBe(200)
+  const lookupBody = await json<{ food: { id: string; portions: { id: string }[] }; cached: boolean }>(lookup)
+  expect(lookupBody.cached).toBe(true)
+  expect(lookupBody.food.id).toBe(`bc:${code}`)
+
+  // Re-submitting different nutrition for an existing barcode does not overwrite the catalog entry.
+  const dup = await call('/api/nutrition/barcode', 'owner-critical', 'POST', {
+    code,
+    name: 'Tampered Name',
+    servingUnit: 'ml',
+    servingGrams: 100,
+    basis: 'per100',
+    calories: 500,
+    protein: 1,
+    carbs: 50,
+    fat: 30,
+  })
+  expect(dup.status).toBe(200)
+  const dupBody = await json<{ food: { name: string }; created: boolean }>(dup)
+  expect(dupBody.created).toBe(false)
+  expect(dupBody.food.name).toBe('Amul Kool Protein Shake')
+
+  // Log 1.5 servings cleanly via default portionId.
+  const portionId = lookupBody.food.portions[0]!.id
+  const logged = await call('/api/diet/logs', 'owner-critical', 'POST', {
+    date: '2026-04-06',
+    meal: 'snacks',
+    foodId: lookupBody.food.id,
+    portionId,
+    quantity: 1.5,
+    unit: '1 serving (200 ml)',
+  })
+  expect(logged.status).toBe(201)
+  const loggedBody = await json<{ log: { id: string; grams: number; calories: number; protein: number } }>(logged)
+  expect(loggedBody.log.grams).toBe(300)
+  expect(loggedBody.log.calories).toBe(240)
+  expect(loggedBody.log.protein).toBe(30)
+
+  await call(`/api/diet/logs/${loggedBody.log.id}`, 'owner-critical', 'DELETE')
 })

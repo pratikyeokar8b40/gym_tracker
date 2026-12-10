@@ -71,6 +71,7 @@ import {
   barcodeProduct,
   fetchAndAutoSaveFoods,
   importProduct,
+  saveBarcodeProduct,
   toFood,
 } from './nutrition'
 import { workoutStreak } from './streak'
@@ -1528,7 +1529,60 @@ export function createApp(authenticate: Authenticate = currentUser) {
     const found = await barcodeProduct(base.db, c.req.param('code'))
     if (!found)
       return c.json({ error: 'That barcode is not in Open Food Facts.' }, 404)
-    return c.json({ food: toFood(found.product), cached: found.cached })
+    const rawFood = found.d1Food ?? toFood(found.product)
+    const [withPortions] = await attachPortions(base.db, [rawFood])
+    return c.json({ food: withPortions ?? rawFood, cached: found.cached })
+  })
+
+  app.post('/api/nutrition/barcode', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const limit = await checkRateLimit(base.db, `nut-barcode:u:${base.user.sub}`, RATE_EXTERNAL_MAX)
+    c.header('X-RateLimit-Limit', String(RATE_EXTERNAL_MAX))
+    c.header('X-RateLimit-Remaining', String(limit.remaining))
+    if (!limit.ok) {
+      c.header('Retry-After', String(limit.retryAfter))
+      return c.json({ error: 'Too many barcode submissions. Please wait a moment.' }, 429)
+    }
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return bad(c, 'Send the scanned barcode product details.')
+    }
+    const raw = body as Record<string, unknown>
+    const code = text(raw.code, 20)
+    const name = text(raw.name, 90)
+    const brand = text(raw.brand, 60)
+    const servingUnit = text(raw.servingUnit, 20) || 'serving'
+    const servingGrams = numberOf(raw.servingGrams, 1, 2000)
+    const basis = raw.basis === 'perServing' ? 'perServing' : 'per100'
+    const maxCal = basis === 'perServing' ? 5000 : 900
+    const maxMacro = basis === 'perServing' ? 500 : 100
+    const calories = numberOf(raw.calories, 0, maxCal)
+    const protein = numberOf(raw.protein, 0, maxMacro)
+    const carbs = numberOf(raw.carbs, 0, maxMacro)
+    const fat = numberOf(raw.fat, 0, maxMacro)
+    const fiber = raw.fiber === undefined || raw.fiber === '' ? 0 : numberOf(raw.fiber, 0, maxMacro)
+
+    if (!code || !name || servingGrams === null || calories === null || protein === null || carbs === null || fat === null || fiber === null) {
+      return bad(c, 'Enter barcode, product name, serving size, and valid nutrition values.')
+    }
+
+    const saved = await saveBarcodeProduct(base.db, {
+      code,
+      name,
+      brand,
+      servingUnit,
+      servingGrams,
+      basis,
+      calories,
+      protein,
+      carbs,
+      fat,
+      fiber,
+    })
+    if ('error' in saved) return bad(c, saved.error)
+    const [withPortions] = await attachPortions(base.db, [saved.food])
+    return c.json({ food: withPortions ?? saved.food, created: saved.created }, saved.created ? 201 : 200)
   })
 
   /** Saves a packaged food into the member's own dishes, then logs as usual. */
