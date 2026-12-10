@@ -300,6 +300,7 @@ export async function searchUsda(
   db: D1Database,
   apiKey: string | undefined,
   term: string,
+  options: { refreshEmpty?: boolean } = {},
 ): Promise<{ foods: Food[]; cached: boolean; added?: number }> {
   if (!apiKey || !apiKey.trim()) return { foods: [], cached: false }
   const clean = term.trim().toLowerCase().slice(0, 60)
@@ -308,7 +309,10 @@ export async function searchUsda(
   const hit = await readCache(db, key)
   if (hit) {
     try {
-      return { foods: JSON.parse(hit) as Food[], cached: true }
+      const parsed = JSON.parse(hit) as Food[]
+      if (!options.refreshEmpty || parsed.length > 0) {
+        return { foods: parsed, cached: true }
+      }
     } catch {
       // fall through and refetch
     }
@@ -372,27 +376,37 @@ export async function barcodeProduct(
 export async function searchPackaged(
   db: D1Database,
   term: string,
+  options: { refreshEmpty?: boolean } = {},
 ): Promise<{ foods: Food[]; cached: boolean; added?: number }> {
   const key = `search:${term.trim().toLowerCase().slice(0, 60)}`
   const hit = await readCache(db, key)
   if (hit) {
     try {
       const products = JSON.parse(hit) as NutritionProduct[]
-      return { foods: products.map(toFood), cached: true, added: 0 }
+      if (!options.refreshEmpty || products.length > 0) {
+        return { foods: products.map(toFood), cached: true, added: 0 }
+      }
     } catch {
       // fall through and refetch
     }
   }
-  const data = await fetchJson(
-    `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(term)}` +
-      '&search_simple=1&action=process&json=1&page_size=10' +
-      '&fields=code,product_name,product_name_en,brands,nutriments,serving_quantity',
-  )
+  const params =
+    `search_terms=${encodeURIComponent(term)}` +
+    '&search_simple=1&action=process&json=1&page_size=10' +
+    '&fields=code,product_name,product_name_en,brands,nutriments,serving_quantity'
+  let data = await fetchJson(`https://world.openfoodfacts.org/cgi/search.pl?${params}`)
+  let rows = Array.isArray(data?.products) ? (data.products as unknown[]) : []
+  if (!rows.length) {
+    const indiaData = await fetchJson(`https://in.openfoodfacts.org/cgi/search.pl?${params}`)
+    if (indiaData) {
+      data = indiaData
+      rows = Array.isArray(indiaData.products) ? (indiaData.products as unknown[]) : []
+    }
+  }
   if (!data) {
     await writeCache(db, key, 'error-empty', '[]')
     return { foods: [], cached: false, added: 0 }
   }
-  const rows = Array.isArray(data.products) ? (data.products as unknown[]) : []
   const products = rows
     .map(fromOpenFoodFacts)
     .filter((product): product is NutritionProduct => product !== null && hasValidMacros(toFood(product)))
@@ -420,6 +434,7 @@ export async function fetchAndAutoSaveFoods(
   db: D1Database,
   usdaKey: string | undefined,
   term: string,
+  options: { refreshEmpty?: boolean } = {},
 ): Promise<{ external: Food[]; usdaFoods: Food[]; cached: boolean; added: number }> {
   const trimmed = term.trim()
   if (/^\d{6,14}$/.test(trimmed)) {
@@ -433,8 +448,8 @@ export async function fetchAndAutoSaveFoods(
     }
   }
   const [offResult, usdaResult] = await Promise.allSettled([
-    searchPackaged(db, trimmed),
-    searchUsda(db, usdaKey, trimmed),
+    searchPackaged(db, trimmed, options),
+    searchUsda(db, usdaKey, trimmed, options),
   ])
   const external = offResult.status === 'fulfilled' ? offResult.value.foods : []
   const usdaFoods = usdaResult.status === 'fulfilled' ? usdaResult.value.foods : []

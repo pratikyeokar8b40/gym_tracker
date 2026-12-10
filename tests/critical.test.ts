@@ -92,6 +92,7 @@ const PRIVATE: [string, string][] = [
   ['/api/diet/logs/some-id', 'DELETE'],
   ['/api/nutrition/logs/some-id', 'DELETE'],
   ['/api/nutrition/recent', 'GET'],
+  ['/api/nutrition/auto-fetch', 'POST'],
   ['/api/diet/custom-foods', 'GET'],
   ['/api/diet/custom-foods', 'POST'],
   ['/api/nutrition/foods/custom', 'POST'],

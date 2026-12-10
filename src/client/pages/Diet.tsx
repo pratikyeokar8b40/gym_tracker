@@ -18,6 +18,7 @@ import {
   Globe,
   Info,
   List,
+  Loader2,
   LogIn,
   Moon,
   Pencil,
@@ -170,6 +171,8 @@ export function DietPage() {
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<Food[]>([])
   const [searching, setSearching] = useState(false)
+  const [fetchingWeb, setFetchingWeb] = useState(false)
+  const [webNote, setWebNote] = useState('')
   const [similar, setSimilar] = useState(false)
   const [fallback, setFallback] = useState(false)
   const [suggestions, setSuggestions] = useState<string[]>([])
@@ -241,6 +244,7 @@ export function DietPage() {
   }, [finderOpen])
 
   useEffect(() => {
+    setWebNote('')
     const term = query.trim()
     if (term.length < 2) {
       setResults([])
@@ -289,25 +293,40 @@ export function DietPage() {
 
   async function searchGlobal() {
     const term = query.trim()
-    if (term.length < 3 || searching) return
-    setSearching(true)
+    if (term.length < 2) {
+      setWebNote('Type a food name first, then tap Add to fetch it from the internet.')
+      return
+    }
+    if (searching || fetchingWeb) return
+    setFetchingWeb(true)
+    setError('')
+    setWebNote('')
     try {
-      const data = await api<{
+      const data = await send<{
         foods: Food[]
-        exact?: boolean
-        fallback?: boolean
-        suggestions?: string[]
-        external?: Food[]
-      }>(`/api/nutrition/search?q=${encodeURIComponent(term)}&external=1`)
+        addedCount: number
+        fetchedCount: number
+      }>('/api/nutrition/auto-fetch', 'POST', { query: term })
       setResults(data.foods)
-      setSimilar(data.exact === false)
-      setFallback(Boolean(data.fallback))
-      setSuggestions(data.suggestions ?? [])
-      setExternal(data.external ?? [])
-    } catch {
-      // Keep current results if global lookup fails.
+      setSimilar(false)
+      setFallback(false)
+      setSuggestions([])
+      setExternal([])
+      if (data.foods.length > 0) {
+        setWebNote(
+          data.addedCount > 0
+            ? `Added ${data.addedCount} item${data.addedCount === 1 ? '' : 's'} from the internet to the database.`
+            : `Found ${data.foods.length} matching item${data.foods.length === 1 ? '' : 's'} and updated the database.`,
+        )
+      } else {
+        setCustom((c) => ({ ...c, name: term }))
+        setFinderTab('saved')
+        setWebNote(`No online nutrition match found for "${term}". Add its quick macros below to save & share it immediately.`)
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not fetch from the internet right now.')
     } finally {
-      setSearching(false)
+      setFetchingWeb(false)
     }
   }
 
@@ -1691,27 +1710,46 @@ export function DietPage() {
                 </div>
 
                 {finderTab === 'search' && (
-                  <label className="fs-search-pill">
-                    <Search size={17} strokeWidth={1.8} aria-hidden="true" />
-                    <input
-                      type="text"
-                      autoFocus
-                      placeholder="Search for a single food"
-                      value={query}
-                      onChange={(event) => setQuery(event.target.value)}
-                      aria-label="Search foods"
-                    />
-                    {query && (
+                  <>
+                    <div className="fs-search-row">
+                      <label className="fs-search-pill">
+                        <Search size={17} strokeWidth={1.8} aria-hidden="true" />
+                        <input
+                          type="text"
+                          autoFocus
+                          placeholder="Search for a single food"
+                          value={query}
+                          onChange={(event) => setQuery(event.target.value)}
+                          aria-label="Search foods"
+                        />
+                        {query && (
+                          <button
+                            type="button"
+                            className="fs-clear-btn"
+                            onClick={() => setQuery('')}
+                            aria-label="Clear search"
+                          >
+                            <X size={13} strokeWidth={2} aria-hidden="true" />
+                          </button>
+                        )}
+                      </label>
                       <button
                         type="button"
-                        className="fs-clear-btn"
-                        onClick={() => setQuery('')}
-                        aria-label="Clear search"
+                        className="fs-search-add-btn"
+                        disabled={fetchingWeb || busy}
+                        onClick={() => void searchGlobal()}
+                        title="Fetch this food from the internet and add it directly to the database"
                       >
-                        <X size={13} strokeWidth={2} aria-hidden="true" />
+                        {fetchingWeb ? (
+                          <Loader2 size={15} strokeWidth={2} className="spin" aria-hidden="true" />
+                        ) : (
+                          <Plus size={15} strokeWidth={2.2} aria-hidden="true" />
+                        )}
+                        <span>{fetchingWeb ? 'Adding…' : 'Add'}</span>
                       </button>
-                    )}
-                  </label>
+                    </div>
+                    {webNote && <p className="fs-web-note">{webNote}</p>}
+                  </>
                 )}
 
                 <div className="wl-tabs" role="tablist" aria-label="Food finder modes">
@@ -1903,13 +1941,13 @@ export function DietPage() {
                       </>
                     )}
 
-                    {!searching && query.trim().length >= 3 && (
+                    {!searching && !fetchingWeb && query.trim().length >= 2 && results.length === 0 && (
                       <button
                         type="button"
                         className="btn ghost small"
                         onClick={() => void searchGlobal()}
                       >
-                        Search global database (Open Food Facts &amp; USDA)
+                        Not in list? Tap + Add to fetch &amp; save "{query.trim()}" from the web
                       </button>
                     )}
 
@@ -1985,6 +2023,7 @@ export function DietPage() {
                       <p className="muted small">No saved dishes yet. Create one below.</p>
                     )}
 
+                    {webNote && finderTab === 'saved' && <p className="fs-web-note">{webNote}</p>}
                     <form className="form custom-form" onSubmit={saveCustom}>
                       <label className="field wide">
                         <span>Create custom food (per 100 g)</span>

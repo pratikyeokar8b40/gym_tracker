@@ -1446,6 +1446,75 @@ export function createApp(authenticate: Authenticate = currentUser) {
     return c.json({ ...local, foods: fallbackWithPortions, external, cached, autoAddedCount: 0 })
   })
 
+  /**
+   * User-triggered instant internet lookup & automatic catalog ingestion.
+   * Bypassing admin/moderator approval: fetches from Open Food Facts + USDA,
+   * validates & stores directly in D1 foods/food_portions, and returns results.
+   */
+  app.post('/api/nutrition/auto-fetch', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const body: unknown = await c.req.json().catch(() => null)
+    const rawQ =
+      body && typeof body === 'object' && !Array.isArray(body)
+        ? String((body as Record<string, unknown>).query ?? '').trim()
+        : ''
+    if (rawQ.length < 2 || rawQ.length > 80) {
+      return bad(c, 'Enter a food name between 2 and 80 characters.')
+    }
+    const extLimit = await checkRateLimit(base.db, `nut-ext:u:${base.user.sub}`, RATE_EXTERNAL_MAX)
+    c.header('X-RateLimit-Limit', String(RATE_EXTERNAL_MAX))
+    c.header('X-RateLimit-Remaining', String(extLimit.remaining))
+    if (!extLimit.ok) {
+      c.header('Retry-After', String(extLimit.retryAfter))
+      return c.json({ error: 'Too many internet food lookups. Wait a moment and try again.' }, 429)
+    }
+
+    await ensureFoods(base.db)
+    const fetched = await fetchAndAutoSaveFoods(base.db, c.env.USDA_API_KEY, rawQ, {
+      refreshEmpty: true,
+    })
+
+    const combined: Food[] = []
+    const seen = new Set<string>()
+    for (const food of [...fetched.usdaFoods, ...fetched.external]) {
+      if (seen.has(food.id)) continue
+      seen.add(food.id)
+      combined.push(food)
+      await resolveMissingFoodQueries(base.db, food.name, food.aliases ?? '', 'auto_added', Math.max(1, fetched.added))
+    }
+
+    if (combined.length > 0) {
+      await logFoodSearch(base.db, {
+        query: rawQ,
+        memberId: base.member.id,
+        d1Count: 0,
+        externalAdded: fetched.added || combined.length,
+        topFood: combined[0] ?? null,
+        status: 'auto_added',
+      })
+    }
+
+    const d1Now = await searchD1Foods(base.db, rawQ, 40, base.member.id)
+    const finalFoods: Food[] = []
+    const finalSeen = new Set<string>()
+    for (const food of [...combined, ...d1Now]) {
+      if (finalSeen.has(food.id)) continue
+      finalSeen.add(food.id)
+      finalFoods.push(food)
+    }
+    const withPortions = await attachPortions(base.db, finalFoods.slice(0, 40))
+
+    return c.json({
+      ok: true,
+      query: rawQ,
+      addedCount: fetched.added,
+      fetchedCount: combined.length,
+      cached: fetched.cached,
+      foods: withPortions,
+    })
+  })
+
   app.get('/api/nutrition/barcode/:code', async (c) => {
     const base = await activeMember(c)
     if ('error' in base) return base.error
