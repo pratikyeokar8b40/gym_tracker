@@ -1,6 +1,7 @@
 import type { Food, FoodPortion } from '../../shared/types'
 import { INDIAN_RESTAURANT_FOODS } from './indianRestaurantFoods'
 import { INDO_CHINESE_FOODS } from './indoChineseFoods'
+import { SUPPLEMENTS_FITNESS_FOODS } from './supplementsFitnessFoods'
 
 export type SeedPortion = {
   label: string
@@ -14,7 +15,7 @@ export type CuratedFoodEntry = Omit<Food, 'portions'> & {
   portions: SeedPortion[]
 }
 
-export const FOODS_PATCH_VERSION = '2026-12-11-indian-restaurant-v4'
+export const FOODS_PATCH_VERSION = '2026-12-11-supplements-v5'
 
 /**
  * Curated Indian & fitness food library (macros normalized per 100 g / 100 ml)
@@ -1876,6 +1877,7 @@ export const CURATED_INDIAN_FOODS: CuratedFoodEntry[] = [
   },
   ...INDO_CHINESE_FOODS,
   ...INDIAN_RESTAURANT_FOODS,
+  ...SUPPLEMENTS_FITNESS_FOODS,
 ]
 
 export const CURATED_FOOD_PATCHES: Food[] = CURATED_INDIAN_FOODS.map((entry) => ({
