@@ -47,11 +47,22 @@ export type LeaderRow = {
 export type DietGoal = 'cut' | 'bulk' | 'maintain'
 export type Meal = 'breakfast' | 'lunch' | 'pre_post' | 'dinner'
 
+/** One household or metric serving option for a food (FatSecret-style). */
+export type FoodPortion = {
+  id: string
+  foodId: string
+  label: string
+  gramWeight: number
+  isDefault: boolean
+}
+
 /** Macros are per 100 g; servingGrams is one household portion. */
 export type Food = {
   id: string
   name: string
   localName: string
+  brand?: string
+  aliases?: string
   category: string
   servingUnit: string
   servingGrams: number
@@ -61,6 +72,8 @@ export type Food = {
   fat: number
   fiber: number
   source: string
+  portions?: FoodPortion[]
+  recentCount?: number
 }
 
 export type DietTargets = {
@@ -130,6 +143,7 @@ export type DietDay = {
   waterMl?: number
   waterTargetMl?: number
   weekDaysLogged?: string[]
+  recentFoods?: Food[]
 }
 
 export type AdminDietRow = {
@@ -360,4 +374,47 @@ export type Exercise = {
   images: string[]
   /** External CDN GIF. Only the URL is stored; media is never kept in the database. */
   gifUrl?: string | null
+}
+
+
+/* ---------- Admin Food Review & Auto-Ingestion ---------- */
+
+export type MissingSearchRow = {
+  query: string
+  displayQuery: string
+  searches: number
+  lastSearchedAt: number
+  lastMemberName: string
+  d1Count: number
+  topFoodName: string
+  status: string
+}
+
+export type AdminFoodItem = {
+  id: string
+  name: string
+  localName: string
+  brand: string
+  category: string
+  servingUnit: string
+  servingGrams: number
+  calories: number
+  protein: number
+  carbs: number
+  fat: number
+  fiber: number
+  source: string
+  portions: FoodPortion[]
+}
+
+export type AdminFoodReviewResponse = {
+  stats: {
+    totalFoods: number
+    seedFoods: number
+    autoCachedFoods: number
+    communityFoods: number
+    pendingMissingQueries: number
+  }
+  missing: MissingSearchRow[]
+  recentAdditions: AdminFoodItem[]
 }

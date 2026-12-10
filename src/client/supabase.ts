@@ -359,13 +359,24 @@ export function watchAuth(onChange: () => void): () => void {
  * refreshes active sessions whenever the mobile app returns to the foreground.
  * Returns a cleanup for all listeners.
  */
+function isAllowedNativeCallback(href: string): boolean {
+  try {
+    const url = new URL(href)
+    if (url.protocol !== `${APP_ID}:`) return false
+    if (url.hostname !== 'auth') return false
+    return url.pathname === '/callback' || url.pathname === '' || url.pathname === '/'
+  } catch {
+    return false
+  }
+}
+
 export async function startNativeAuth(
   onSignedIn: (source: 'oauth' | 'resume') => void,
 ): Promise<() => void> {
   if (!isNative()) return () => undefined
   const { App } = await import('@capacitor/app')
   const handle = async (href: string) => {
-    if (!href.startsWith(`${APP_ID}://`)) return
+    if (!isAllowedNativeCallback(href)) return
     try {
       const session = await completeSignIn(href)
       await syncProfile(session).catch(() => undefined)

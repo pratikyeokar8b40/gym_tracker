@@ -1,17 +1,48 @@
 import type { Exercise } from '../shared/types'
 import {
   EXERCISE_SYNONYMS,
+  normalizeText,
+  queryTokens,
   rankSearch,
+  similarity,
   type SearchOutcome,
 } from '../shared/search'
+import { INDIAN_EXERCISE_ALIASES } from '../data/indianExerciseAliases'
 
 export type ExerciseSearch = SearchOutcome<Exercise>
 
+function aliasMatchRank(exercise: Exercise, phrase: string, isBroadSingle: boolean): number {
+  const entry = INDIAN_EXERCISE_ALIASES[exercise.id]
+  if (!entry || phrase.length < 4 || isBroadSingle) return 0
+  const candidates = [entry.displayName, ...entry.aliases].map(normalizeText)
+  let best = 0
+  for (let index = 0; index < candidates.length; index += 1) {
+    const alias = candidates[index]!
+    if (!alias) continue
+    // Primary aliases listed earlier win ties (e.g. Triceps_Pushdown over variants).
+    const orderBonus = Math.max(0, 10 - index)
+    if (alias === phrase) best = Math.max(best, 1000 + orderBonus)
+    else if (
+      (phrase.includes(' ') || phrase.length >= 6) &&
+      alias.startsWith(`${phrase} `)
+    )
+      best = Math.max(best, 700 + orderBonus)
+    else if (
+      (phrase.includes(' ') || phrase.length >= 8) &&
+      Math.abs(alias.length - phrase.length) <= 2 &&
+      similarity(alias, phrase) >= 0.85
+    )
+      best = Math.max(best, 800 + orderBonus)
+  }
+  return best
+}
+
 /**
- * Searches the local catalog: the name, both muscle lists, equipment, level,
- * mechanic and category all count, so "chest", "back", "dumbbell", "lat" and
- * typos like "bnech" still return relevant movements. Animated GIF movements
- * are placed first within matching results so form demos are immediately visible.
+ * Searches the local catalog: the name, Indian gym aliases, both muscle lists,
+ * equipment, level, mechanic and category all count, so "lat pull down",
+ * "rowing", "hyperextention", "chest", "back", and typos like "bnech" return
+ * the right movements immediately. Exact alias hits rank #1, while broad and
+ * general searches place animated GIF movements first.
  */
 export function searchExercises(
   items: Exercise[],
@@ -23,33 +54,94 @@ export function searchExercises(
   const pool = wantsStretch
     ? items
     : items.filter((exercise) => exercise.category !== 'stretching')
+  const candidatePool = pool.length > 0 ? pool : items
   const outcome = rankSearch(
     query,
-    pool.length > 0 ? pool : items,
-    (exercise) => ({
-      primary: exercise.name,
-      secondary: [
-        ...exercise.primaryMuscles,
-        ...exercise.secondaryMuscles,
-        exercise.equipment ?? '',
-        exercise.level,
-        exercise.mechanic ?? '',
-        exercise.category,
-      ].join(' '),
-    }),
+    candidatePool,
+    (exercise) => {
+      const alias = INDIAN_EXERCISE_ALIASES[exercise.id]
+      return {
+        primary: exercise.name,
+        secondary: [
+          alias?.displayName ?? '',
+          ...(alias?.aliases ?? []),
+          ...exercise.primaryMuscles,
+          ...exercise.secondaryMuscles,
+          exercise.equipment ?? '',
+          exercise.level,
+          exercise.mechanic ?? '',
+          exercise.category,
+        ].join(' '),
+      }
+    },
     EXERCISE_SYNONYMS,
     0,
     ['Squat', 'Bench press', 'Deadlift', 'Pull-up', 'Plank', 'Dumbbell'],
   )
+
+  const phrase = normalizeText(query)
+  const tokens = queryTokens(query)
+  const isBroadSingle =
+    tokens.length === 1 && EXERCISE_SYNONYMS[tokens[0]!] !== undefined
+  const isBroadQuery =
+    tokens.length <= 1 || /^(lower|middle|upper)\s+back$/.test(phrase)
+  const aliasScored = candidatePool
+    .map((item) => ({ item, score: aliasMatchRank(item, phrase, isBroadSingle) }))
+    .filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score)
+
+  const isExactTitle = (item: Exercise) =>
+    !isBroadQuery && phrase.length > 0 && normalizeText(item.name) === phrase
+
+  const isStrongNameMatch = (item: Exercise) => {
+    if (!phrase || isBroadQuery) return false
+    const title = normalizeText(item.name)
+    if (phrase.length > 3 && title.includes(phrase)) return true
+    if (tokens.length >= 2) {
+      const titleSet = new Set(queryTokens(item.name))
+      if (tokens.every((t) => titleSet.has(t) || title.includes(t))) return true
+    }
+    return false
+  }
+
+  const exactTitle: Exercise[] = []
+  const exactTitleIds = new Set<string>()
+  for (const item of outcome.items) {
+    if (isExactTitle(item)) {
+      exactTitle.push(item)
+      exactTitleIds.add(item.id)
+    }
+  }
+
+  const filteredAliases = aliasScored.filter(
+    (entry) => !exactTitleIds.has(entry.item.id),
+  )
+  const aliasIds = new Set(filteredAliases.map((entry) => entry.item.id))
+  const strongMatch: Exercise[] = []
   const withGif: Exercise[] = []
   const withoutGif: Exercise[] = []
   for (const item of outcome.items) {
-    if (item.gifUrl) withGif.push(item)
-    else withoutGif.push(item)
+    if (exactTitleIds.has(item.id) || aliasIds.has(item.id)) continue
+    if (isStrongNameMatch(item)) {
+      strongMatch.push(item)
+    } else if (item.gifUrl) {
+      withGif.push(item)
+    } else {
+      withoutGif.push(item)
+    }
   }
+
   return {
     ...outcome,
-    items: [...withGif, ...withoutGif],
+    exact: outcome.exact || aliasScored.length > 0,
+    fallback: aliasScored.length > 0 ? false : outcome.fallback,
+    items: [
+      ...exactTitle,
+      ...filteredAliases.map((entry) => entry.item),
+      ...strongMatch,
+      ...withGif,
+      ...withoutGif,
+    ],
   }
 }
 

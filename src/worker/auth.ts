@@ -76,6 +76,25 @@ export function isNativeAppOrigin(origin: string | null): boolean {
   }
 }
 
+const PRODUCTION_ORIGINS = new Set([
+  'https://gym-tracker-zeta-blond-19.vercel.app',
+  'https://web-app.pratikyeokar8b40.workers.dev',
+])
+
+export function isAllowedCorsOrigin(origin: string | null, env: Env): boolean {
+  if (!origin) return false
+  if (isNativeAppOrigin(origin)) return true
+  if (PRODUCTION_ORIGINS.has(origin)) return true
+  if (env.APP_ORIGIN) {
+    try {
+      return new URL(env.APP_ORIGIN).origin === origin
+    } catch {
+      return false
+    }
+  }
+  return false
+}
+
 /** Which sign-in the client should offer, and how the server reads it. */
 export function sessionMode(
   request: Request,
@@ -103,6 +122,21 @@ const VERIFY_TTL_MS = 5 * 60 * 1000
 const VERIFY_MAX = 500
 const verified = new Map<string, { user: FreebuffUser; until: number }>()
 
+function tokenExpiryMs(token: string): number | null {
+  try {
+    const part = token.split('.')[1]
+    if (!part) return null
+    const base64 = part.replace(/-/g, '+').replace(/_/g, '/')
+    const pad = base64 + '='.repeat((4 - (base64.length % 4)) % 4)
+    const payload = JSON.parse(atob(pad)) as { exp?: unknown }
+    return typeof payload.exp === 'number' && Number.isFinite(payload.exp)
+      ? payload.exp * 1000
+      : null
+  } catch {
+    return null
+  }
+}
+
 /**
  * Verifies a Supabase access token with Supabase's own user endpoint. This
  * works without a service-role key and rejects revoked or expired tokens.
@@ -116,8 +150,12 @@ async function supabaseUser(
   if (!header || !header.startsWith('Bearer ')) return null
   const token = header.slice(7).trim()
   if (!token) return null
+  const now = Date.now()
   const cached = verified.get(token)
-  if (cached && cached.until > Date.now()) return cached.user
+  if (cached) {
+    if (cached.until > now) return cached.user
+    verified.delete(token)
+  }
   try {
     const response = await fetch(
       `${projectUrl(env.SUPABASE_URL)}/auth/v1/user`,
@@ -139,11 +177,16 @@ async function supabaseUser(
       ...(body.email ? { email: body.email } : {}),
       ...(name ? { name } : {}),
     }
-    if (verified.size >= VERIFY_MAX) {
-      const oldest = verified.keys().next().value
-      if (oldest) verified.delete(oldest)
+    const expMs = tokenExpiryMs(token)
+    const until =
+      expMs !== null ? Math.min(now + VERIFY_TTL_MS, expMs) : now + VERIFY_TTL_MS
+    if (until > now) {
+      if (verified.size >= VERIFY_MAX) {
+        const oldest = verified.keys().next().value
+        if (oldest) verified.delete(oldest)
+      }
+      verified.set(token, { user, until })
     }
-    verified.set(token, { user, until: Date.now() + VERIFY_TTL_MS })
     return user
   } catch {
     return null

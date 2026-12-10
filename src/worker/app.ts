@@ -6,8 +6,8 @@ import {
   appOrigin,
   currentUser,
   explainAuth,
+  isAllowedCorsOrigin,
   isLocalPreview,
-  isNativeAppOrigin,
   isSupabaseBearer,
   sessionMode,
   type Env,
@@ -28,7 +28,10 @@ import {
   type MemberRow,
 } from './db'
 import {
+  adminAddFood,
   adminDietRows,
+  adminFoodReview,
+  attachPortions,
   customFoods,
   dietDay,
   ensureFoods,
@@ -36,6 +39,10 @@ import {
   isDay,
   isGoal,
   isMeal,
+  logFoodSearch,
+  promoteCustomFoodToCatalog,
+  recentFoods,
+  resolveMissingFoodQueries,
   saveTargets,
   searchD1Foods,
   searchFoods,
@@ -62,16 +69,16 @@ import {
 } from './logs'
 import {
   barcodeProduct,
+  fetchAndAutoSaveFoods,
   importProduct,
-  searchPackaged,
-  searchUsda,
   toFood,
 } from './nutrition'
 import { workoutStreak } from './streak'
 import { APP_RELEASE, type AppVersionInfo } from '../shared/appVersion'
 import type { DietGoal, Food, SetType } from '../shared/types'
 
-type AppContext = { Bindings: Env }
+type AppVariables = { verifiedUser?: FreebuffUser }
+type AppContext = { Bindings: Env; Variables: AppVariables }
 type Authenticate = (request: Request, env: Env) => Promise<FreebuffUser | null>
 type Ctx = Context<AppContext>
 
@@ -82,18 +89,18 @@ function bad(c: Ctx, message: string) {
 }
 
 async function resolve(c: Ctx, authenticate: Authenticate): Promise<Resolved> {
-  const user = await authenticate(c.req.raw, c.env)
+  const user = c.get('verifiedUser') ?? (await authenticate(c.req.raw, c.env))
   if (!user) return { error: c.json({ error: 'Sign in required.' }, 401) }
   if (!['GET', 'HEAD'].includes(c.req.method)) {
-    // Same Origin only; the packaged Android app has no same-origin server,
-    // so its bearer-token requests from https://localhost are allowed too.
+    // Same Origin only; packaged mobile or explicitly allowlisted web origins
+    // carrying a verified bearer token are allowed too.
     const expected =
       appOrigin(c.req.raw, c.env) ?? new URL(c.req.url).origin
     const sameOrigin = isSameOriginRequest(c.req.raw, expected)
-    const nativeApp =
+    const allowedCors =
       isSupabaseBearer(c.req.raw) &&
-      isNativeAppOrigin(c.req.header('Origin') ?? null)
-    if (!sameOrigin && !nativeApp)
+      isAllowedCorsOrigin(c.req.header('Origin') ?? null, c.env)
+    if (!sameOrigin && !allowedCors)
       return { error: c.json({ error: 'Cross-origin request refused.' }, 403) }
   }
   const db = c.env.DB
@@ -137,24 +144,89 @@ function androidReleaseConfig(env: Env, clientBuild?: number | null): AppVersion
   }
 }
 
+const RATE_WINDOW_MS = 60_000
+const RATE_SEARCH_MAX = 30
+const RATE_EXTERNAL_MAX = 15
+const RATE_WRITE_MAX = 60
+const rateBuckets = new Map<string, { count: number; resetAt: number }>()
+
+async function checkRateLimit(
+  db: D1Database,
+  key: string,
+  max: number,
+): Promise<{ ok: boolean; remaining: number; retryAfter: number }> {
+  const now = Date.now()
+  const nextReset = now + RATE_WINDOW_MS
+  try {
+    const row = await db
+      .prepare(
+        `INSERT INTO rate_limits (key, count, reset_at)
+         VALUES (?1, 1, ?2)
+         ON CONFLICT(key) DO UPDATE SET
+           count = CASE WHEN rate_limits.reset_at <= ?3 THEN 1 ELSE rate_limits.count + 1 END,
+           reset_at = CASE WHEN rate_limits.reset_at <= ?3 THEN ?2 ELSE rate_limits.reset_at END
+         RETURNING count, reset_at`,
+      )
+      .bind(key, nextReset, now)
+      .first<{ count: number; reset_at: number }>()
+    if (row) {
+      const remaining = Math.max(0, max - row.count)
+      const retryAfter = Math.max(1, Math.ceil((row.reset_at - now) / 1000))
+      return { ok: row.count <= max, remaining, retryAfter }
+    }
+  } catch {
+    // Fall back to isolate memory bucket if rate_limits table isn't ready yet.
+  }
+  if (rateBuckets.size > 1000) {
+    for (const [k, v] of rateBuckets) {
+      if (v.resetAt <= now) rateBuckets.delete(k)
+    }
+  }
+  const current = rateBuckets.get(key)
+  if (!current || current.resetAt <= now) {
+    rateBuckets.set(key, { count: 1, resetAt: nextReset })
+    return { ok: true, remaining: Math.max(0, max - 1), retryAfter: 60 }
+  }
+  current.count += 1
+  const remaining = Math.max(0, max - current.count)
+  const retryAfter = Math.max(1, Math.ceil((current.resetAt - now) / 1000))
+  return { ok: current.count <= max, remaining, retryAfter }
+}
+
+const CSP_POLICY =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://web-app.pratikyeokar8b40.workers.dev; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
+
 export function createApp(authenticate: Authenticate = currentUser) {
   const app = new Hono<AppContext>()
+  app.use('*', async (c, next) => {
+    await next()
+    const headers = new Headers(c.res.headers)
+    headers.set('X-Content-Type-Options', 'nosniff')
+    headers.set('X-Frame-Options', 'DENY')
+    headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')
+    headers.set('Permissions-Policy', 'camera=(), geolocation=(), microphone=(self)')
+    headers.set('Content-Security-Policy', CSP_POLICY)
+    if (c.req.url.startsWith('https://')) {
+      headers.set('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload')
+    }
+    c.res = new Response(c.res.body, {
+      status: c.res.status,
+      statusText: c.res.statusText,
+      headers,
+    })
+  })
   app.get('/api/health', (c) => c.json({ ok: true }))
   app.use('/api/*', async (c, next) => {
     c.header('Cache-Control', 'private, no-store')
     await next()
   })
   /**
-   * Capacitor serves the packaged app from https://localhost, so its API calls
-   * are cross-origin. Only that origin is answered, and only for a request
-   * that carries a bearer token; every other origin keeps the same-origin rule
-   * enforced in `resolve`.
+   * Only exact production and Capacitor origins may receive CORS headers, and
+   * never wildcard `*`. `resolve` still enforces Bearer + Origin checks.
    */
   app.use('/api/*', async (c, next) => {
     const origin = c.req.header('Origin') ?? null
-    // The preflight carries no bearer token, so the origin alone decides here;
-    // `resolve` still requires a bearer before anything is read or written.
-    if (!isNativeAppOrigin(origin)) return next()
+    if (!isAllowedCorsOrigin(origin, c.env)) return next()
     c.header('Access-Control-Allow-Origin', origin as string)
     c.header('Vary', 'Origin')
     c.header(
@@ -165,6 +237,42 @@ export function createApp(authenticate: Authenticate = currentUser) {
     c.header('Access-Control-Max-Age', '600')
     if (c.req.method === 'OPTIONS') return c.body(null, 204)
     await next()
+  })
+  for (const protectedPath of [
+    '/api/me',
+    '/api/me/*',
+    '/api/diet',
+    '/api/diet/*',
+    '/api/nutrition/*',
+    '/api/foods',
+    '/api/workout/*',
+    '/api/logs/*',
+    '/api/routines',
+    '/api/routines/*',
+    '/api/admin/*',
+  ]) {
+    app.use(protectedPath, async (c, next) => {
+      if (c.req.method === 'OPTIONS') return next()
+      const user = await authenticate(c.req.raw, c.env)
+      if (!user) return c.json({ error: 'Sign in required.' }, 401)
+      c.set('verifiedUser', user)
+      return next()
+    })
+  }
+  app.use('/api/*', async (c, next) => {
+    if (['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) return next()
+    if (!c.env.DB) return next()
+    const user = c.get('verifiedUser')
+    const ip = c.req.header('CF-Connecting-IP') ?? c.req.header('X-Forwarded-For') ?? 'unknown'
+    const bucketKey = user ? `write:u:${user.sub}` : `write:ip:${ip}`
+    const writeLimit = await checkRateLimit(c.env.DB, bucketKey, RATE_WRITE_MAX)
+    c.header('X-RateLimit-Limit', String(RATE_WRITE_MAX))
+    c.header('X-RateLimit-Remaining', String(writeLimit.remaining))
+    if (!writeLimit.ok) {
+      c.header('Retry-After', String(writeLimit.retryAfter))
+      return c.json({ error: 'Too many write requests. Please slow down.' }, 429)
+    }
+    return next()
   })
   app.use('/api/*', async (c, next) => {
     if (c.req.path === '/api/health' || c.req.path === '/api/app-version') {
@@ -206,10 +314,24 @@ export function createApp(authenticate: Authenticate = currentUser) {
 
   app.get('/api/session', async (c) => {
     const user = await authenticate(c.req.raw, c.env)
+    const mode = sessionMode(c.req.raw, c.env)
+    const database = Boolean(c.env.DB)
+    let meData: Record<string, unknown> = {}
+    if (c.req.query('include') === 'me' && user && c.env.DB) {
+      await ensureSchema(c.env.DB)
+      if (isLocalPreview(c.req.raw, c.env)) await ensureLocalDemo(c.env.DB, user.sub)
+      const member = await bootstrapMember(c.env.DB, user)
+      const [me, progress] = await Promise.all([
+        toMe(c.env.DB, member),
+        memberProgress(c.env.DB, member.id),
+      ])
+      meData = { me, progress }
+    }
     return c.json({
       user,
-      mode: sessionMode(c.req.raw, c.env),
-      database: Boolean(c.env.DB),
+      mode,
+      database,
+      ...meData,
       // Explains a refused token on the sign-in screen (never the token).
       ...(user ? {} : { authCheck: await explainAuth(c.req.raw, c.env) }),
     })
@@ -224,14 +346,13 @@ export function createApp(authenticate: Authenticate = currentUser) {
         503,
       )
     await ensureSchema(db)
-    const [inside, board, week] = await Promise.all([
+    const [inside, board, week, total] = await Promise.all([
       occupancy(db),
       leaderboard(db, 50),
       sessionsThisWeek(db),
+      db.prepare('SELECT COUNT(*) AS n FROM members WHERE active = 1').first<{ n: number }>(),
     ])
-    const total = await db
-      .prepare('SELECT COUNT(*) AS n FROM members WHERE active = 1')
-      .first<{ n: number }>()
+    c.header('Cache-Control', 'public, max-age=15, stale-while-revalidate=60')
     return c.json({
       occupancy: inside,
       members: total?.n ?? 0,
@@ -243,10 +364,14 @@ export function createApp(authenticate: Authenticate = currentUser) {
   app.get('/api/me', async (c) => {
     const base = await resolve(c, authenticate)
     if ('error' in base) return base.error
-    const stats = await memberStats(base.db, base.member.id)
+    const [me, progress, stats] = await Promise.all([
+      toMe(base.db, base.member),
+      memberProgress(base.db, base.member.id),
+      memberStats(base.db, base.member.id),
+    ])
     return c.json({
-      me: await toMe(base.db, base.member),
-      progress: await memberProgress(base.db, base.member.id),
+      me,
+      progress,
       openSince: stats.open_since,
     })
   })
@@ -499,7 +624,16 @@ export function createApp(authenticate: Authenticate = currentUser) {
   app.get('/api/foods', async (c) => {
     const base = await activeMember(c)
     if ('error' in base) return base.error
-    const term = text(c.req.query('q'), 40)
+    const rawQ = (c.req.query('q') ?? '').trim()
+    if (rawQ.length > 80) return bad(c, 'Keep search queries under 80 characters.')
+    const limit = await checkRateLimit(base.db, `foods:${base.user.sub}`, RATE_SEARCH_MAX)
+    c.header('X-RateLimit-Limit', String(RATE_SEARCH_MAX))
+    c.header('X-RateLimit-Remaining', String(limit.remaining))
+    if (!limit.ok) {
+      c.header('Retry-After', String(limit.retryAfter))
+      return c.json({ error: 'Too many searches. Please wait a moment and try again.' }, 429)
+    }
+    const term = text(rawQ, 80)
     await ensureFoods(base.db)
     return c.json(searchFoods(term))
   })
@@ -594,12 +728,44 @@ export function createApp(authenticate: Authenticate = currentUser) {
       return bad(c, 'Pick a food from the database or one of your custom foods.')
     }
 
-    const unit = raw.unit === undefined ? 'g' : raw.unit
-    if (typeof unit !== 'string') return bad(c, 'Choose grams or a serving unit.')
-    if (unit !== 'g' && unit !== servingUnit)
-      return bad(c, `This food is measured in grams or ${servingUnit}.`)
-    const grams = unit === 'g' ? quantity : quantity * (servingGrams || 100)
-    if (grams < 1 || grams > 3000) return bad(c, 'Keep a single serving under 3000 g.')
+    const portionId = typeof raw.portionId === 'string' ? raw.portionId.trim() : ''
+    const rawUnit = raw.unit === undefined ? 'g' : raw.unit
+    if (typeof rawUnit !== 'string') return bad(c, 'Choose grams, ml or a serving unit.')
+    let unit =
+      rawUnit === 'servings' && servingUnit === 'serving' ? 'serving' : rawUnit
+    let grams = 0
+    if (portionId && foodId && !customId) {
+      const portion = await base.db
+        .prepare('SELECT label, gram_weight FROM food_portions WHERE id = ? AND food_id = ?')
+        .bind(portionId, foodId)
+        .first<{ label: string; gram_weight: number }>()
+      if (!portion) return bad(c, 'That serving portion was not found for this food.')
+      unit = portion.label
+      grams = quantity * Number(portion.gram_weight)
+    } else if (unit === 'g' || (unit === 'ml' && servingUnit === 'ml')) {
+      grams = quantity
+    } else if (unit === servingUnit) {
+      grams = quantity * (servingGrams || 100)
+    } else {
+      const matchedPortion =
+        foodId && !customId
+          ? await base.db
+              .prepare(
+                'SELECT label, gram_weight FROM food_portions WHERE food_id = ? AND LOWER(label) = LOWER(?)',
+              )
+              .bind(foodId, unit)
+              .first<{ label: string; gram_weight: number }>()
+          : null
+      if (!matchedPortion) {
+        return bad(
+          c,
+          `This food is measured in ${servingUnit === 'ml' ? 'ml or grams' : `grams or ${servingUnit}`}.`,
+        )
+      }
+      unit = matchedPortion.label
+      grams = quantity * Number(matchedPortion.gram_weight)
+    }
+    if (grams < 1 || grams > 10000) return bad(c, 'Keep a single serving between 1 and 10000 g.')
     const factor = grams / 100
     const log = {
       id: crypto.randomUUID(),
@@ -649,6 +815,53 @@ export function createApp(authenticate: Authenticate = currentUser) {
   app.post('/api/diet/logs', foodLogRoute)
   app.post('/api/nutrition/logs', foodLogRoute)
 
+  const updateFoodLogRoute = async (c: Ctx) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return bad(c, 'Send the updated quantity.')
+    const raw = body as Record<string, unknown>
+    const quantity = numberOf(raw.quantity, 0.1, 5000)
+    if (quantity === null) return bad(c, 'Enter a quantity between 0.1 and 5000.')
+
+    const id = c.req.param('id')
+    const existing = await base.db
+      .prepare('SELECT * FROM diet_logs WHERE id = ? AND member_id = ?')
+      .bind(id, base.member.id)
+      .first<Record<string, unknown>>()
+    if (!existing) return c.json({ error: 'That log entry was not found.' }, 404)
+
+    const oldQty = Math.max(0.01, Number(existing.quantity ?? 1))
+    const gramsPerUnit = Number(existing.grams ?? 100) / oldQty
+    const nextGrams = Math.round(quantity * gramsPerUnit * 10) / 10
+    if (!Number.isFinite(nextGrams) || nextGrams < 1 || nextGrams > 10000)
+      return bad(c, 'Keep a single serving between 1 and 10000 g.')
+    const oldGrams = Math.max(0.1, Number(existing.grams ?? 100))
+    const ratio = nextGrams / oldGrams
+    const calories = Math.round(Number(existing.calories ?? 0) * ratio)
+    const protein = Math.round(Number(existing.protein_g ?? 0) * ratio * 10) / 10
+    const carbs = Math.round(Number(existing.carbs_g ?? 0) * ratio * 10) / 10
+    const fat = Math.round(Number(existing.fat_g ?? 0) * ratio * 10) / 10
+    const fiber = Math.round(Number(existing.fiber_g ?? 0) * ratio * 10) / 10
+
+    await base.db
+      .prepare(
+        `UPDATE diet_logs
+         SET quantity = ?, grams = ?, calories = ?, protein_g = ?, carbs_g = ?, fat_g = ?, fiber_g = ?
+         WHERE id = ? AND member_id = ?`,
+      )
+      .bind(quantity, nextGrams, calories, protein, carbs, fat, fiber, id, base.member.id)
+      .run()
+
+    const day = String(existing.day)
+    await syncProteinBonusAfterDelete(base.db, base.member.id, day)
+    const awarded = await evaluateProteinBonus(base.db, base.member.id, day)
+    return c.json({ day: await dietDay(base.db, base.member.id, day), awarded })
+  }
+  app.patch('/api/diet/logs/:id', updateFoodLogRoute)
+  app.patch('/api/nutrition/logs/:id', updateFoodLogRoute)
+
   const deleteFoodLogRoute = async (c: Ctx) => {
     const base = await activeMember(c)
     if ('error' in base) return base.error
@@ -683,8 +896,8 @@ export function createApp(authenticate: Authenticate = currentUser) {
     if (name.length < 2) return bad(c, 'Give the dish a name.')
     const servingUnit =
       text(field('serving_label', 'servingUnit'), 12).toLowerCase() || 'katori'
-    if (!['g', 'katori', 'piece', 'serving'].includes(servingUnit))
-      return bad(c, 'Use g, katori, piece or serving as the unit.')
+    if (!['g', 'ml', 'katori', 'piece', 'serving'].includes(servingUnit))
+      return bad(c, 'Use g, ml, katori, piece or serving as the unit.')
     const servingGrams = numberOf(field('serving_grams', 'servingGrams'), 1, 2000)
     const calories = numberOf(raw.calories, 0, 900)
     const protein = numberOf(field('protein_g', 'protein'), 0, 100)
@@ -731,7 +944,8 @@ export function createApp(authenticate: Authenticate = currentUser) {
         Date.now(),
       )
       .run()
-    return c.json({ customFood: { ...food } }, 201)
+    const autoShared = await promoteCustomFoodToCatalog(base.db, food)
+    return c.json({ customFood: { ...food }, autoShared }, 201)
   }
   app.post('/api/diet/custom-foods', customFoodRoute)
   app.post('/api/nutrition/foods/custom', customFoodRoute)
@@ -864,17 +1078,21 @@ export function createApp(authenticate: Authenticate = currentUser) {
     return c.json({ day: await dayLog(base.db, base.user.sub, date) })
   })
 
-  app.delete('/api/logs/sessions/:sessionId', async (c) => {
+  const deleteSessionRoute = async (c: Ctx) => {
     const base = await activeMember(c)
     if ('error' in base) return base.error
+    const sessionId = c.req.param('sessionId') ?? ''
+    if (!sessionId) return bad(c, 'Missing workout id.')
     const date = await deleteSession(
       base.db,
       base.user.sub,
-      c.req.param('sessionId'),
+      sessionId,
     )
     if (!date) return c.json({ error: 'That workout was not found.' }, 404)
     return c.json({ ok: true, day: await dayLog(base.db, base.user.sub, date) })
-  })
+  }
+  app.delete('/api/logs/sessions/:sessionId', deleteSessionRoute)
+  app.delete('/api/workout/sessions/:sessionId', deleteSessionRoute)
 
   app.post('/api/logs/sessions/:sessionId/exercises', async (c) => {
     const base = await activeMember(c)
@@ -946,10 +1164,10 @@ export function createApp(authenticate: Authenticate = currentUser) {
     if (!sessionId || !exerciseId)
       return bad(c, 'A set needs its workout and movement.')
     const setType: SetType = raw.setType === undefined ? 'working' : isSetType(raw.setType) ? raw.setType : 'working'
-    const weightKg = numberOf(raw.weightKg, 0, 600)
-    if (weightKg === null) return bad(c, 'Log a weight between 0 and 600 kg.')
-    if (typeof raw.reps !== 'number' || !Number.isInteger(raw.reps) || raw.reps < 1 || raw.reps > 200)
-      return bad(c, 'Log whole reps between 1 and 200.')
+    const weightKg = numberOf(raw.weightKg, 0, 1000)
+    if (weightKg === null) return bad(c, 'Log a weight between 0 and 1000 kg.')
+    if (typeof raw.reps !== 'number' || !Number.isInteger(raw.reps) || raw.reps < 1 || raw.reps > 500)
+      return bad(c, 'Log whole reps between 1 and 500.')
     let rpe: number | null = null
     if (raw.rpe !== undefined && raw.rpe !== null) {
       rpe = numberOf(raw.rpe, 1, 10)
@@ -973,15 +1191,19 @@ export function createApp(authenticate: Authenticate = currentUser) {
   app.post('/api/logs/sets', saveSetRoute)
   app.post('/api/workout/sets', saveSetRoute)
 
-  app.delete('/api/logs/sets/:setId', async (c) => {
+  const deleteSetRoute = async (c: Ctx) => {
     const base = await activeMember(c)
     if ('error' in base) return base.error
-    const sessionId = await deleteSet(base.db, base.user.sub, c.req.param('setId'))
+    const setId = c.req.param('setId') ?? ''
+    if (!setId) return bad(c, 'Missing set id.')
+    const sessionId = await deleteSet(base.db, base.user.sub, setId)
     if (!sessionId) return c.json({ error: 'That set was not found.' }, 404)
     const date = await sessionDate(base.db, base.user.sub, sessionId)
     if (!date) return c.json({ ok: true })
     return c.json({ ok: true, day: await dayLog(base.db, base.user.sub, date) })
-  })
+  }
+  app.delete('/api/logs/sets/:setId', deleteSetRoute)
+  app.delete('/api/workout/sets/:setId', deleteSetRoute)
 
   app.delete('/api/logs/sessions/:sessionId/exercises/:exerciseId', async (c) => {
     const base = await activeMember(c)
@@ -1100,16 +1322,39 @@ export function createApp(authenticate: Authenticate = currentUser) {
 
   /* ---------- Nutrition read-through (D1 foods + Open Food Facts + USDA) ---------- */
 
-  app.get('/api/nutrition/search', async (c) => {
+  app.get('/api/nutrition/recent', async (c) => {
     const base = await activeMember(c)
     if ('error' in base) return base.error
-    const term = text(c.req.query('q'), 40)
+    await ensureFoods(base.db)
+    return c.json({ foods: await recentFoods(base.db, base.member.id) })
+  })
+
+  app.get('/api/nutrition/search', async (c) => {
+    const started = performance.now()
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const rawQ = (c.req.query('q') ?? '').trim()
+    if (rawQ.length > 80) return bad(c, 'Keep search queries under 80 characters.')
+    const ip = c.req.header('CF-Connecting-IP') ?? c.req.header('X-Forwarded-For') ?? 'unknown'
+    const [userLimit, ipLimit] = await Promise.all([
+      checkRateLimit(base.db, `nut-search:u:${base.user.sub}`, RATE_SEARCH_MAX),
+      checkRateLimit(base.db, `nut-search:ip:${ip}`, RATE_SEARCH_MAX * 2),
+    ])
+    c.header('X-RateLimit-Limit', String(RATE_SEARCH_MAX))
+    c.header('X-RateLimit-Remaining', String(userLimit.remaining))
+    if (!userLimit.ok || !ipLimit.ok) {
+      c.header('Retry-After', String(Math.max(userLimit.retryAfter, ipLimit.retryAfter)))
+      return c.json({ error: 'Too many nutrition searches. Please wait a moment and try again.' }, 429)
+    }
+    const term = text(rawQ, 80)
     if (term.trim().length < 2)
       return c.json({ foods: [], external: [], cached: false })
 
     await ensureFoods(base.db)
-    const d1Matches = await searchD1Foods(base.db, term)
-    if (d1Matches.length >= 8) {
+    const forceExternal = c.req.query('external') === '1'
+    const d1Matches = await searchD1Foods(base.db, term, 40, base.member.id)
+    if (!forceExternal && d1Matches.length >= 6) {
+      c.header('Server-Timing', `search;dur=${Math.round(performance.now() - started)}`)
       return c.json({
         foods: d1Matches,
         exact: true,
@@ -1123,18 +1368,20 @@ export function createApp(authenticate: Authenticate = currentUser) {
     let external: Food[] = []
     let usdaFoods: Food[] = []
     let cached = false
+    let externalAdded = 0
     if (term.trim().length >= 3) {
-      const [offResult, usdaResult] = await Promise.allSettled([
-        searchPackaged(base.db, term),
-        searchUsda(base.db, c.env.USDA_API_KEY, term),
-      ])
-      if (offResult.status === 'fulfilled') {
-        external = offResult.value.foods
-        cached = cached || offResult.value.cached
-      }
-      if (usdaResult.status === 'fulfilled') {
-        usdaFoods = usdaResult.value.foods
-        cached = cached || usdaResult.value.cached
+      const extLimit = await checkRateLimit(base.db, `nut-ext:u:${base.user.sub}`, RATE_EXTERNAL_MAX)
+      if (!extLimit.ok) {
+        if (forceExternal) {
+          c.header('Retry-After', String(extLimit.retryAfter))
+          return c.json({ error: 'External food lookup rate limit reached. Try again shortly.' }, 429)
+        }
+      } else {
+        const fetched = await fetchAndAutoSaveFoods(base.db, c.env.USDA_API_KEY, term)
+        external = fetched.external
+        usdaFoods = fetched.usdaFoods
+        cached = fetched.cached
+        externalAdded = fetched.added
       }
     }
 
@@ -1145,25 +1392,70 @@ export function createApp(authenticate: Authenticate = currentUser) {
       seen.add(food.id)
       merged.push(food)
     }
+
+    if (externalAdded > 0) {
+      for (const food of [...usdaFoods, ...external]) {
+        await resolveMissingFoodQueries(base.db, food.name, food.aliases ?? '', 'auto_added', externalAdded)
+      }
+      await logFoodSearch(base.db, {
+        query: term,
+        memberId: base.member.id,
+        d1Count: d1Matches.length,
+        externalAdded,
+        topFood: merged[0] ?? null,
+        status: 'auto_added',
+      })
+    } else if (merged.length === 0) {
+      await logFoodSearch(base.db, {
+        query: term,
+        memberId: base.member.id,
+        d1Count: d1Matches.length,
+        externalAdded: 0,
+        topFood: null,
+        status: 'missing',
+      })
+    } else if (d1Matches.length < 3) {
+      await logFoodSearch(base.db, {
+        query: term,
+        memberId: base.member.id,
+        d1Count: d1Matches.length,
+        externalAdded: 0,
+        topFood: merged[0] ?? null,
+        status: 'low_hits',
+      })
+    }
+
     if (merged.length > 0) {
+      const withPortions = await attachPortions(base.db, merged.slice(0, 40))
+      c.header('Server-Timing', `search;dur=${Math.round(performance.now() - started)}`)
       return c.json({
-        foods: merged.slice(0, 40),
+        foods: withPortions,
         exact: true,
         fallback: false,
         suggestions: [],
         external: [],
         cached,
+        autoAddedCount: externalAdded,
       })
     }
 
     // No D1/USDA match yet: fall back to the typo-tolerant/synonym food index.
     const local = searchFoods(term)
-    return c.json({ ...local, external, cached })
+    const fallbackWithPortions = await attachPortions(base.db, local.foods)
+    c.header('Server-Timing', `search;dur=${Math.round(performance.now() - started)}`)
+    return c.json({ ...local, foods: fallbackWithPortions, external, cached, autoAddedCount: 0 })
   })
 
   app.get('/api/nutrition/barcode/:code', async (c) => {
     const base = await activeMember(c)
     if ('error' in base) return base.error
+    const limit = await checkRateLimit(base.db, `nut-barcode:u:${base.user.sub}`, RATE_EXTERNAL_MAX)
+    c.header('X-RateLimit-Limit', String(RATE_EXTERNAL_MAX))
+    c.header('X-RateLimit-Remaining', String(limit.remaining))
+    if (!limit.ok) {
+      c.header('Retry-After', String(limit.retryAfter))
+      return c.json({ error: 'Too many barcode lookups. Please wait a moment.' }, 429)
+    }
     const found = await barcodeProduct(base.db, c.req.param('code'))
     if (!found)
       return c.json({ error: 'That barcode is not in Open Food Facts.' }, 404)
@@ -1446,11 +1738,159 @@ export function createApp(authenticate: Authenticate = currentUser) {
     return c.json({ plan }, 201)
   })
 
-  app.notFound((c) =>
-    c.req.path === '/api' || c.req.path.startsWith('/api/')
-      ? c.json({ error: 'Endpoint not found.' }, 404)
-      : c.env.ASSETS.fetch(c.req.raw),
-  )
+  app.get('/api/admin/food-review', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    await ensureFoods(base.db)
+    return c.json(await adminFoodReview(base.db))
+  })
+
+  app.post('/api/admin/foods/fetch', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    await ensureFoods(base.db)
+    const body: unknown = await c.req.json().catch(() => null)
+    const raw =
+      body && typeof body === 'object' && !Array.isArray(body)
+        ? (body as Record<string, unknown>)
+        : {}
+
+    if (raw.autoResolveMissing === true) {
+      const pending = await base.db
+        .prepare(
+          `SELECT DISTINCT query FROM food_search_logs
+           WHERE status IN ('missing', 'low_hits')
+           ORDER BY created_at DESC LIMIT 8`,
+        )
+        .all<{ query: string }>()
+      let totalAdded = 0
+      const details: Array<{ query: string; fetched: number; added: number }> = []
+      for (const row of pending.results) {
+        const fetched = await fetchAndAutoSaveFoods(base.db, c.env.USDA_API_KEY, row.query)
+        const combined = [...fetched.usdaFoods, ...fetched.external]
+        totalAdded += fetched.added
+        if (combined.length > 0) {
+          await base.db
+            .prepare(
+              `UPDATE food_search_logs
+               SET status = 'auto_added', external_added = MAX(external_added, ?),
+                   top_food_id = CASE WHEN top_food_id = '' THEN ? ELSE top_food_id END,
+                   top_food_name = CASE WHEN top_food_name = '' THEN ? ELSE top_food_name END
+               WHERE query = ? AND status IN ('missing', 'low_hits')`,
+            )
+            .bind(fetched.added, combined[0]!.id, combined[0]!.name, row.query)
+            .run()
+        }
+        details.push({ query: row.query, fetched: combined.length, added: fetched.added })
+      }
+      return c.json({ processed: pending.results.length, addedCount: totalAdded, details })
+    }
+
+    const q = text(raw.q, 60)
+    if (q.length < 2) return bad(c, 'Enter at least 2 characters or a barcode to fetch.')
+    const fetched = await fetchAndAutoSaveFoods(base.db, c.env.USDA_API_KEY, q)
+    const combined = [...fetched.usdaFoods, ...fetched.external]
+    const withPortions = combined.length ? await attachPortions(base.db, combined.slice(0, 25)) : []
+    if (combined.length > 0) {
+      const norm = q.toLowerCase()
+      await base.db
+        .prepare(
+          `UPDATE food_search_logs
+           SET status = 'auto_added', external_added = MAX(external_added, ?),
+               top_food_id = CASE WHEN top_food_id = '' THEN ? ELSE top_food_id END,
+               top_food_name = CASE WHEN top_food_name = '' THEN ? ELSE top_food_name END
+           WHERE query = ? AND status IN ('missing', 'low_hits')`,
+        )
+        .bind(fetched.added, combined[0]!.id, combined[0]!.name, norm)
+        .run()
+        .catch(() => undefined)
+    }
+    return c.json({
+      query: q,
+      addedCount: fetched.added,
+      cached: fetched.cached,
+      foods: withPortions,
+    })
+  })
+
+  app.post('/api/admin/foods', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    await ensureFoods(base.db)
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return bad(c, 'Send the food details.')
+    const raw = body as Record<string, unknown>
+    const name = text(raw.name, 90)
+    if (name.length < 2) return bad(c, 'Food name must be at least 2 characters.')
+    const servingUnit = text(raw.servingUnit ?? 'g', 16).toLowerCase() || 'g'
+    if (!['g', 'ml', 'serving', 'piece', 'katori', 'plate', 'bowl', 'cup'].includes(servingUnit))
+      return bad(c, 'Choose g, ml, serving, piece, katori, plate, bowl, or cup.')
+    const servingGrams = numberOf(raw.servingGrams ?? 100, 1, 2000)
+    const calories = numberOf(raw.calories, 0, 900)
+    const protein = numberOf(raw.protein ?? 0, 0, 100)
+    const carbs = numberOf(raw.carbs ?? 0, 0, 100)
+    const fat = numberOf(raw.fat ?? 0, 0, 100)
+    const fiber = numberOf(raw.fiber ?? 0, 0, 100)
+    if (
+      servingGrams === null ||
+      calories === null ||
+      protein === null ||
+      carbs === null ||
+      fat === null ||
+      fiber === null
+    )
+      return bad(c, 'Macros must be per 100 g/ml (calories 0-900, macros 0-100, serving 1-2000 g).')
+
+    const food = await adminAddFood(base.db, {
+      name,
+      localName: text(raw.localName, 80),
+      brand: text(raw.brand, 60),
+      aliases: text(raw.aliases, 200),
+      category: text(raw.category, 50) || 'Indian Staples',
+      servingUnit,
+      servingGrams,
+      portionLabel: text(raw.portionLabel, 40),
+      calories,
+      protein,
+      carbs,
+      fat,
+      fiber,
+    })
+    return c.json({ food }, 201)
+  })
+
+  app.delete('/api/admin/foods/:id', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    const id = decodeURIComponent(c.req.param('id')).slice(0, 120)
+    const deleted = await base.db
+      .prepare('DELETE FROM foods WHERE id = ? RETURNING id')
+      .bind(id)
+      .first<{ id: string }>()
+    if (!deleted) return c.json({ error: 'Food not found.' }, 404)
+    return c.json({ ok: true })
+  })
+
+  app.delete('/api/admin/food-review/:query', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    const q = decodeURIComponent(c.req.param('query')).trim().toLowerCase().slice(0, 80)
+    await base.db.prepare('DELETE FROM food_search_logs WHERE query = ?').bind(q).run()
+    return c.json({ ok: true })
+  })
+
+  app.notFound(async (c) => {
+    if (c.req.path === '/api' || c.req.path.startsWith('/api/')) {
+      return c.json({ error: 'Endpoint not found.' }, 404)
+    }
+    const asset = await c.env.ASSETS.fetch(c.req.raw)
+    return new Response(asset.body, {
+      status: asset.status,
+      statusText: asset.statusText,
+      headers: new Headers(asset.headers),
+    })
+  })
   app.onError(() =>
     Response.json(
       { error: 'Something went wrong. Please try again.' },

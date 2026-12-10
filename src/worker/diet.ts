@@ -1,9 +1,16 @@
 import FOOD_ROWS from './data/foods.json'
-import { nutritionSchema } from './nutrition'
+import {
+  CURATED_FOOD_PATCHES,
+  CURATED_INDIAN_FOODS,
+  FOODS_PATCH_VERSION,
+} from './data/indianFoods'
+import { nutritionSchema, upsertFoodsToD1 } from './nutrition'
 import { GOALS, MEALS, POINTS, PROTEIN_TARGET_RATIO } from '../shared/config'
-import { FOOD_SYNONYMS, queryTokens, rankSearch } from '../shared/search'
+import { FOOD_SYNONYMS, normalizeText, queryTokens, rankSearch } from '../shared/search'
 import type {
   AdminDietRow,
+  AdminFoodItem,
+  AdminFoodReviewResponse,
   CustomFood,
   DietDay,
   DietGoal,
@@ -12,7 +19,9 @@ import type {
   DietTargets,
   DietTotals,
   Food,
+  FoodPortion,
   Meal,
+  MissingSearchRow,
 } from '../shared/types'
 
 /** Indian staples, cooked dishes and general foods, shipped with the Worker. */
@@ -49,6 +58,8 @@ export const dietSchema = [
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     local_name TEXT NOT NULL DEFAULT '',
+    brand TEXT NOT NULL DEFAULT '',
+    aliases TEXT NOT NULL DEFAULT '',
     category TEXT NOT NULL DEFAULT '',
     serving_unit TEXT NOT NULL DEFAULT 'g',
     serving_grams REAL NOT NULL DEFAULT 100,
@@ -61,6 +72,28 @@ export const dietSchema = [
   )`,
   `CREATE INDEX IF NOT EXISTS foods_name ON foods(name COLLATE NOCASE)`,
   `CREATE INDEX IF NOT EXISTS foods_category ON foods(category)`,
+  `CREATE TABLE IF NOT EXISTS food_portions (
+    id TEXT PRIMARY KEY,
+    food_id TEXT NOT NULL REFERENCES foods(id) ON DELETE CASCADE,
+    label TEXT NOT NULL,
+    gram_weight REAL NOT NULL,
+    is_default INTEGER NOT NULL DEFAULT 0
+  )`,
+  `CREATE INDEX IF NOT EXISTS food_portions_food ON food_portions(food_id, is_default DESC, gram_weight ASC)`,
+  `CREATE TABLE IF NOT EXISTS food_search_logs (
+    id TEXT PRIMARY KEY,
+    query TEXT NOT NULL,
+    display_query TEXT NOT NULL,
+    member_id TEXT NOT NULL,
+    d1_count INTEGER NOT NULL DEFAULT 0,
+    external_added INTEGER NOT NULL DEFAULT 0,
+    top_food_id TEXT NOT NULL DEFAULT '',
+    top_food_name TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'matched',
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS food_search_logs_status_time ON food_search_logs(status, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS food_search_logs_query ON food_search_logs(query, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS diet_targets (
     member_id TEXT PRIMARY KEY,
     goal TEXT NOT NULL DEFAULT 'maintain',
@@ -148,52 +181,168 @@ export function ensureFoods(db: D1Database): Promise<void> {
   return pending
 }
 
-async function seed(db: D1Database) {
-  const done = await db
-    .prepare("SELECT value FROM app_meta WHERE key = 'foods_seed'")
+export { CURATED_FOOD_PATCHES }
+
+async function applyFoodPatch(db: D1Database) {
+  const patched = await db
+    .prepare("SELECT value FROM app_meta WHERE key = 'foods_patch'")
     .first<{ value: string }>()
-  if (done) return
-  const columns = 12
-  const perRow = Array(columns).fill('?').join(',')
-  const rowsPerStatement = Math.floor(100 / columns) // D1 caps bound parameters at 100.
+  if (patched?.value === FOODS_PATCH_VERSION) return
   const statements: D1PreparedStatement[] = []
-  for (let start = 0; start < FOOD_DATA.length; start += rowsPerStatement) {
-    const slice = FOOD_DATA.slice(start, start + rowsPerStatement)
-    const placeholders = slice.map(() => `(${perRow})`).join(',')
-    const values: (string | number)[] = []
-    slice.forEach((row, offset) => {
-      values.push(
-        `food-${start + offset}`,
-        row[0],
-        row[1],
-        row[2],
-        row[3],
-        row[4],
-        row[5],
-        row[6],
-        row[7],
-        row[8],
-        row[9],
-        row[10],
-      )
-    })
+  for (const food of CURATED_INDIAN_FOODS) {
     statements.push(
       db
         .prepare(
-          `INSERT OR IGNORE INTO foods (id, name, local_name, category, serving_unit,
+          `INSERT INTO foods (id, name, local_name, brand, aliases, category, serving_unit,
             serving_grams, calories, protein_g, carbs_g, fat_g, fiber_g, source)
-           VALUES ${placeholders}`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             name = excluded.name,
+             local_name = excluded.local_name,
+             brand = excluded.brand,
+             aliases = excluded.aliases,
+             category = excluded.category,
+             serving_unit = excluded.serving_unit,
+             serving_grams = excluded.serving_grams,
+             calories = excluded.calories,
+             protein_g = excluded.protein_g,
+             carbs_g = excluded.carbs_g,
+             fat_g = excluded.fat_g,
+             fiber_g = excluded.fiber_g,
+             source = excluded.source`,
         )
-        .bind(...values),
+        .bind(
+          food.id,
+          food.name,
+          food.localName,
+          food.brand,
+          food.aliases,
+          food.category,
+          food.servingUnit,
+          food.servingGrams,
+          food.calories,
+          food.protein,
+          food.carbs,
+          food.fat,
+          food.fiber,
+          food.source,
+        ),
     )
+    food.portions.forEach((portion, idx) => {
+      statements.push(
+        db
+          .prepare(
+            `INSERT INTO food_portions (id, food_id, label, gram_weight, is_default)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET
+               label = excluded.label,
+               gram_weight = excluded.gram_weight,
+               is_default = excluded.is_default`,
+          )
+          .bind(
+            `${food.id}:p${idx}`,
+            food.id,
+            portion.label,
+            portion.gramWeight,
+            portion.isDefault ? 1 : 0,
+          ),
+      )
+    })
   }
   for (let index = 0; index < statements.length; index += 64) {
     await db.batch(statements.slice(index, index + 64))
   }
   await db
-    .prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('foods_seed', ?)")
-    .bind(String(FOOD_COUNT))
+    .prepare(
+      `CREATE VIRTUAL TABLE IF NOT EXISTS foods_fts USING fts5(
+        name,
+        brand,
+        aliases,
+        content='foods',
+        content_rowid='rowid'
+      )`,
+    )
     .run()
+  await db.prepare("INSERT INTO foods_fts(foods_fts) VALUES('rebuild')").run()
+  await db.batch([
+    db.prepare(
+      `CREATE TRIGGER IF NOT EXISTS foods_ai AFTER INSERT ON foods BEGIN
+        INSERT INTO foods_fts(rowid, name, brand, aliases)
+        VALUES (new.rowid, new.name, new.brand, new.aliases);
+      END`,
+    ),
+    db.prepare(
+      `CREATE TRIGGER IF NOT EXISTS foods_ad AFTER DELETE ON foods BEGIN
+        INSERT INTO foods_fts(foods_fts, rowid, name, brand, aliases)
+        VALUES ('delete', old.rowid, old.name, old.brand, old.aliases);
+      END`,
+    ),
+    db.prepare(
+      `CREATE TRIGGER IF NOT EXISTS foods_au AFTER UPDATE ON foods BEGIN
+        INSERT INTO foods_fts(foods_fts, rowid, name, brand, aliases)
+        VALUES ('delete', old.rowid, old.name, old.brand, old.aliases);
+        INSERT INTO foods_fts(rowid, name, brand, aliases)
+        VALUES (new.rowid, new.name, new.brand, new.aliases);
+      END`,
+    ),
+  ])
+  await db
+    .prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('foods_fts_ready', '1')")
+    .run()
+  await db
+    .prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('foods_patch', ?)")
+    .bind(FOODS_PATCH_VERSION)
+    .run()
+}
+
+async function seed(db: D1Database) {
+  const done = await db
+    .prepare("SELECT value FROM app_meta WHERE key = 'foods_seed'")
+    .first<{ value: string }>()
+  if (!done) {
+    const columns = 12
+    const perRow = Array(columns).fill('?').join(',')
+    const rowsPerStatement = Math.floor(100 / columns) // D1 caps bound parameters at 100.
+    const statements: D1PreparedStatement[] = []
+    for (let start = 0; start < FOOD_DATA.length; start += rowsPerStatement) {
+      const slice = FOOD_DATA.slice(start, start + rowsPerStatement)
+      const placeholders = slice.map(() => `(${perRow})`).join(',')
+      const values: (string | number)[] = []
+      slice.forEach((row, offset) => {
+        values.push(
+          `food-${start + offset}`,
+          row[0],
+          row[1],
+          row[2],
+          row[3],
+          row[4],
+          row[5],
+          row[6],
+          row[7],
+          row[8],
+          row[9],
+          row[10],
+        )
+      })
+      statements.push(
+        db
+          .prepare(
+            `INSERT OR IGNORE INTO foods (id, name, local_name, category, serving_unit,
+              serving_grams, calories, protein_g, carbs_g, fat_g, fiber_g, source)
+             VALUES ${placeholders}`,
+          )
+          .bind(...values),
+      )
+    }
+    for (let index = 0; index < statements.length; index += 64) {
+      await db.batch(statements.slice(index, index + 64))
+    }
+    await db
+      .prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('foods_seed', ?)")
+      .bind(String(FOOD_COUNT))
+      .run()
+  }
+  await applyFoodPatch(db)
 }
 
 const round = (value: number, decimals = 1) => {
@@ -201,21 +350,30 @@ const round = (value: number, decimals = 1) => {
   return Math.round(value * factor) / factor
 }
 
-/** The shipped table, indexed once, so search needs no D1 round trip. */
-const FOOD_INDEX: Food[] = FOOD_DATA.map((row, index) => ({
-  id: `food-${index}`,
-  name: row[0],
-  localName: row[1],
-  category: row[2],
-  servingUnit: row[3],
-  servingGrams: row[4],
-  calories: row[5],
-  protein: row[6],
-  carbs: row[7],
-  fat: row[8],
-  fiber: row[9],
-  source: row[10],
-}))
+/** The shipped table + curated overrides, indexed once, so search needs no D1 round trip. */
+const PATCH_BY_ID = new Map(CURATED_FOOD_PATCHES.map((food) => [food.id, food]))
+const FOOD_INDEX: Food[] = [
+  ...FOOD_DATA.map((row, index) => {
+    const id = `food-${index}`
+    return (
+      PATCH_BY_ID.get(id) ?? {
+        id,
+        name: row[0],
+        localName: row[1],
+        category: row[2],
+        servingUnit: row[3],
+        servingGrams: row[4],
+        calories: row[5],
+        protein: row[6],
+        carbs: row[7],
+        fat: row[8],
+        fiber: row[9],
+        source: row[10],
+      }
+    )
+  }),
+  ...CURATED_FOOD_PATCHES.filter((food) => !food.id.startsWith('food-')),
+]
 
 export type FoodSearch = {
   foods: Food[]
@@ -252,77 +410,75 @@ export function searchFoods(term: string, limit = 40): FoodSearch {
 }
 
 /**
- * Queries the D1 `foods` table directly (seeded staples + cached USDA items)
- * using tokenized LIKE matching.
+ * Attaches multi-unit `food_portions` rows (or synthesizes a default metric/household
+ * portion) so every search result offers FatSecret-style dropdown units.
  */
-export async function searchD1Foods(
+export async function attachPortions(
   db: D1Database,
-  term: string,
-  limit = 40,
+  foods: Food[],
 ): Promise<Food[]> {
-  const tokens = queryTokens(term).filter((t) => t.length >= 2).slice(0, 5)
-  if (!tokens.length) return []
-  const clauses = tokens.map(
-    (_, index) =>
-      `(LOWER(name) LIKE ?${index + 1} OR LOWER(local_name) LIKE ?${index + 1}` +
-      ` OR REPLACE(REPLACE(LOWER(name), ' ', ''), '-', '') LIKE ?${index + 1}` +
-      ` OR REPLACE(REPLACE(LOWER(local_name), ' ', ''), '-', '') LIKE ?${index + 1})`,
-  )
-  const bindings: (string | number)[] = tokens.map((token) => `%${token}%`)
-  const phraseStr = tokens.join(' ')
-  const compactPhrase = tokens.join('')
-  const exact = phraseStr
-  const wordPrefix = `${phraseStr} %`
-  const wordCommaPrefix = `${phraseStr},%`
-  const wordSuffix = `% ${phraseStr}`
-  const wordInside = `% ${phraseStr} %`
-  const prefix = `${phraseStr}%`
-  const phrase = `%${phraseStr}%`
-  const compactLike = `%${compactPhrase}%`
-  bindings.push(
-    exact,
-    wordPrefix,
-    wordCommaPrefix,
-    wordSuffix,
-    wordInside,
-    prefix,
-    phrase,
-    compactLike,
-    limit,
-  )
-  const exactIdx = tokens.length + 1
-  const wordPrefixIdx = tokens.length + 2
-  const wordCommaIdx = tokens.length + 3
-  const wordSuffixIdx = tokens.length + 4
-  const wordInsideIdx = tokens.length + 5
-  const prefixIdx = tokens.length + 6
-  const phraseIdx = tokens.length + 7
-  const compactIdx = tokens.length + 8
-  const limitIdx = tokens.length + 9
-  const rows = await db
-    .prepare(
-      `SELECT id, name, local_name, category, serving_unit, serving_grams,
-              calories, protein_g, carbs_g, fat_g, fiber_g, source
-       FROM foods
-       WHERE ${clauses.join(' AND ')}
-       ORDER BY
-         CASE
-           WHEN LOWER(name) = ?${exactIdx} THEN 0
-           WHEN LOWER(name) LIKE ?${wordPrefixIdx} OR LOWER(name) LIKE ?${wordCommaIdx} THEN 1
-           WHEN LOWER(name) LIKE ?${wordSuffixIdx} OR LOWER(name) LIKE ?${wordInsideIdx} THEN 2
-           WHEN source IN ('usda', 'Open Food Facts') AND (LOWER(name) LIKE ?${phraseIdx} OR REPLACE(REPLACE(LOWER(name), ' ', ''), '-', '') LIKE ?${compactIdx} OR REPLACE(REPLACE(LOWER(local_name), ' ', ''), '-', '') LIKE ?${compactIdx}) THEN 3
-           WHEN LOWER(name) LIKE ?${prefixIdx} THEN 4
-           ELSE 5
-         END,
-         LENGTH(name) ASC
-       LIMIT ?${limitIdx}`,
-    )
-    .bind(...bindings)
-    .all<Record<string, unknown>>()
-  return rows.results.map((row) => ({
+  if (!foods.length) return foods
+  const byFood = new Map<string, FoodPortion[]>()
+  for (let start = 0; start < foods.length; start += 80) {
+    const slice = foods.slice(start, start + 80)
+    const placeholders = slice.map(() => '?').join(',')
+    const rows = await db
+      .prepare(
+        `SELECT id, food_id, label, gram_weight, is_default
+         FROM food_portions
+         WHERE food_id IN (${placeholders})
+         ORDER BY is_default DESC, gram_weight ASC`,
+      )
+      .bind(...slice.map((f) => f.id))
+      .all<Record<string, unknown>>()
+      .catch(() => ({ results: [] as Record<string, unknown>[] }))
+    for (const row of rows.results) {
+      const foodId = String(row.food_id)
+      const list = byFood.get(foodId) ?? []
+      list.push({
+        id: String(row.id),
+        foodId,
+        label: String(row.label),
+        gramWeight: Number(row.gram_weight ?? 100),
+        isDefault: Number(row.is_default ?? 0) === 1,
+      })
+      byFood.set(foodId, list)
+    }
+  }
+  return foods.map((food) => {
+    const explicit = byFood.get(food.id)
+    if (explicit && explicit.length > 0) {
+      return { ...food, portions: explicit }
+    }
+    const grams = food.servingGrams || 100
+    const label =
+      food.servingUnit === 'ml'
+        ? '100 ml'
+        : food.servingUnit === 'g'
+          ? '100 g'
+          : `1 ${food.servingUnit} (${grams} g)`
+    return {
+      ...food,
+      portions: [
+        {
+          id: `${food.id}:default`,
+          foodId: food.id,
+          label,
+          gramWeight: food.servingUnit === 'g' || food.servingUnit === 'ml' ? 100 : grams,
+          isDefault: true,
+        },
+      ],
+    }
+  })
+}
+
+function mapFoodRow(row: Record<string, unknown>): Food {
+  return {
     id: String(row.id),
     name: String(row.name),
     localName: String(row.local_name ?? ''),
+    brand: String(row.brand ?? ''),
+    aliases: String(row.aliases ?? ''),
     category: String(row.category ?? ''),
     servingUnit: String(row.serving_unit ?? 'g'),
     servingGrams: Number(row.serving_grams ?? 100),
@@ -332,7 +488,219 @@ export async function searchD1Foods(
     fat: Number(row.fat_g ?? 0),
     fiber: Number(row.fiber_g ?? 0),
     source: String(row.source ?? ''),
-  }))
+    ...(row.user_freq !== undefined ? { recentCount: Number(row.user_freq) } : {}),
+  }
+}
+
+/**
+ * Returns the current member's most recent / frequently logged foods so the
+ * food drawer shows instant 1-tap "Recent" picks before typing.
+ */
+export async function recentFoods(
+  db: D1Database,
+  memberId: string,
+  limit = 12,
+): Promise<Food[]> {
+  const rows = await db
+    .prepare(
+      `SELECT f.id, f.name, f.local_name, f.brand, f.aliases, f.category,
+              f.serving_unit, f.serving_grams, f.calories, f.protein_g,
+              f.carbs_g, f.fat_g, f.fiber_g, f.source,
+              COUNT(*) AS user_freq, MAX(l.created_at) AS last_used
+       FROM diet_logs l
+       JOIN foods f ON f.id = l.food_id
+       WHERE l.member_id = ?
+       GROUP BY f.id
+       ORDER BY last_used DESC, user_freq DESC
+       LIMIT ?`,
+    )
+    .bind(memberId, limit)
+    .all<Record<string, unknown>>()
+    .catch(() => ({ results: [] as Record<string, unknown>[] }))
+  return attachPortions(db, rows.results.map(mapFoodRow))
+}
+
+function buildFtsPrefixQuery(term: string): string {
+  const rawWords = normalizeText(term)
+    .split(' ')
+    .filter((w) => w.length >= 2)
+    .slice(0, 5)
+  const singWords = queryTokens(term)
+    .filter((w) => w.length >= 2)
+    .slice(0, 5)
+  const terms = rawWords.length ? rawWords : singWords
+  if (!terms.length) return ''
+  return terms
+    .map((word) => {
+      const clean = word.replace(/[^a-z0-9]/g, '')
+      return clean ? `${clean}*` : ''
+    })
+    .filter(Boolean)
+    .join(' ')
+}
+
+/**
+ * Queries D1 `foods_fts` (SQLite FTS5 prefix + alias search) ranked in
+ * FatSecret priority order:
+ *   1. Foods logged previously by the current member (`diet_logs` frequency)
+ *   2. Exact / prefix matches on `name` or `aliases`
+ *   3. Curated `seed` / Indian staples before cached external foods
+ * Falls back to tokenized LIKE if FTS5 returns < 6 matches (e.g. compact brand spellings).
+ */
+export async function searchD1Foods(
+  db: D1Database,
+  term: string,
+  limit = 40,
+  memberId?: string,
+): Promise<Food[]> {
+  const ftsQuery = buildFtsPrefixQuery(term)
+  const tokens = queryTokens(term).filter((t) => t.length >= 2).slice(0, 5)
+  const rawPhrase = normalizeText(term)
+  if (!ftsQuery && !tokens.length) return []
+
+  const phraseStr = tokens.join(' ') || rawPhrase
+  const exact = phraseStr
+  const wordPrefix = `${phraseStr} %`
+  const wordCommaPrefix = `${phraseStr},%`
+  const wordParenPrefix = `${phraseStr} (%`
+  const rawWordPrefix = `${rawPhrase} %`
+  const rawWordCommaPrefix = `${rawPhrase},%`
+  const rawWordParenPrefix = `${rawPhrase} (%`
+  const aliasMatch = `%${rawPhrase}%`
+  const prefix = `${rawPhrase}%`
+
+  let results: Food[] = []
+  if (ftsQuery) {
+    try {
+      const ftsRows = await db
+        .prepare(
+          `WITH user_freq AS (
+             SELECT food_id, COUNT(*) AS freq, MAX(created_at) AS last_used
+             FROM diet_logs
+             WHERE member_id = ?1
+             GROUP BY food_id
+           )
+           SELECT f.id, f.name, f.local_name, f.brand, f.aliases, f.category,
+                  f.serving_unit, f.serving_grams, f.calories, f.protein_g,
+                  f.carbs_g, f.fat_g, f.fiber_g, f.source,
+                  COALESCE(u.freq, 0) AS user_freq
+           FROM foods_fts fts
+           JOIN foods f ON f.rowid = fts.rowid
+           LEFT JOIN user_freq u ON u.food_id = f.id
+           WHERE foods_fts MATCH ?2
+           ORDER BY
+             CASE WHEN COALESCE(u.freq, 0) > 0 THEN 0 ELSE 1 END,
+             COALESCE(u.freq, 0) DESC,
+             CASE WHEN f.calories > 0 THEN 0 ELSE 1 END,
+             CASE
+               WHEN LOWER(f.name) = ?3 OR LOWER(f.name) = ?4 THEN 0
+               WHEN LOWER(f.name) LIKE ?5 OR LOWER(f.name) LIKE ?6 OR LOWER(f.name) LIKE ?7
+                 OR LOWER(f.name) LIKE ?8 OR LOWER(f.name) LIKE ?9 OR LOWER(f.name) LIKE ?10 THEN 1
+               WHEN LOWER(f.aliases) LIKE ?11 THEN 2
+               WHEN LOWER(f.name) LIKE ?12 THEN 3
+               ELSE 4
+             END,
+             CASE f.source
+               WHEN 'seed' THEN 0
+               WHEN 'curated' THEN 1
+               WHEN 'ifct2017' THEN 2
+               WHEN 'open-food-calories' THEN 3
+               ELSE 4
+             END,
+             LENGTH(f.name) ASC
+           LIMIT ?13`,
+        )
+        .bind(
+          memberId ?? '',
+          ftsQuery,
+          exact,
+          rawPhrase,
+          wordPrefix,
+          wordCommaPrefix,
+          wordParenPrefix,
+          rawWordPrefix,
+          rawWordCommaPrefix,
+          rawWordParenPrefix,
+          aliasMatch,
+          prefix,
+          limit,
+        )
+        .all<Record<string, unknown>>()
+      results = ftsRows.results.map(mapFoodRow)
+    } catch {
+      results = []
+    }
+  }
+
+  if (results.length < 6 && tokens.length) {
+    const clauses = tokens.map(
+      (_, index) =>
+        `(LOWER(name) LIKE ?${index + 1} OR LOWER(local_name) LIKE ?${index + 1}` +
+        ` OR LOWER(brand) LIKE ?${index + 1} OR LOWER(aliases) LIKE ?${index + 1}` +
+        ` OR REPLACE(REPLACE(LOWER(name), ' ', ''), '-', '') LIKE ?${index + 1}` +
+        ` OR REPLACE(REPLACE(LOWER(aliases), ' ', ''), '-', '') LIKE ?${index + 1})`,
+    )
+    const bindings: (string | number)[] = tokens.map((token) => `%${token}%`)
+    const compactPhrase = tokens.join('')
+    const wordSuffix = `% ${phraseStr}`
+    const wordInside = `% ${phraseStr} %`
+    const phrase = `%${phraseStr}%`
+    const compactLike = `%${compactPhrase}%`
+    bindings.push(
+      exact,
+      wordPrefix,
+      wordCommaPrefix,
+      wordSuffix,
+      wordInside,
+      prefix,
+      phrase,
+      compactLike,
+      limit,
+      rawPhrase,
+    )
+    const exactIdx = tokens.length + 1
+    const wordPrefixIdx = tokens.length + 2
+    const wordCommaIdx = tokens.length + 3
+    const wordSuffixIdx = tokens.length + 4
+    const wordInsideIdx = tokens.length + 5
+    const prefixIdx = tokens.length + 6
+    const phraseIdx = tokens.length + 7
+    const compactIdx = tokens.length + 8
+    const limitIdx = tokens.length + 9
+    const rawExactIdx = tokens.length + 10
+    const likeRows = await db
+      .prepare(
+        `SELECT id, name, local_name, brand, aliases, category, serving_unit, serving_grams,
+                calories, protein_g, carbs_g, fat_g, fiber_g, source
+         FROM foods
+         WHERE ${clauses.join(' AND ')}
+         ORDER BY
+           CASE WHEN calories > 0 THEN 0 ELSE 1 END,
+           CASE WHEN LOWER(name) = ?${exactIdx} OR LOWER(name) = ?${rawExactIdx} THEN 0 ELSE 1 END,
+           CASE
+             WHEN LOWER(name) = ?${exactIdx} OR LOWER(name) = ?${rawExactIdx} THEN 0
+             WHEN LOWER(name) LIKE ?${wordPrefixIdx} OR LOWER(name) LIKE ?${wordCommaIdx} THEN 1
+             WHEN LOWER(name) LIKE ?${wordSuffixIdx} OR LOWER(name) LIKE ?${wordInsideIdx} THEN 2
+             WHEN source IN ('seed', 'curated', 'usda', 'Open Food Facts') AND (LOWER(name) LIKE ?${phraseIdx} OR REPLACE(REPLACE(LOWER(name), ' ', ''), '-', '') LIKE ?${compactIdx} OR REPLACE(REPLACE(LOWER(aliases), ' ', ''), '-', '') LIKE ?${compactIdx}) THEN 3
+             WHEN LOWER(name) LIKE ?${prefixIdx} THEN 4
+             ELSE 5
+           END,
+           CASE source WHEN 'seed' THEN 0 WHEN 'curated' THEN 1 WHEN 'ifct2017' THEN 2 ELSE 3 END,
+           LENGTH(name) ASC
+         LIMIT ?${limitIdx}`,
+      )
+      .bind(...bindings)
+      .all<Record<string, unknown>>()
+    const seen = new Set(results.map((r) => r.id))
+    for (const row of likeRows.results.map(mapFoodRow)) {
+      if (seen.has(row.id)) continue
+      seen.add(row.id)
+      results.push(row)
+      if (results.length >= limit) break
+    }
+  }
+
+  return attachPortions(db, results.slice(0, limit))
 }
 
 /** The gym runs on IST; a member's own client sends its local date anyway. */
@@ -563,15 +931,17 @@ export async function dietDay(
   memberId: string,
   day: string,
 ): Promise<DietDay> {
-  const [targets, plan, logs, bonus, custom, water, weekDaysLogged] = await Promise.all([
-    getTargets(db, memberId),
-    latestPlan(db, memberId),
-    dietLogs(db, memberId, day),
-    hasBonus(db, memberId, day),
-    customFoods(db, memberId),
-    getWater(db, memberId, day),
-    weekLoggedDays(db, memberId, day),
-  ])
+  const [targets, plan, logs, bonus, custom, water, weekDaysLogged, recent] =
+    await Promise.all([
+      getTargets(db, memberId),
+      latestPlan(db, memberId),
+      dietLogs(db, memberId, day),
+      hasBonus(db, memberId, day),
+      customFoods(db, memberId),
+      getWater(db, memberId, day),
+      weekLoggedDays(db, memberId, day),
+      recentFoods(db, memberId, 12),
+    ])
   const totals = sumLogs(logs)
   return {
     date: day,
@@ -587,6 +957,7 @@ export async function dietDay(
     waterMl: water.ml,
     waterTargetMl: water.targetMl,
     weekDaysLogged,
+    recentFoods: recent,
   }
 }
 
@@ -668,4 +1039,345 @@ export async function adminDietRows(
       bonus: Boolean(row.bonus),
     }
   })
+}
+
+/**
+ * Records low-hit, auto-added, or missing food searches so the admin can review
+ * what members are looking for without polluting D1 on fast keystroke hits.
+ * Merges consecutive prefix keystrokes from the same member within 20s.
+ */
+export async function logFoodSearch(
+  db: D1Database,
+  opts: {
+    query: string
+    memberId: string
+    d1Count: number
+    externalAdded: number
+    topFood?: Food | null
+    status: 'missing' | 'low_hits' | 'auto_added'
+  },
+): Promise<void> {
+  const displayQuery = opts.query.trim().slice(0, 80)
+  const norm = normalizeText(displayQuery)
+  if (norm.length < 3) return
+  const now = Date.now()
+  const recent = await db
+    .prepare(
+      `SELECT id, query FROM food_search_logs
+       WHERE member_id = ? AND created_at >= ?
+       ORDER BY created_at DESC LIMIT 1`,
+    )
+    .bind(opts.memberId, now - 20_000)
+    .first<{ id: string; query: string }>()
+    .catch(() => null)
+
+  const topId = opts.topFood?.id ?? ''
+  const topName = opts.topFood?.name ?? ''
+  if (recent && (norm.startsWith(recent.query) || recent.query.startsWith(norm))) {
+    await db
+      .prepare(
+        `UPDATE food_search_logs
+         SET query = ?, display_query = ?, d1_count = ?, external_added = ?,
+             top_food_id = ?, top_food_name = ?, status = ?, created_at = ?
+         WHERE id = ?`,
+      )
+      .bind(
+        norm,
+        displayQuery,
+        opts.d1Count,
+        opts.externalAdded,
+        topId,
+        topName,
+        opts.status,
+        now,
+        recent.id,
+      )
+      .run()
+      .catch(() => undefined)
+    return
+  }
+
+  await db
+    .prepare(
+      `INSERT INTO food_search_logs (
+         id, query, display_query, member_id, d1_count, external_added,
+         top_food_id, top_food_name, status, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      crypto.randomUUID(),
+      norm,
+      displayQuery,
+      opts.memberId,
+      opts.d1Count,
+      opts.externalAdded,
+      topId,
+      topName,
+      opts.status,
+      now,
+    )
+    .run()
+    .catch(() => undefined)
+}
+
+export async function resolveMissingFoodQueries(
+  db: D1Database,
+  name: string,
+  aliases = '',
+  status: 'resolved' | 'auto_added' = 'resolved',
+  addedCount = 1,
+): Promise<void> {
+  const haystack = `${normalizeText(name)} ${normalizeText(aliases)}`.trim()
+  if (!haystack) return
+  const rows = await db
+    .prepare(
+      `SELECT DISTINCT query FROM food_search_logs WHERE status IN ('missing', 'low_hits') LIMIT 100`,
+    )
+    .all<{ query: string }>()
+    .catch(() => ({ results: [] as { query: string }[] }))
+  for (const row of rows.results) {
+    const q = row.query.trim()
+    if (!q) continue
+    if (haystack.includes(q)) {
+      await db
+        .prepare(
+          `UPDATE food_search_logs
+           SET status = ?, external_added = MAX(external_added, ?), top_food_name = CASE WHEN top_food_name = '' THEN ? ELSE top_food_name END
+           WHERE query = ? AND status IN ('missing', 'low_hits')`,
+        )
+        .bind(status, addedCount, name, q)
+        .run()
+        .catch(() => undefined)
+    }
+  }
+}
+
+/**
+ * Automatically shares valid member custom foods into the shared catalog
+ * (`source = 'community'`) if no identical food already exists, so any dish
+ * added by a member becomes searchable across the gym right away.
+ */
+export async function promoteCustomFoodToCatalog(
+  db: D1Database,
+  food: CustomFood,
+): Promise<boolean> {
+  if (food.calories <= 0 && food.protein + food.carbs + food.fat <= 0) return false
+  const existing = await db
+    .prepare('SELECT id FROM foods WHERE LOWER(name) = LOWER(?) AND calories > 0 LIMIT 1')
+    .bind(food.name.trim())
+    .first<{ id: string }>()
+    .catch(() => null)
+  if (existing) {
+    await resolveMissingFoodQueries(db, food.name, '', 'resolved', 1)
+    return false
+  }
+  const shared: Food = {
+    id: `community:${food.id}`,
+    name: food.name.trim(),
+    localName: '',
+    brand: '',
+    aliases: normalizeText(food.name),
+    category: 'community',
+    servingUnit: food.servingUnit,
+    servingGrams: food.servingGrams,
+    calories: food.calories,
+    protein: food.protein,
+    carbs: food.carbs,
+    fat: food.fat,
+    fiber: food.fiber,
+    source: 'community',
+  }
+  const inserted = await upsertFoodsToD1(db, [shared])
+  if (inserted > 0) {
+    await resolveMissingFoodQueries(db, shared.name, shared.aliases ?? '', 'resolved', 1)
+  }
+  return inserted > 0
+}
+
+export async function adminAddFood(
+  db: D1Database,
+  input: {
+    name: string
+    localName?: string
+    brand?: string
+    aliases?: string
+    category?: string
+    servingUnit: string
+    servingGrams: number
+    portionLabel?: string
+    calories: number
+    protein: number
+    carbs: number
+    fat: number
+    fiber: number
+  },
+): Promise<Food> {
+  const id = `admin:${crypto.randomUUID()}`
+  const aliases = [input.aliases ?? '', normalizeText(input.name), normalizeText(input.localName ?? '')]
+    .filter(Boolean)
+    .join(', ')
+  const food: Food = {
+    id,
+    name: input.name.trim(),
+    localName: (input.localName ?? '').trim(),
+    brand: (input.brand ?? '').trim(),
+    aliases,
+    category: (input.category ?? 'Indian Staples').trim() || 'Indian Staples',
+    servingUnit: input.servingUnit,
+    servingGrams: input.servingGrams,
+    calories: input.calories,
+    protein: input.protein,
+    carbs: input.carbs,
+    fat: input.fat,
+    fiber: input.fiber,
+    source: 'admin',
+  }
+  await db
+    .prepare(
+      `INSERT INTO foods (id, name, local_name, brand, aliases, category, serving_unit,
+        serving_grams, calories, protein_g, carbs_g, fat_g, fiber_g, source)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'admin')`,
+    )
+    .bind(
+      food.id,
+      food.name,
+      food.localName,
+      food.brand ?? '',
+      food.aliases ?? '',
+      food.category,
+      food.servingUnit,
+      food.servingGrams,
+      food.calories,
+      food.protein,
+      food.carbs,
+      food.fat,
+      food.fiber,
+    )
+    .run()
+
+  const defaultLabel =
+    (input.portionLabel ?? '').trim() ||
+    (food.servingUnit === 'ml'
+      ? `1 serving (${food.servingGrams} ml)`
+      : food.servingUnit === 'g' && food.servingGrams === 100
+        ? '100 g'
+        : `1 ${food.servingUnit} (${food.servingGrams} g)`)
+
+  await db
+    .prepare(
+      `INSERT INTO food_portions (id, food_id, label, gram_weight, is_default)
+       VALUES (?, ?, ?, ?, 1)`,
+    )
+    .bind(`${food.id}:p0`, food.id, defaultLabel, food.servingGrams)
+    .run()
+
+  if (food.servingGrams !== 100) {
+    await db
+      .prepare(
+        `INSERT OR IGNORE INTO food_portions (id, food_id, label, gram_weight, is_default)
+         VALUES (?, ?, ?, 100, 0)`,
+      )
+      .bind(`${food.id}:p100`, food.id, food.servingUnit === 'ml' ? '100 ml' : '100 g')
+      .run()
+  }
+
+  await resolveMissingFoodQueries(db, food.name, food.aliases ?? '', 'resolved', 1)
+  const [withPortions] = await attachPortions(db, [food])
+  return withPortions ?? food
+}
+
+export async function adminFoodReview(db: D1Database): Promise<AdminFoodReviewResponse> {
+  const [countsRow, missingCountsRow, missingRows, recentRows] = await Promise.all([
+    db
+      .prepare(
+        `SELECT
+           COUNT(*) AS total_foods,
+           SUM(CASE WHEN source = 'seed' THEN 1 ELSE 0 END) AS seed_foods,
+           SUM(CASE WHEN source IN ('Open Food Facts', 'usda') THEN 1 ELSE 0 END) AS auto_cached,
+           SUM(CASE WHEN source IN ('community', 'admin') THEN 1 ELSE 0 END) AS community_foods
+         FROM foods`,
+      )
+      .first<Record<string, unknown>>(),
+    db
+      .prepare(
+        `SELECT COUNT(DISTINCT query) AS pending FROM food_search_logs WHERE status IN ('missing', 'low_hits')`,
+      )
+      .first<{ pending: number }>(),
+    db
+      .prepare(
+        `SELECT
+           l.query,
+           MAX(l.display_query) AS display_query,
+           COUNT(*) AS searches,
+           MAX(l.created_at) AS last_searched_at,
+           MAX(l.d1_count) AS d1_count,
+           MAX(l.top_food_name) AS top_food_name,
+           MIN(l.status) AS status,
+           COALESCE(
+             (SELECT m.name FROM food_search_logs l2
+              LEFT JOIN members m ON m.id = l2.member_id
+              WHERE l2.query = l.query
+              ORDER BY l2.created_at DESC LIMIT 1),
+             'Member'
+           ) AS last_member_name
+         FROM food_search_logs l
+         WHERE l.status IN ('missing', 'low_hits')
+         GROUP BY l.query
+         ORDER BY MAX(l.created_at) DESC
+         LIMIT 50`,
+      )
+      .all<Record<string, unknown>>(),
+    db
+      .prepare(
+        `SELECT id, name, local_name, brand, aliases, category, serving_unit, serving_grams,
+                calories, protein_g, carbs_g, fat_g, fiber_g, source
+         FROM foods
+         WHERE source IN ('Open Food Facts', 'usda', 'community', 'admin')
+         ORDER BY rowid DESC
+         LIMIT 40`,
+      )
+      .all<Record<string, unknown>>(),
+  ])
+
+  const missing: MissingSearchRow[] = missingRows.results.map((r) => ({
+    query: String(r.query),
+    displayQuery: String(r.display_query),
+    searches: Number(r.searches),
+    lastSearchedAt: Number(r.last_searched_at),
+    lastMemberName: String(r.last_member_name || 'Member'),
+    d1Count: Number(r.d1_count ?? 0),
+    topFoodName: String(r.top_food_name ?? ''),
+    status: String(r.status),
+  }))
+
+  const mappedRecent = recentRows.results.map(mapFoodRow)
+  const withPortions = await attachPortions(db, mappedRecent)
+  const recentAdditions: AdminFoodItem[] = withPortions.map((f) => ({
+    id: f.id,
+    name: f.name,
+    localName: f.localName,
+    brand: f.brand ?? '',
+    category: f.category,
+    servingUnit: f.servingUnit,
+    servingGrams: f.servingGrams,
+    calories: f.calories,
+    protein: f.protein,
+    carbs: f.carbs,
+    fat: f.fat,
+    fiber: f.fiber,
+    source: f.source,
+    portions: f.portions ?? [],
+  }))
+
+  return {
+    stats: {
+      totalFoods: Number(countsRow?.total_foods ?? 0),
+      seedFoods: Number(countsRow?.seed_foods ?? 0),
+      autoCachedFoods: Number(countsRow?.auto_cached ?? 0),
+      communityFoods: Number(countsRow?.community_foods ?? 0),
+      pendingMissingQueries: Number(missingCountsRow?.pending ?? 0),
+    },
+    missing,
+    recentAdditions,
+  }
 }

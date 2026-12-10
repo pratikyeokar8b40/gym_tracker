@@ -10,11 +10,13 @@ import {
 } from 'lucide-react'
 import { GYM } from '../../shared/config'
 import type { PublicSummary } from '../../shared/types'
-import { Link, api, send, useApp } from '../core'
+import { Link, api, readCached, send, useApp, writeCached } from '../core'
 
 export function HomePage() {
   const { me, session, reload } = useApp()
-  const [summary, setSummary] = useState<PublicSummary | null>(null)
+  const [summary, setSummary] = useState<PublicSummary | null>(() =>
+    readCached<PublicSummary>('public-summary-v1'),
+  )
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [visitError, setVisitError] = useState('')
@@ -24,6 +26,7 @@ export function HomePage() {
       api<PublicSummary>('/api/public/summary')
         .then((data) => {
           setSummary(data)
+          writeCached('public-summary-v1', data)
           setFailed(false)
         })
         .catch(() => setFailed(true)),
@@ -67,7 +70,7 @@ export function HomePage() {
             {GYM.city} · Open {GYM.openHours}
           </span>
           <h1 className="display">
-            Floor status.
+            Home.
             <br />
             <span className="accent">1RM progression.</span>
           </h1>
@@ -89,11 +92,11 @@ export function HomePage() {
               </button>
             )}
             <Link href="/library" className={me?.active ? 'btn ghost' : 'btn'}>
-              Movement library
+              Exercise Library
               <ArrowRight size={16} strokeWidth={1.5} aria-hidden="true" />
             </Link>
             <Link href={me ? '/me' : '/leaderboard'} className="btn ghost">
-              {me ? 'Training log' : 'Active roster'}
+              {me ? 'Workout Plan' : 'Ranking'}
               <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden="true" />
             </Link>
           </div>
@@ -143,9 +146,9 @@ export function HomePage() {
 
       <section className="wrap section">
         <div className="section-head">
-          <h2>Roster standings</h2>
+          <h2>Ranking</h2>
           <Link href="/leaderboard" className="link">
-            Active roster
+            Ranking
             <ArrowUpRight size={14} strokeWidth={1.5} aria-hidden="true" />
           </Link>
         </div>
@@ -191,7 +194,7 @@ export function HomePage() {
               stays on the exercise page and a new record flags gold.
             </p>
             <Link href="/library" className="btn ghost">
-              Open the movement library
+              Open Exercise Library
               <ArrowRight size={16} strokeWidth={1.5} aria-hidden="true" />
             </Link>
           </div>

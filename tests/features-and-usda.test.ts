@@ -471,3 +471,195 @@ test('daily water tracker persists in D1, tracks weekly logged days, and clears 
   expect(putWater.waterMl).toBe(1250)
   expect(putWater.day.waterMl).toBe(1250)
 })
+
+test('nutrition unit scaling supports ml liquids, per-serving prepared dishes, and macro-complete staple ranking', async () => {
+  // Liquids default to ml and reject ml on solid-only foods
+  const milkSearch = await json<{ foods: { id: string; name: string; servingUnit: string }[] }>(
+    await call('/api/nutrition/search?q=milk', 'owner-usda'),
+  )
+  expect(milkSearch.foods[0]?.id).toBe('curated-milk')
+  expect(milkSearch.foods[0]?.servingUnit).toBe('ml')
+
+  const coffeeSearch = await json<{ foods: { id: string; name: string; servingUnit: string }[] }>(
+    await call('/api/nutrition/search?q=coffee', 'owner-usda'),
+  )
+  expect(coffeeSearch.foods[0]?.id).toBe('curated-coffee')
+  expect(coffeeSearch.foods[0]?.servingUnit).toBe('ml')
+
+  const paneerSearch = await json<{ foods: { id: string; servingUnit: string; servingGrams: number }[] }>(
+    await call('/api/nutrition/search?q=paneer%20tikka', 'owner-usda'),
+  )
+  expect(paneerSearch.foods[0]?.id).toBe('curated-paneer-tikka')
+  expect(paneerSearch.foods[0]?.servingUnit).toBe('serving')
+  expect(paneerSearch.foods[0]?.servingGrams).toBe(150)
+
+  // Solid-only sugar rejects unit 'ml'
+  const badMilkUnit = await call('/api/nutrition/logs', 'owner-usda', 'POST', {
+    meal: 'breakfast',
+    foodId: 'curated-sugar',
+    quantity: 10,
+    unit: 'ml',
+  })
+  expect(badMilkUnit.status).toBe(400)
+
+  // Log 200 ml coffee + 100 ml milk + 1 serving & 0.5 serving paneer tikka
+  const logCoffee = await json<{ log: { id: string; grams: number; calories: number } }>(
+    await call('/api/nutrition/logs', 'owner-usda', 'POST', {
+      meal: 'snacks',
+      foodId: 'curated-coffee',
+      quantity: 200,
+      unit: 'ml',
+    }),
+  )
+  expect(logCoffee.log.grams).toBe(200)
+  expect(logCoffee.log.calories).toBe(4)
+
+  const logMilk = await json<{ log: { id: string; grams: number; calories: number; protein: number } }>(
+    await call('/api/nutrition/logs', 'owner-usda', 'POST', {
+      meal: 'snacks',
+      foodId: 'curated-milk',
+      quantity: 100,
+      unit: 'ml',
+    }),
+  )
+  expect(logMilk.log.grams).toBe(100)
+  expect(logMilk.log.calories).toBe(61)
+  expect(logMilk.log.protein).toBe(3.2)
+
+  const logPaneer1 = await json<{ log: { id: string; grams: number; calories: number; protein: number } }>(
+    await call('/api/nutrition/logs', 'owner-usda', 'POST', {
+      meal: 'lunch',
+      foodId: 'curated-paneer-tikka',
+      quantity: 1,
+      unit: 'serving',
+    }),
+  )
+  expect(logPaneer1.log.grams).toBe(150)
+  expect(logPaneer1.log.calories).toBe(330)
+  expect(logPaneer1.log.protein).toBe(24)
+
+  const logPaneerHalf = await json<{ log: { id: string; grams: number; calories: number; protein: number } }>(
+    await call('/api/nutrition/logs', 'owner-usda', 'POST', {
+      meal: 'lunch',
+      foodId: 'curated-paneer-tikka',
+      quantity: 0.5,
+      unit: 'serving',
+    }),
+  )
+  expect(logPaneerHalf.log.grams).toBe(75)
+  expect(logPaneerHalf.log.calories).toBe(165)
+  expect(logPaneerHalf.log.protein).toBe(12)
+
+  for (const id of [logCoffee.log.id, logMilk.log.id, logPaneer1.log.id, logPaneerHalf.log.id]) {
+    expect((await call(`/api/nutrition/logs/${id}`, 'owner-usda', 'DELETE')).status).toBe(200)
+  }
+})
+
+test('FatSecret-style FTS5 prefix/alias search, multi-unit portions, and user recents ranking', async () => {
+  // 1. Prefix search "pan" returns Paneer & Paneer Tikka with multi-unit portions
+  const panRes = await json<{
+    foods: { id: string; name: string; portions?: { id: string; label: string; gramWeight: number }[] }[]
+  }>(await call('/api/nutrition/search?q=pan', 'owner-usda'))
+  expect(panRes.foods.length).toBeGreaterThanOrEqual(4)
+  const paneer = panRes.foods.find((f) => f.id === 'seed-paneer')
+  expect(paneer?.portions?.some((p) => p.label.includes('100 g'))).toBe(true)
+
+  // 2. Alias search "dahi" returns Curd / Dahi & Amul Masti Dahi with katori portion
+  const dahiRes = await json<{
+    foods: { id: string; name: string; portions?: { id: string; label: string; gramWeight: number }[] }[]
+  }>(await call('/api/nutrition/search?q=dahi', 'owner-usda'))
+  expect(dahiRes.foods.some((f) => f.id === 'seed-curd-dahi')).toBe(true)
+
+  // 3. Log 3 rotis via portionId ("1 roti (35 g)" -> 105 g)
+  const chapRes = await json<{
+    foods: { id: string; portions?: { id: string; label: string; gramWeight: number }[] }[]
+  }>(await call('/api/nutrition/search?q=chap', 'owner-usda'))
+  const chapati = chapRes.foods.find((f) => f.id === 'food-2157')!
+  const rotiPortion = chapati.portions!.find((p) => p.gramWeight === 35)!
+  const logRoti = await json<{ log: { id: string; grams: number; unit: string; calories: number } }>(
+    await call('/api/nutrition/logs', 'owner-usda', 'POST', {
+      meal: 'lunch',
+      foodId: chapati.id,
+      portionId: rotiPortion.id,
+      quantity: 3,
+    }),
+  )
+  expect(logRoti.log.grams).toBe(105)
+  expect(logRoti.log.unit).toBe(rotiPortion.label)
+  expect(logRoti.log.calories).toBe(312)
+
+  // 3b. Inline quantity edit (3 rotis -> 2 rotis = 70 g, 208 kcal)
+  const patchedRoti = await json<{ day: { logs: { id: string; quantity: number; grams: number; calories: number }[] } }>(
+    await call(`/api/nutrition/logs/${logRoti.log.id}`, 'owner-usda', 'PATCH', { quantity: 2 }),
+  )
+  const updatedEntry = patchedRoti.day.logs.find((l) => l.id === logRoti.log.id)
+  expect(updatedEntry?.quantity).toBe(2)
+  expect(updatedEntry?.grams).toBe(70)
+  expect(updatedEntry?.calories).toBe(208)
+
+  // 4. Verify recent foods endpoint & user frequency boost
+  const recentRes = await json<{ foods: { id: string; recentCount?: number }[] }>(
+    await call('/api/nutrition/recent', 'owner-usda'),
+  )
+  expect(recentRes.foods[0]?.id).toBe('food-2157')
+
+  const dayRes = await json<{ recentFoods?: { id: string }[] }>(
+    await call('/api/nutrition/day', 'owner-usda'),
+  )
+  expect(dayRes.recentFoods?.some((f) => f.id === 'food-2157')).toBe(true)
+
+  expect((await call(`/api/nutrition/logs/${logRoti.log.id}`, 'owner-usda', 'DELETE')).status).toBe(200)
+})
+
+
+test('Admin food search review, auto-shared custom foods, and admin add/delete', async () => {
+  // 1. Trigger a missing search by a member
+  await call('/api/nutrition/search?q=zyxrasmalai99', 'owner-usda')
+  const reviewBefore = await json<{
+    missing: { query: string; status: string }[]
+    recentAdditions: { id: string; name: string; source: string }[]
+  }>(await call('/api/admin/food-review', 'owner-usda'))
+  expect(reviewBefore.missing.some((m) => m.query === 'zyxrasmalai99')).toBe(true)
+
+  // 2. Member creates a matching custom dish -> auto-shared into D1 foods (`community`) and resolves missing query
+  const customRes = await json<{ customFood: { id: string }; autoShared?: boolean }>(
+    await call('/api/nutrition/foods/custom', 'owner-usda', 'POST', {
+      name: 'Zyxrasmalai99 Home Style',
+      serving_label: 'serving',
+      serving_grams: 120,
+      calories: 195,
+      protein_g: 5.5,
+      carbs_g: 26,
+      fat_g: 7.5,
+      fiber_g: 0.4,
+    }),
+  )
+  expect(customRes.autoShared).toBe(true)
+
+  const searchAfter = await json<{ foods: { id: string; source: string }[] }>(
+    await call('/api/nutrition/search?q=zyxrasmalai99', 'owner-usda'),
+  )
+  expect(searchAfter.foods.some((f) => f.source === 'community')).toBe(true)
+
+  // 3. Admin adds a food manually and deletes it cleanly
+  const adminCreated = await json<{ food: { id: string; name: string } }>(
+    await call('/api/admin/foods', 'owner-usda', 'POST', {
+      name: 'Admin Paneer Roll Test',
+      localName: 'Paneer Kathi Roll',
+      servingUnit: 'serving',
+      servingGrams: 180,
+      portionLabel: '1 roll (180 g)',
+      calories: 245,
+      protein: 11,
+      carbs: 28,
+      fat: 9.5,
+      fiber: 2.5,
+    }),
+  )
+  expect(adminCreated.food.name).toBe('Admin Paneer Roll Test')
+
+  const delAdminFood = await call(`/api/admin/foods/${encodeURIComponent(adminCreated.food.id)}`, 'owner-usda', 'DELETE')
+  expect(delAdminFood.status).toBe(200)
+  const delCommunity = await call(`/api/admin/foods/${encodeURIComponent(`community:${customRes.customFood.id}`)}`, 'owner-usda', 'DELETE')
+  expect(delCommunity.status).toBe(200)
+})

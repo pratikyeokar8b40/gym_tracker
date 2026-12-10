@@ -1196,3 +1196,21 @@
     font-size: 13px;
   }
 }
+
+
+.picker-splits {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.picker-splits .chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.jf-catalog-sub {
+  margin: 2px 0 4px;
+  font-size: 12px;
+}

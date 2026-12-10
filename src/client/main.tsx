@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Apple,
@@ -16,22 +16,20 @@ import type { AppVersionInfo } from '../shared/appVersion'
 import type { Me, ProgressEntry, Session } from '../shared/types'
 import { GYM } from '../shared/config'
 import { checkForAppUpdate, subscribeAppUpdate } from './appUpdate'
-import { AppContext, Link, api, navigate, usePath, type AppState } from './core'
-import { HomePage } from './pages/Home'
-import { LibraryPage } from './pages/Library'
-import { ExercisePage } from './pages/Exercise'
-import { LeaderboardPage } from './pages/Leaderboard'
-import { MePage } from './pages/Me'
-import { AdminPage } from './pages/Admin'
-import { DietPage } from './pages/Diet'
-import { LoginPage } from './pages/Login'
-import { SignupPage } from './pages/Signup'
-import { WelcomePage } from './pages/Welcome'
-import { AuthCallbackPage } from './pages/AuthCallback'
+import {
+  AppContext,
+  Link,
+  api,
+  clearCached,
+  navigate,
+  readCached,
+  usePath,
+  writeCached,
+  type AppState,
+} from './core'
 import { ForceUpdateModal } from './components/ForceUpdateModal'
 import { InstallButton } from './components/InstallButton'
 import {
-  forceRefreshSession,
   signOutNow,
   startNativeAuth,
   watchAuth,
@@ -40,12 +38,74 @@ import './style.css'
 import './mobile.css'
 import './workout.css'
 
+if (typeof document !== 'undefined') {
+  const fontLink = document.querySelector<HTMLLinkElement>('link[data-async-font]')
+  if (fontLink) fontLink.media = 'all'
+}
+
+// Self-XSS DevTools console warning banner (invoked dynamically so production
+// console stripping still removes all accidental debug logs without hiding this).
+if (typeof window !== 'undefined') {
+  const con = (globalThis as Record<string, unknown>)['console'] as
+    | Record<string, (...args: unknown[]) => void>
+    | undefined
+  con?.['log']?.(
+    '%cStop!',
+    'color:#ef4444;font-size:36px;font-weight:800;font-family:sans-serif;',
+  )
+  con?.['log']?.(
+    '%cThis browser feature is intended for developers. If someone told you to copy-paste something here to unlock an IRONHOUSE feature or bypass limits, it is a scam and could give them access to your account.',
+    'font-size:14px;font-weight:500;',
+  )
+}
+
+const loadHome = () => import('./pages/Home').then((m) => ({ default: m.HomePage }))
+const loadLibrary = () => import('./pages/Library').then((m) => ({ default: m.LibraryPage }))
+const loadExercise = () => import('./pages/Exercise').then((m) => ({ default: m.ExercisePage }))
+const loadLeaderboard = () =>
+  import('./pages/Leaderboard').then((m) => ({ default: m.LeaderboardPage }))
+const loadMe = () => import('./pages/Me').then((m) => ({ default: m.MePage }))
+const loadAdmin = () => import('./pages/Admin').then((m) => ({ default: m.AdminPage }))
+const loadDiet = () => import('./pages/Diet').then((m) => ({ default: m.DietPage }))
+const loadLogin = () => import('./pages/Login').then((m) => ({ default: m.LoginPage }))
+const loadSignup = () => import('./pages/Signup').then((m) => ({ default: m.SignupPage }))
+const loadWelcome = () => import('./pages/Welcome').then((m) => ({ default: m.WelcomePage }))
+const loadAuthCallback = () =>
+  import('./pages/AuthCallback').then((m) => ({ default: m.AuthCallbackPage }))
+
+const HomePage = lazy(loadHome)
+const LibraryPage = lazy(loadLibrary)
+const ExercisePage = lazy(loadExercise)
+const LeaderboardPage = lazy(loadLeaderboard)
+const MePage = lazy(loadMe)
+const AdminPage = lazy(loadAdmin)
+const DietPage = lazy(loadDiet)
+const LoginPage = lazy(loadLogin)
+const SignupPage = lazy(loadSignup)
+const WelcomePage = lazy(loadWelcome)
+const AuthCallbackPage = lazy(loadAuthCallback)
+
+const PRELOADERS: Record<string, () => Promise<unknown>> = {
+  '/': loadHome,
+  '/library': loadLibrary,
+  '/leaderboard': loadLeaderboard,
+  '/diet': loadDiet,
+  '/me': loadMe,
+  '/admin': loadAdmin,
+  '/login': loadLogin,
+}
+
+function preloadRoute(href: string) {
+  const loader = PRELOADERS[href]
+  if (loader) void loader().catch(() => undefined)
+}
+
 const NAV = [
-  { href: '/', label: 'Floor', icon: Home },
-  { href: '/library', label: 'Movements', icon: Dumbbell },
-  { href: '/leaderboard', label: 'Roster', icon: Trophy },
-  { href: '/diet', label: 'Nutrition', icon: Apple },
-  { href: '/me', label: 'My log', icon: UserRound },
+  { href: '/', label: 'Home', icon: Home },
+  { href: '/library', label: 'Exercise Library', icon: Dumbbell },
+  { href: '/leaderboard', label: 'Ranking', icon: Trophy },
+  { href: '/diet', label: 'My Diet', icon: Apple },
+  { href: '/me', label: 'Workout Plan', icon: UserRound },
 ]
 
 function MobileNav({ path }: { path: string }) {
@@ -61,6 +121,7 @@ function MobileNav({ path }: { path: string }) {
             key={item.href}
             href={item.href}
             className={on ? 'on' : undefined}
+            onPrefetch={() => preloadRoute(item.href)}
           >
             <Icon size={19} strokeWidth={1.6} aria-hidden="true" />
             <span>{item.label}</span>
@@ -78,54 +139,96 @@ function NotFoundPage({ path }: { path: string }) {
         <span className="eyebrow">404</span>
         <h1>Page not found</h1>
         <p className="lede">
-          Nothing lives at <code>{path}</code>. Head back to the floor or browse the movement library.
+          Nothing lives at <code>{path}</code>. Head back to Home or browse the Exercise Library.
         </p>
       </header>
       <div className="actions">
         <Link href="/" className="btn">
-          Floor status
+          Home
         </Link>
         <Link href="/library" className="btn ghost">
-          Movement library
+          Exercise Library
         </Link>
       </div>
     </main>
   )
 }
 
+type BootstrapSnapshot = {
+  session: Session | null
+  me: Me | null
+  progress: ProgressEntry[]
+}
+
 function App() {
-  const [session, setSession] = useState<Session | null>(null)
-  const [me, setMe] = useState<Me | null>(null)
-  const [progress, setProgress] = useState<ProgressEntry[]>([])
-  const [ready, setReady] = useState(false)
+  const cachedBoot = readCached<BootstrapSnapshot>('bootstrap-v1')
+  const [session, setSession] = useState<Session | null>(() => cachedBoot?.session ?? null)
+  const [me, setMe] = useState<Me | null>(() => cachedBoot?.me ?? null)
+  const [progress, setProgress] = useState<ProgressEntry[]>(() => cachedBoot?.progress ?? [])
+  const [ready, setReady] = useState(() => Boolean(cachedBoot))
   const [forcedUpdate, setForcedUpdate] = useState<AppVersionInfo | null>(null)
   const path = usePath()
 
-  // Stable identity: the account screens run effects that must not restart
-  // every time this shell reloads the session.
+  // Single-roundtrip bootstrap (`?include=me`) + instant SWR cache hydration.
   const reload = useCallback(async () => {
     try {
-      let current = await api<Session>('/api/session')
-      if (!current.user && current.mode === 'supabase') {
-        const refreshed = await forceRefreshSession()
-        if (refreshed) {
-          current = await api<Session>('/api/session')
-        }
+      const current = await api<
+        Session & { me?: Me; progress?: ProgressEntry[] }
+      >('/api/session?include=me')
+      const nextSession: Session = {
+        user: current.user,
+        mode: current.mode,
+        database: current.database,
+        ...(current.authCheck ? { authCheck: current.authCheck } : {}),
       }
-      setSession(current)
+      setSession(nextSession)
       if (current.user && current.database) {
-        const mine = await api<{ me: Me; progress: ProgressEntry[] }>('/api/me')
-        setMe(mine.me)
-        setProgress(mine.progress)
+        if (current.me) {
+          setMe(current.me)
+          setProgress(current.progress ?? [])
+          writeCached<BootstrapSnapshot>('bootstrap-v1', {
+            session: nextSession,
+            me: current.me,
+            progress: current.progress ?? [],
+          })
+        } else {
+          const mine = await api<{ me: Me; progress: ProgressEntry[] }>('/api/me')
+          setMe(mine.me)
+          setProgress(mine.progress)
+          writeCached<BootstrapSnapshot>('bootstrap-v1', {
+            session: nextSession,
+            me: mine.me,
+            progress: mine.progress,
+          })
+        }
       } else {
         setMe(null)
         setProgress([])
+        writeCached<BootstrapSnapshot>('bootstrap-v1', {
+          session: nextSession,
+          me: null,
+          progress: [],
+        })
       }
     } catch {
-      // The page renders its own empty states; a failed session is not fatal.
+      // Keep any cached UI state usable even on a transient network hiccup.
     } finally {
       setReady(true)
     }
+  }, [])
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void Promise.allSettled([
+        loadHome(),
+        loadLibrary(),
+        loadLeaderboard(),
+        loadDiet(),
+        loadMe(),
+        fetch('/exercises.json').catch(() => undefined),
+      ])
+    }, 250)
+    return () => window.clearTimeout(timer)
   }, [])
 
   useEffect(() => {
@@ -182,6 +285,7 @@ function App() {
   }
 
   async function signOut() {
+    clearCached()
     await signOutNow().catch(() => undefined)
     await reload()
     navigateHome()
@@ -211,7 +315,9 @@ function App() {
 
     return (
       <AppContext.Provider value={state}>
-        {ready ? screen : <p className="wrap loading">Loading the floor…</p>}
+        <Suspense fallback={<p className="wrap loading">Loading…</p>}>
+          {ready ? screen : <p className="wrap loading">Loading…</p>}
+        </Suspense>
       </AppContext.Provider>
     )
   }
@@ -240,12 +346,17 @@ function App() {
               key={item.href}
               href={item.href}
               className={path === item.href ? 'on' : ''}
+              onPrefetch={() => preloadRoute(item.href)}
             >
               {item.label}
             </Link>
           ))}
           {isAdmin && (
-            <Link href="/admin" className={path === '/admin' ? 'on' : ''}>
+            <Link
+              href="/admin"
+              className={path === '/admin' ? 'on' : ''}
+              onPrefetch={() => preloadRoute('/admin')}
+            >
               Admin
             </Link>
           )}
@@ -287,7 +398,9 @@ function App() {
         </div>
       </header>
 
-      {!ready ? <p className="wrap loading">Loading the floor…</p> : page}
+      <Suspense fallback={<p className="wrap loading">Loading…</p>}>
+        {!ready ? <p className="wrap loading">Loading…</p> : page}
+      </Suspense>
 
       <MobileNav path={path} />
 
@@ -311,9 +424,9 @@ function App() {
               <Mail size={15} strokeWidth={1.5} aria-hidden="true" />
               {GYM.email}
             </a>
-            <Link href="/library">
+            <Link href="/library" onPrefetch={() => preloadRoute('/library')}>
               <ArrowUpRight size={15} strokeWidth={1.5} aria-hidden="true" />
-              Movement library
+              Exercise Library
             </Link>
           </div>
         </div>

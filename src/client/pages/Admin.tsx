@@ -12,6 +12,7 @@ import {
 import type { AdminMember, Role } from '../../shared/types'
 import { api, elapsed, send, useApp } from '../core'
 import { AdminDiet } from './AdminDiet'
+import { AdminFoodReview } from './AdminFoodReview'
 
 type Inside = {
   visitId: string
@@ -39,7 +40,10 @@ export function AdminPage() {
     plan: 'monthly',
   })
 
+  const isAdmin = me?.role === 'admin'
+
   const load = useCallback(async () => {
+    if (!isAdmin) return
     try {
       const [list, live] = await Promise.all([
         api<{ members: AdminMember[] }>('/api/admin/members'),
@@ -50,13 +54,14 @@ export function AdminPage() {
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load the member desk.')
     }
-  }, [])
+  }, [isAdmin])
 
   useEffect(() => {
+    if (!isAdmin) return
     void load()
     const timer = window.setInterval(() => void load(), 15000)
     return () => window.clearInterval(timer)
-  }, [load])
+  }, [isAdmin, load])
 
   async function act(run: () => Promise<unknown>, message?: string) {
     setBusy(true)
@@ -394,6 +399,7 @@ export function AdminPage() {
       </section>
 
       <AdminDiet />
+      <AdminFoodReview />
     </main>
   )
 }

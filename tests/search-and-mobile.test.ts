@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, test } from 'bun:test'
 import { filterByMuscle, searchExercises } from '../src/client/exerciseSearch'
+import { QUICK_PRACTICE_SPLITS } from '../src/data/indianExerciseAliases'
 import { sortByPopularity } from '../src/client/popularity'
 import { MUSCLE_ID_MAP } from '../src/utils/muscleMapper'
 import type { Exercise } from '../src/shared/types'
@@ -162,5 +163,57 @@ describe('Exercise search: body parts, typos, splits & GIF-first ordering', () =
         obliques[0]!.name,
       ),
     ).toBe(true)
+  })
+
+  test('Indian gym search aliases rank expected #1 movements and Quick Practice Splits map to valid catalog IDs', () => {
+    const cases: [string, string[]][] = [
+      ['lat pull down', ['Wide-Grip_Lat_Pulldown']],
+      ['rowing', ['Seated_Cable_Rows']],
+      ['pull ups', ['Pullups']],
+      ['hyperextention', ['Hyperextensions_Back_Extensions']],
+      ['bend over back', ['Bent_Over_Barbell_Row']],
+      ['tricep push down', ['Triceps_Pushdown', 'Triceps_Pushdown_-_Rope_Attachment']],
+      [
+        'overhead extention',
+        ['Cable_Rope_Overhead_Triceps_Extension', 'Standing_Dumbbell_Triceps_Extension'],
+      ],
+      ['butterfly', ['Butterfly']],
+      ['flat bench', ['Barbell_Bench_Press_-_Medium_Grip']],
+      ['upper chest', ['Incline_Dumbbell_Press']],
+      ['side raises', ['Side_Lateral_Raise']],
+      ['front thigh', ['Leg_Extensions']],
+      ['hamstring curl', ['Lying_Leg_Curls']],
+      ['scott curl', ['Preacher_Curl']],
+    ]
+    for (const [q, allowedTop] of cases) {
+      const res = searchExercises(EXERCISES, q)
+      expect(res.items.length).toBeGreaterThan(0)
+      expect(allowedTop).toContain(res.items[0]!.id)
+    }
+
+    const byId = new Set(EXERCISES.map((e) => e.id))
+    for (const split of QUICK_PRACTICE_SPLITS) {
+      expect(split.exerciseIds.length).toBeGreaterThanOrEqual(5)
+      for (const id of split.exerciseIds) {
+        expect(byId.has(id)).toBe(true)
+      }
+    }
+  })
+
+  test('exact multi-word exercise titles are not outranked by aliases or unrelated GIF matches', () => {
+    const exactCases: [string, string][] = [
+      ['Incline Dumbbell Curl', 'Incline_Dumbbell_Curl'],
+      ['Cable Crossover', 'Cable_Crossover'],
+      ['Decline Barbell Bench Press', 'Decline_Barbell_Bench_Press'],
+      ['Chin-Up', 'Chin-Up'],
+      ['Donkey Calf Raises', 'Donkey_Calf_Raises'],
+      ['Cross Body Hammer Curl', 'Cross_Body_Hammer_Curl'],
+      ['Barbell Squat', 'Barbell_Squat'],
+      ['Bench Dips', 'Bench_Dips'],
+    ]
+    for (const [query, expectedId] of exactCases) {
+      const res = searchExercises(EXERCISES, query)
+      expect(res.items[0]?.id).toBe(expectedId)
+    }
   })
 })

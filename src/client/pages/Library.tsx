@@ -3,6 +3,7 @@ import { Check, ChevronDown, Mic, Plus, Search, X } from 'lucide-react'
 import type { Exercise } from '../../shared/types'
 import { Link, useApp } from '../core'
 import { addExerciseToToday } from '../logApi'
+import { exerciseDisplayName } from '../../data/indianExerciseAliases'
 import {
   filterByMuscle,
   searchExercises,
@@ -89,6 +90,7 @@ function LibraryCard({ exercise }: { exercise: Exercise }) {
   const [adding, setAdding] = useState(false)
   const [addError, setAddError] = useState('')
   const drawerId = `description-${exercise.id}`
+  const label = exerciseDisplayName(exercise)
 
   async function addToLog() {
     if (adding || added) return
@@ -117,7 +119,10 @@ function LibraryCard({ exercise }: { exercise: Exercise }) {
         href={`/library/${encodeURIComponent(exercise.id)}`}
         className="lib-meta"
       >
-        <h3>{exercise.name}</h3>
+        <h3>{label.primary}</h3>
+        {label.subtitle && (
+          <p className="muted small jf-catalog-sub">{label.subtitle}</p>
+        )}
         <p className="muted small">
           {titleCase(exercise.primaryMuscles[0] ?? 'full body')} ·{' '}
           {exercise.equipment === 'body only'
@@ -339,7 +344,7 @@ export function LibraryPage() {
           <Search size={16} strokeWidth={1.5} aria-hidden="true" />
           <input
             type="search"
-            placeholder="Search bench, squat, abdominals…"
+            placeholder="Search lat pull down, rowing, bench, squat…"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             aria-label="Search exercises"

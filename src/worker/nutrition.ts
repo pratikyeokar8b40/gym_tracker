@@ -12,6 +12,7 @@ import type { CustomFood, Food } from '../shared/types'
 
 const CACHE_TTL = 7 * 24 * 60 * 60 * 1000
 const EMPTY_CACHE_TTL = 5 * 60 * 1000
+const ERROR_CACHE_TTL = 60 * 1000
 const TIMEOUT_MS = 9000
 const USER_AGENT = 'IRONHOUSE-GymTracker/1.0 (gym nutrition lookup)'
 
@@ -98,9 +99,11 @@ export const toFood = (product: NutritionProduct): Food => ({
   id: `off:${product.code}`,
   name: product.name,
   localName: product.brand,
+  brand: product.brand,
+  aliases: '',
   category: 'packaged',
   servingUnit: 'g',
-  servingGrams: 100,
+  servingGrams: product.servingGrams || 100,
   calories: product.calories,
   protein: product.protein,
   carbs: product.carbs,
@@ -115,12 +118,17 @@ async function readCache(
   ttl = CACHE_TTL,
 ): Promise<string | null> {
   const row = await db
-    .prepare('SELECT payload, fetched_at FROM nutrition_cache WHERE key = ?')
+    .prepare('SELECT kind, payload, fetched_at FROM nutrition_cache WHERE key = ?')
     .bind(key)
-    .first<{ payload: string; fetched_at: number }>()
+    .first<{ kind: string; payload: string; fetched_at: number }>()
   if (!row) return null
   const age = Date.now() - Number(row.fetched_at)
-  const effectiveTtl = row.payload === '[]' ? Math.min(ttl, EMPTY_CACHE_TTL) : ttl
+  const effectiveTtl =
+    row.kind === 'error-empty'
+      ? Math.min(ttl, ERROR_CACHE_TTL)
+      : row.payload === '[]'
+        ? Math.min(ttl, EMPTY_CACHE_TTL)
+        : ttl
   if (age > effectiveTtl) return null
   return row.payload
 }
@@ -193,10 +201,13 @@ function normalizeUsdaFood(raw: unknown): Food | null {
     servingUnit === 'serving'
       ? Math.max(1, Math.min(2000, Math.round(number(item.servingSize))))
       : 100
+  const brand = String(item.brandOwner ?? item.brandName ?? '').trim().slice(0, 80)
   return {
     id: `usda:${fdcId}`,
     name,
-    localName: String(item.brandOwner ?? item.brandName ?? '').trim().slice(0, 80),
+    localName: brand,
+    brand,
+    aliases: '',
     category: String(item.foodCategory ?? 'usda').trim().slice(0, 60) || 'usda',
     servingUnit,
     servingGrams,
@@ -209,14 +220,27 @@ function normalizeUsdaFood(raw: unknown): Food | null {
   }
 }
 
-export async function upsertFoodsToD1(db: D1Database, foods: Food[]): Promise<void> {
-  if (!foods.length) return
-  const columns = 12
+const hasValidMacros = (food: Food): boolean =>
+  food.calories > 0 || food.protein > 0 || food.carbs > 0 || food.fat > 0
+
+export async function upsertFoodsToD1(db: D1Database, foods: Food[]): Promise<number> {
+  const valid = foods.filter(hasValidMacros)
+  if (!valid.length) return 0
+  const ids = valid.map((f) => f.id)
+  const existingRows = await db
+    .prepare(`SELECT id FROM foods WHERE id IN (${ids.map(() => '?').join(',')})`)
+    .bind(...ids)
+    .all<{ id: string }>()
+    .catch(() => ({ results: [] as { id: string }[] }))
+  const existing = new Set(existingRows.results.map((r) => r.id))
+  const insertedCount = valid.filter((f) => !existing.has(f.id)).length
+
+  const columns = 14
   const perRow = Array(columns).fill('?').join(',')
   const rowsPerStatement = Math.floor(100 / columns)
   const statements: D1PreparedStatement[] = []
-  for (let start = 0; start < foods.length; start += rowsPerStatement) {
-    const slice = foods.slice(start, start + rowsPerStatement)
+  for (let start = 0; start < valid.length; start += rowsPerStatement) {
+    const slice = valid.slice(start, start + rowsPerStatement)
     const placeholders = slice.map(() => `(${perRow})`).join(',')
     const values: (string | number)[] = []
     for (const food of slice) {
@@ -224,6 +248,8 @@ export async function upsertFoodsToD1(db: D1Database, foods: Food[]): Promise<vo
         food.id,
         food.name,
         food.localName,
+        food.brand ?? food.localName ?? '',
+        food.aliases ?? '',
         food.category,
         food.servingUnit,
         food.servingGrams,
@@ -238,14 +264,30 @@ export async function upsertFoodsToD1(db: D1Database, foods: Food[]): Promise<vo
     statements.push(
       db
         .prepare(
-          `INSERT OR IGNORE INTO foods (id, name, local_name, category, serving_unit,
+          `INSERT OR IGNORE INTO foods (id, name, local_name, brand, aliases, category, serving_unit,
             serving_grams, calories, protein_g, carbs_g, fat_g, fiber_g, source)
            VALUES ${placeholders}`,
         )
         .bind(...values),
     )
   }
-  await db.batch(statements)
+  const portionRows = valid.map((food) => {
+    const grams = food.servingGrams || 100
+    const label =
+      food.servingUnit === 'ml'
+        ? `${grams} ml`
+        : food.servingUnit === 'g'
+          ? '100 g'
+          : `1 ${food.servingUnit} (${grams} g)`
+    return db
+      .prepare(
+        `INSERT OR IGNORE INTO food_portions (id, food_id, label, gram_weight, is_default)
+         VALUES (?, ?, ?, ?, 1)`,
+      )
+      .bind(`${food.id}:default`, food.id, label, food.servingUnit === 'g' ? 100 : grams)
+  })
+  await db.batch([...statements, ...portionRows])
+  return insertedCount
 }
 
 export const upsertUsdaFoods = upsertFoodsToD1
@@ -258,7 +300,7 @@ export async function searchUsda(
   db: D1Database,
   apiKey: string | undefined,
   term: string,
-): Promise<{ foods: Food[]; cached: boolean }> {
+): Promise<{ foods: Food[]; cached: boolean; added?: number }> {
   if (!apiKey || !apiKey.trim()) return { foods: [], cached: false }
   const clean = term.trim().toLowerCase().slice(0, 60)
   if (clean.length < 2) return { foods: [], cached: false }
@@ -274,23 +316,27 @@ export async function searchUsda(
   const data = await fetchJson(
     `https://api.nal.usda.gov/fdc/v1/foods/search?api_key=${encodeURIComponent(apiKey.trim())}&query=${encodeURIComponent(term.trim())}&pageSize=10`,
   )
-  if (!data) return { foods: [], cached: false }
+  if (!data) {
+    await writeCache(db, key, 'error-empty', '[]')
+    return { foods: [], cached: false }
+  }
   const rows = Array.isArray(data.foods) ? (data.foods as unknown[]) : []
   const foods = rows
     .map(normalizeUsdaFood)
-    .filter((food): food is Food => food !== null)
+    .filter((food): food is Food => food !== null && hasValidMacros(food))
     .slice(0, 10)
+  let added = 0
   if (foods.length) {
-    await upsertFoodsToD1(db, foods)
+    added = await upsertFoodsToD1(db, foods)
   }
   // Cache even empty valid responses so identical searches never re-spend API quota.
   await writeCache(db, key, 'usda-search', JSON.stringify(foods))
-  return { foods, cached: false }
+  return { foods, cached: false, added }
 }
 
 /**
  * One barcode, cached by number. A successful lookup is remembered for a week,
- * then refreshed lazily on the next scan.
+ * then refreshed lazily on the next scan and persisted to D1 foods.
  */
 export async function barcodeProduct(
   db: D1Database,
@@ -315,23 +361,24 @@ export async function barcodeProduct(
     : null
   if (!product) return null
   await writeCache(db, key, 'product', JSON.stringify(product))
+  await upsertFoodsToD1(db, [toFood(product)])
   return { product, cached: false }
 }
 
 /**
  * A packaged-food search, only used when the bundled table has no close match.
- * Results are cached per query so repeat searches read D1, not the network.
+ * Results are cached per query and persisted to D1 foods so repeat searches stay fast.
  */
 export async function searchPackaged(
   db: D1Database,
   term: string,
-): Promise<{ foods: Food[]; cached: boolean }> {
+): Promise<{ foods: Food[]; cached: boolean; added?: number }> {
   const key = `search:${term.trim().toLowerCase().slice(0, 60)}`
   const hit = await readCache(db, key)
   if (hit) {
     try {
       const products = JSON.parse(hit) as NutritionProduct[]
-      return { foods: products.map(toFood), cached: true }
+      return { foods: products.map(toFood), cached: true, added: 0 }
     } catch {
       // fall through and refetch
     }
@@ -341,15 +388,19 @@ export async function searchPackaged(
       '&search_simple=1&action=process&json=1&page_size=10' +
       '&fields=code,product_name,product_name_en,brands,nutriments,serving_quantity',
   )
-  if (!data) return { foods: [], cached: false }
+  if (!data) {
+    await writeCache(db, key, 'error-empty', '[]')
+    return { foods: [], cached: false, added: 0 }
+  }
   const rows = Array.isArray(data.products) ? (data.products as unknown[]) : []
   const products = rows
     .map(fromOpenFoodFacts)
-    .filter((product): product is NutritionProduct => product !== null)
+    .filter((product): product is NutritionProduct => product !== null && hasValidMacros(toFood(product)))
     .slice(0, 8)
   const foods = products.map(toFood)
+  let added = 0
   if (products.length) {
-    await upsertFoodsToD1(db, foods)
+    added = await upsertFoodsToD1(db, foods)
     // Cache each product by barcode too, so importing needs no second fetch.
     for (const product of products) {
       await writeCache(
@@ -361,7 +412,39 @@ export async function searchPackaged(
     }
   }
   await writeCache(db, key, 'search', JSON.stringify(products))
-  return { foods, cached: false }
+  return { foods, cached: false, added }
+}
+
+/** Shared helper for fetching and auto-saving Open Food Facts + USDA items. */
+export async function fetchAndAutoSaveFoods(
+  db: D1Database,
+  usdaKey: string | undefined,
+  term: string,
+): Promise<{ external: Food[]; usdaFoods: Food[]; cached: boolean; added: number }> {
+  const trimmed = term.trim()
+  if (/^\d{6,14}$/.test(trimmed)) {
+    const found = await barcodeProduct(db, trimmed)
+    if (!found) return { external: [], usdaFoods: [], cached: false, added: 0 }
+    return {
+      external: [toFood(found.product)],
+      usdaFoods: [],
+      cached: found.cached,
+      added: found.cached ? 0 : 1,
+    }
+  }
+  const [offResult, usdaResult] = await Promise.allSettled([
+    searchPackaged(db, trimmed),
+    searchUsda(db, usdaKey, trimmed),
+  ])
+  const external = offResult.status === 'fulfilled' ? offResult.value.foods : []
+  const usdaFoods = usdaResult.status === 'fulfilled' ? usdaResult.value.foods : []
+  const cached =
+    (offResult.status === 'fulfilled' && offResult.value.cached) ||
+    (usdaResult.status === 'fulfilled' && usdaResult.value.cached)
+  const added =
+    (offResult.status === 'fulfilled' ? (offResult.value.added ?? 0) : 0) +
+    (usdaResult.status === 'fulfilled' ? (usdaResult.value.added ?? 0) : 0)
+  return { external, usdaFoods, cached, added }
 }
 
 /** Imports a packaged food into the member's own dish list (once per name). */

@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Check, Search, X } from 'lucide-react'
+import { Check, Search, Sparkles, X } from 'lucide-react'
 import type { Exercise } from '../../shared/types'
+import {
+  QUICK_PRACTICE_SPLITS,
+  exerciseDisplayName,
+} from '../../data/indianExerciseAliases'
 import { searchExercises } from '../exerciseSearch'
 import { titleCase } from '../pages/Library'
 import { sortByPopularity } from '../popularity'
@@ -118,12 +122,36 @@ export function ExercisePicker({
           <input
             type="search"
             autoFocus
-            placeholder="Search bench, squat, lateral raise…"
+            placeholder="Search lat pull down, rowing, bench, squat…"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             aria-label="Search movements"
           />
         </label>
+
+        {!query.trim() && (
+          <div className="picker-splits" role="group" aria-label="Quick Practice Splits">
+            <span className="eyebrow">Quick Practice Splits</span>
+            <div className="chip-row">
+              {QUICK_PRACTICE_SPLITS.map((split) => {
+                const remaining = split.exerciseIds.filter((id) => !added.includes(id))
+                const allAdded = remaining.length === 0
+                return (
+                  <button
+                    key={split.id}
+                    type="button"
+                    className={`chip-btn${allAdded ? ' on' : ''}`}
+                    disabled={busy || allAdded}
+                    onClick={() => void onAdd(remaining)}
+                  >
+                    <Sparkles size={12} strokeWidth={1.7} aria-hidden="true" />
+                    {split.label} · {split.exerciseIds.length}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
 
         <div className="picker-filters">
           <div className="chip-row" role="group" aria-label="Muscle group">
@@ -178,6 +206,7 @@ export function ExercisePicker({
           {filtered.map((exercise) => {
             const already = added.includes(exercise.id)
             const on = picked.includes(exercise.id)
+            const label = exerciseDisplayName(exercise)
             return (
               <li key={exercise.id}>
                 <button
@@ -191,13 +220,16 @@ export function ExercisePicker({
                     {(on || already) && <Check size={13} strokeWidth={2} />}
                   </span>
                   <ExerciseThumbnail
-                    name={exercise.name}
+                    name={label.primary}
                     gifUrl={exercise.gifUrl}
                     muscle={exercise.primaryMuscles[0]}
                     size="sm"
                   />
                   <span className="picker-copy">
-                    <strong>{exercise.name}</strong>
+                    <strong>{label.primary}</strong>
+                    {label.subtitle && (
+                      <span className="muted small">{label.subtitle}</span>
+                    )}
                     <span className="muted small">
                       {titleCase(exercise.primaryMuscles[0] ?? 'full body')} ·{' '}
                       {equipmentLabel(exercise.equipment)} · {exercise.level}

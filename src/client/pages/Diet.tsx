@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
   Activity,
+  ArrowLeft,
+  ArrowUpLeft,
   BarChart2,
   Barcode,
   Calendar,
@@ -9,12 +11,16 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Download,
   Droplets,
   Flame,
+  Globe,
   Info,
+  List,
   LogIn,
   Moon,
+  Pencil,
   PieChart,
   Plus,
   Search,
@@ -33,9 +39,10 @@ import type {
   DietLog,
   DietTargets,
   Food,
+  FoodPortion,
   Meal,
 } from '../../shared/types'
-import { Link, api, navigate, send, useApp } from '../core'
+import { Link, api, navigate, readCached, send, useApp, writeCached } from '../core'
 import { localDay, shiftDay } from '../logApi'
 
 const kcal = (value: number) => Math.round(value).toLocaleString('en-IN')
@@ -48,6 +55,7 @@ type Selected = {
   kind: 'food' | 'custom'
   id: string
   name: string
+  brand?: string
   unit: string
   grams: number
   calories: number
@@ -55,13 +63,15 @@ type Selected = {
   carbs: number
   fat: number
   fiber: number
+  portions?: FoodPortion[]
+  editLogId?: string
 }
 
 const MEAL_ORDER: { id: Meal; label: string }[] = [
   { id: 'breakfast', label: 'Breakfast' },
   { id: 'lunch', label: 'Lunch' },
   { id: 'dinner', label: 'Dinner' },
-  { id: 'pre_post', label: 'Pre / Post-Workout' },
+  { id: 'pre_post', label: 'Snacks' },
 ]
 
 function MealIcon({ meal }: { meal: Meal }) {
@@ -143,7 +153,9 @@ function DiaryWeekStrip({
 export function DietPage() {
   const { session, me } = useApp()
   const [date, setDate] = useState(localDay())
-  const [day, setDay] = useState<DietDay | null>(null)
+  const [day, setDay] = useState<DietDay | null>(() =>
+    readCached<DietDay>(`diet:${localDay()}`),
+  )
   const [error, setError] = useState('')
   const [flash, setFlash] = useState('')
   const [busy, setBusy] = useState(false)
@@ -168,6 +180,9 @@ export function DietPage() {
   const [meal, setMeal] = useState<Meal>('breakfast')
   const [quantity, setQuantity] = useState('100')
   const [unit, setUnit] = useState('g')
+  const [portionKey, setPortionKey] = useState('__g__')
+  const [editingLogId, setEditingLogId] = useState<string | null>(null)
+  const [editingQty, setEditingQty] = useState('')
 
   const [form, setForm] = useState({
     goal: 'maintain' as DietTargets['goal'],
@@ -188,12 +203,15 @@ export function DietPage() {
   })
 
   const load = useCallback(async (dayString: string) => {
+    const cachedDay = readCached<DietDay>(`diet:${dayString}`)
+    if (cachedDay) setDay(cachedDay)
     try {
       setError('')
       const data = await api<DietDay>(`/api/diet?date=${encodeURIComponent(dayString)}`)
       setDay(data)
+      writeCached(`diet:${dayString}`, data)
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load your diet log.')
+      if (!cachedDay) setError(e instanceof Error ? e.message : 'Could not load your diet log.')
     }
   }, [])
 
@@ -262,12 +280,36 @@ export function DietPage() {
         .finally(() => {
           if (live) setSearching(false)
         })
-    }, 400)
+    }, 150)
     return () => {
       live = false
       window.clearTimeout(timer)
     }
   }, [query])
+
+  async function searchGlobal() {
+    const term = query.trim()
+    if (term.length < 3 || searching) return
+    setSearching(true)
+    try {
+      const data = await api<{
+        foods: Food[]
+        exact?: boolean
+        fallback?: boolean
+        suggestions?: string[]
+        external?: Food[]
+      }>(`/api/nutrition/search?q=${encodeURIComponent(term)}&external=1`)
+      setResults(data.foods)
+      setSimilar(data.exact === false)
+      setFallback(Boolean(data.fallback))
+      setSuggestions(data.suggestions ?? [])
+      setExternal(data.external ?? [])
+    } catch {
+      // Keep current results if global lookup fails.
+    } finally {
+      setSearching(false)
+    }
+  }
 
   async function saveTargets(event: FormEvent) {
     event.preventDefault()
@@ -293,17 +335,61 @@ export function DietPage() {
     }
   }
 
-  function openMealFinder(targetMeal: Meal, tab: 'search' | 'saved' | 'barcode' = 'search') {
+  async function openMealFinder(targetMeal: Meal, tab: 'search' | 'saved' | 'barcode' = 'search') {
     setMeal(targetMeal)
     setFinderTab(tab)
+    setSelected(null)
     setFinderOpen(true)
     setError('')
   }
 
+  function openLogInDetail(log: DietLog) {
+    const safeGrams = Math.max(0.1, log.grams || 100)
+    const per100 = 100 / safeGrams
+    const gramPerUnit = log.quantity > 0 ? safeGrams / log.quantity : 1
+    setMeal(log.meal)
+    setError('')
+    setSelected({
+      kind: 'food',
+      id: log.foodId || log.id,
+      name: log.name,
+      unit: log.unit,
+      grams: gramPerUnit,
+      calories: Math.round(log.calories * per100 * 10) / 10,
+      protein: Math.round(log.protein * per100 * 10) / 10,
+      carbs: Math.round(log.carbs * per100 * 10) / 10,
+      fat: Math.round(log.fat * per100 * 10) / 10,
+      fiber: Math.round(log.fiber * per100 * 10) / 10,
+      editLogId: log.id,
+    })
+    setPortionKey(log.unit === 'ml' ? '__ml__' : log.unit === 'g' ? '__g__' : log.unit)
+    setUnit(log.unit)
+    setQuantity(String(log.quantity))
+    setFinderOpen(true)
+  }
+
   function pick(food: Selected) {
     setSelected(food)
-    setUnit(food.unit === 'g' ? 'g' : food.unit)
-    setQuantity(food.unit === 'g' ? '100' : '1')
+    if (food.kind === 'food' && food.portions && food.portions.length > 0) {
+      const def = food.portions.find((p) => p.isDefault) ?? food.portions[0]!
+      if (def.label === '100 g') {
+        setPortionKey('__g__')
+        setUnit('g')
+        setQuantity('100')
+      } else if (def.label === '100 ml') {
+        setPortionKey('__ml__')
+        setUnit('ml')
+        setQuantity('100')
+      } else {
+        setPortionKey(def.id)
+        setUnit(def.label)
+        setQuantity('1')
+      }
+      return
+    }
+    setPortionKey(food.unit === 'ml' ? '__ml__' : food.unit === 'g' ? '__g__' : food.unit)
+    setUnit(food.unit)
+    setQuantity(food.unit === 'g' || food.unit === 'ml' ? '100' : '1')
   }
 
   async function addFood() {
@@ -312,6 +398,24 @@ export function DietPage() {
     setError('')
     setFlash('')
     try {
+      if (selected.editLogId) {
+        const data = await send<{ day: DietDay; awarded: boolean }>(
+          `/api/diet/logs/${encodeURIComponent(selected.editLogId)}`,
+          'PATCH',
+          { quantity: Number(quantity) },
+        )
+        setDay(data.day)
+        setSelected(null)
+        setFinderOpen(false)
+        setFlash(`Updated ${selected.name} to ${quantity} ${unit}.`)
+        return
+      }
+      const isBaseMetric = portionKey === '__g__' || portionKey === '__ml__'
+      const payloadPortion =
+        selected.kind === 'food' &&
+        selected.portions?.some((p) => p.id === portionKey)
+          ? { portionId: portionKey }
+          : {}
       const data = await send<{ day: DietDay; awarded: boolean }>(
         '/api/diet/logs',
         'POST',
@@ -319,7 +423,8 @@ export function DietPage() {
           date,
           meal,
           quantity: Number(quantity),
-          unit,
+          unit: isBaseMetric ? (portionKey === '__ml__' ? 'ml' : 'g') : unit,
+          ...payloadPortion,
           ...(selected.kind === 'food'
             ? { foodId: selected.id }
             : { customFoodId: selected.id }),
@@ -337,6 +442,32 @@ export function DietPage() {
       )
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not log that food.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function saveLogQuantity(log: DietLog) {
+    const nextQty = Number(editingQty)
+    if (!Number.isFinite(nextQty) || nextQty < 0.1 || nextQty > 5000) {
+      setError('Enter a quantity between 0.1 and 5000.')
+      return
+    }
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      const data = await send<{ day: DietDay; awarded: boolean }>(
+        `/api/diet/logs/${encodeURIComponent(log.id)}`,
+        'PATCH',
+        { quantity: nextQty },
+      )
+      setDay(data.day)
+      setEditingLogId(null)
+      setEditingQty('')
+      setFlash(`Updated ${log.name} quantity to ${nextQty} ${log.unit}.`)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not update quantity.')
     } finally {
       setBusy(false)
     }
@@ -581,9 +712,47 @@ export function DietPage() {
   const targets = day?.targets ?? GOALS[form.goal]
   const totals = day?.totals ?? { calories: 0, protein: 0, carbs: 0, fat: 0, fiber: 0 }
   const proteinDone = day ? day.proteinPct >= PROTEIN_TARGET_RATIO * 100 : false
-  const unitOptions = selected
-    ? ['g', ...(selected.unit !== 'g' ? [selected.unit] : [])]
-    : ['g']
+  const portionChoices = useMemo(() => {
+    if (!selected) return [{ key: '__g__', label: 'g', unit: 'g', gramWeight: 1 }]
+    if (selected.editLogId) {
+      const lbl = selected.unit === 'g' ? 'g' : selected.unit === 'ml' ? 'ml' : selected.unit
+      const key = selected.unit === 'ml' ? '__ml__' : selected.unit === 'g' ? '__g__' : selected.unit
+      return [{ key, label: lbl, unit: selected.unit, gramWeight: selected.grams || 1 }]
+    }
+    if (selected.kind === 'food' && selected.portions && selected.portions.length > 0) {
+      const list = selected.portions
+        .filter((p) => {
+          const norm = p.label.trim().toLowerCase()
+          return norm !== '100 g' && norm !== '100 ml'
+        })
+        .map((p) => ({
+          key: p.id,
+          label: p.label,
+          unit: p.label,
+          gramWeight: p.gramWeight,
+        }))
+      if (selected.unit === 'ml') {
+        list.push({ key: '__ml__', label: 'ml', unit: 'ml', gramWeight: 1 })
+      }
+      list.push({ key: '__g__', label: 'g', unit: 'g', gramWeight: 1 })
+      return list
+    }
+    if (selected.unit === 'ml') {
+      return [
+        { key: '__ml__', label: 'ml', unit: 'ml', gramWeight: 1 },
+        { key: '__g__', label: 'g', unit: 'g', gramWeight: 1 },
+      ]
+    }
+    if (selected.unit === 'g') {
+      return [{ key: '__g__', label: 'g', unit: 'g', gramWeight: 1 }]
+    }
+    return [
+      { key: selected.unit, label: selected.unit, unit: selected.unit, gramWeight: selected.grams || 100 },
+      { key: '__g__', label: 'g', unit: 'g', gramWeight: 1 },
+    ]
+  }, [selected])
+  const activePortion =
+    portionChoices.find((choice) => choice.key === portionKey) ?? portionChoices[0]!
   const today = localDay()
   const canLogOnDate = date >= localDay(-6) && date <= today
 
@@ -618,9 +787,7 @@ export function DietPage() {
   const parsedQty = Number(quantity)
   const previewGrams =
     selected && Number.isFinite(parsedQty) && parsedQty > 0
-      ? unit === 'g'
-        ? parsedQty
-        : parsedQty * selected.grams
+      ? parsedQty * activePortion.gramWeight
       : 0
   const previewFactor = previewGrams / 100
 
@@ -862,7 +1029,7 @@ export function DietPage() {
           const mealProtein = logs.reduce((sum, log) => sum + log.protein, 0)
           const mealCarbs = logs.reduce((sum, log) => sum + log.carbs, 0)
           const mealFat = logs.reduce((sum, log) => sum + log.fat, 0)
-          const isOpen = expandedMeals[item.id] ?? logs.length > 0
+          const isOpen = expandedMeals[item.id] === true
 
           return (
             <section className="fs-meal-card" key={item.id}>
@@ -898,27 +1065,113 @@ export function DietPage() {
                 </button>
               </div>
 
+              {logs.length > 0 && (
+                <button
+                  type="button"
+                  className="fs-meal-dropbar"
+                  onClick={() =>
+                    setExpandedMeals((prev) => ({ ...prev, [item.id]: !isOpen }))
+                  }
+                  aria-expanded={isOpen}
+                >
+                  <span>
+                    {logs.length} {logs.length === 1 ? 'item' : 'items'}
+                  </span>
+                  {isOpen ? (
+                    <ChevronUp size={16} strokeWidth={1.7} aria-hidden="true" />
+                  ) : (
+                    <ChevronDown size={16} strokeWidth={1.7} aria-hidden="true" />
+                  )}
+                </button>
+              )}
+
               {isOpen && logs.length > 0 && (
                 <ul className="diet-log fs-meal-logs">
                   {logs.map((log) => (
                     <li key={log.id}>
-                      <div>
+                      <button
+                        type="button"
+                        className="food-pick"
+                        style={{ padding: 0, width: 'auto', flex: 1 }}
+                        onClick={() => openLogInDetail(log)}
+                        disabled={!canLogOnDate}
+                      >
                         <strong>{log.name}</strong>
                         <span className="muted small mono">
-                          {log.quantity} {log.unit === 'g' ? 'g' : log.unit} ({log.grams} g) ·{' '}
+                          {log.quantity} {log.unit}
+                          {log.unit !== 'g' && log.unit !== 'ml' ? ` (${log.grams} g)` : ''} ·{' '}
                           {kcal(log.calories)} kcal · P {log.protein}g / C {log.carbs}g / F{' '}
                           {log.fat}g
                         </span>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn ghost small danger"
-                        aria-label={`Remove ${log.name}`}
-                        disabled={busy}
-                        onClick={() => void removeLog(log)}
-                      >
-                        <Trash2 size={14} strokeWidth={1.5} aria-hidden="true" />
                       </button>
+                      <div className="fs-log-actions">
+                        {canLogOnDate && editingLogId === log.id ? (
+                          <form
+                            className="fs-inline-qty"
+                            onSubmit={(e) => {
+                              e.preventDefault()
+                              void saveLogQuantity(log)
+                            }}
+                          >
+                            <input
+                              className="input"
+                              type="number"
+                              step="any"
+                              min="0.1"
+                              max="5000"
+                              autoFocus
+                              value={editingQty}
+                              onChange={(e) => setEditingQty(e.target.value)}
+                              aria-label={`Quantity for ${log.name}`}
+                            />
+                            <button
+                              type="submit"
+                              className="btn ghost small"
+                              disabled={busy}
+                              title="Save quantity"
+                              aria-label={`Save quantity for ${log.name}`}
+                            >
+                              <Check size={14} strokeWidth={1.8} aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn ghost small"
+                              onClick={() => {
+                                setEditingLogId(null)
+                                setEditingQty('')
+                              }}
+                              aria-label="Cancel edit"
+                            >
+                              <X size={14} strokeWidth={1.5} aria-hidden="true" />
+                            </button>
+                          </form>
+                        ) : (
+                          canLogOnDate && (
+                            <button
+                              type="button"
+                              className="btn ghost small"
+                              aria-label={`Edit quantity for ${log.name}`}
+                              title="Change quantity"
+                              disabled={busy}
+                              onClick={() => {
+                                setEditingLogId(log.id)
+                                setEditingQty(String(log.quantity))
+                              }}
+                            >
+                              <Pencil size={13} strokeWidth={1.5} aria-hidden="true" />
+                            </button>
+                          )
+                        )}
+                        <button
+                          type="button"
+                          className="btn ghost small danger"
+                          aria-label={`Remove ${log.name}`}
+                          disabled={busy}
+                          onClick={() => void removeLog(log)}
+                        >
+                          <Trash2 size={14} strokeWidth={1.5} aria-hidden="true" />
+                        </button>
+                      </div>
                     </li>
                   ))}
                 </ul>
@@ -997,8 +1250,8 @@ export function DietPage() {
             <Activity size={20} strokeWidth={1.8} aria-hidden="true" />
           </span>
           <div className="fs-extra-copy">
-            <strong>Add Exercise / Workout</strong>
-            <span className="muted small">Open Jefit workout log &amp; sets</span>
+            <strong>Workout Plan</strong>
+            <span className="muted small">Open your workout log &amp; sets</span>
           </div>
           <ChevronRight size={16} strokeWidth={1.6} className="muted" aria-hidden="true" />
         </button>
@@ -1096,6 +1349,133 @@ export function DietPage() {
         </button>
       </div>
 
+      {/* Bottom Summary Card with Waffle Progress Grid & Macro Donut Graph */}
+      <section className="panel fs-bottom-summary" aria-label="Daily nutrition summary graph">
+        <div className="fs-summary-top">
+          <div className="fs-summary-metrics">
+            <strong style={{ fontSize: 16 }}>Summary</strong>
+            <div className="fs-summary-line">
+              <span className="muted">Calories Remaining</span>
+              <strong className="mono">
+                {overBudget ? `${Math.abs(remainingKcal)} over` : kcal(remainingKcal)}
+              </strong>
+            </div>
+            <div className="fs-summary-line">
+              <span className="muted">Calories Consumed</span>
+              <strong className="mono">{kcal(totals.calories)}</strong>
+            </div>
+            <div className="fs-summary-line small">
+              <span className="muted">{calPct}% of Calorie Target</span>
+              <span className="mono muted">{kcal(targets.calories)}</span>
+            </div>
+          </div>
+
+          <div
+            className="fs-waffle"
+            aria-label={`${Math.min(100, Math.max(0, calPct))}% of calorie goal`}
+          >
+            {Array.from({ length: 100 }, (_, index) => {
+              const rowFromTop = Math.floor(index / 10)
+              const col = index % 10
+              const fillOrder = (9 - rowFromTop) * 10 + col + 1
+              const filled = fillOrder <= Math.min(100, Math.max(0, calPct))
+              return (
+                <span
+                  key={index}
+                  className={filled ? 'fs-waffle-cell on' : 'fs-waffle-cell'}
+                />
+              )
+            })}
+          </div>
+        </div>
+
+        <div className="fs-donut-row">
+          <div className="fs-donut-legend">
+            <span className="fs-legend-item">
+              <span className="fs-dot" style={{ background: '#60a5fa' }} />
+              <span>Carbs: {splitPct.carbs}%</span>
+            </span>
+            <span className="fs-legend-item">
+              <span className="fs-dot" style={{ background: '#fbbf24' }} />
+              <span>Fat: {splitPct.fat}%</span>
+            </span>
+            <span className="fs-legend-item">
+              <span className="fs-dot" style={{ background: '#f87171' }} />
+              <span>Protein: {splitPct.protein}%</span>
+            </span>
+          </div>
+
+          {(() => {
+            const radius = 32
+            const circ = 2 * Math.PI * radius
+            const cLen = (splitPct.carbs / 100) * circ
+            const fLen = (splitPct.fat / 100) * circ
+            const pLen = Math.max(0, circ - cLen - fLen)
+            return (
+              <svg
+                width="86"
+                height="86"
+                viewBox="0 0 86 86"
+                role="img"
+                aria-label={`Macro split: Carbs ${splitPct.carbs}%, Fat ${splitPct.fat}%, Protein ${splitPct.protein}%`}
+              >
+                <g transform="rotate(-90 43 43)">
+                  <circle
+                    cx="43"
+                    cy="43"
+                    r={radius}
+                    fill="none"
+                    stroke="#60a5fa"
+                    strokeWidth="14"
+                    strokeDasharray={`${cLen} ${circ}`}
+                    strokeDashoffset="0"
+                  />
+                  <circle
+                    cx="43"
+                    cy="43"
+                    r={radius}
+                    fill="none"
+                    stroke="#fbbf24"
+                    strokeWidth="14"
+                    strokeDasharray={`${fLen} ${circ}`}
+                    strokeDashoffset={-cLen}
+                  />
+                  <circle
+                    cx="43"
+                    cy="43"
+                    r={radius}
+                    fill="none"
+                    stroke="#f87171"
+                    strokeWidth="14"
+                    strokeDasharray={`${pLen} ${circ}`}
+                    strokeDashoffset={-(cLen + fLen)}
+                  />
+                </g>
+              </svg>
+            )
+          })()}
+        </div>
+
+        <div className="fs-macro-table">
+          <div className="fs-summary-line">
+            <span>Total Fat</span>
+            <span className="mono">{round1(totals.fat)}g</span>
+          </div>
+          <div className="fs-summary-line">
+            <span>Total Carbohydrate</span>
+            <span className="mono">{round1(totals.carbs)}g</span>
+          </div>
+          <div className="fs-summary-line">
+            <span>Dietary Fiber</span>
+            <span className="mono">{round1(totals.fiber)}g</span>
+          </div>
+          <div className="fs-summary-line">
+            <span>Protein</span>
+            <span className="mono">{round1(totals.protein)}g</span>
+          </div>
+        </div>
+      </section>
+
       {/* FatSecret Food Finder Sheet (Search + Saved/Custom + Barcode + Live Serving Calc) */}
       {finderOpen && (
         <div
@@ -1105,430 +1485,642 @@ export function DietPage() {
           aria-label="Add food to diary"
         >
           <div className="picker diet-finder">
-            <header className="picker-head">
-              <div>
-                <span className="eyebrow">Food Finder</span>
-                <h2>Add to {MEAL_ORDER.find((m) => m.id === meal)?.label ?? meal}</h2>
-              </div>
-              <button
-                type="button"
-                className="btn ghost small"
-                onClick={() => setFinderOpen(false)}
-              >
-                <X size={14} strokeWidth={1.5} aria-hidden="true" />
-                Close
-              </button>
-            </header>
+            {selected ? (
+              /* ---------- Step 3: Dedicated Food Detail & Quantity Screen ---------- */
+              <div className="fs-detail-view">
+                <div className="fs-modal-bar">
+                  <button
+                    type="button"
+                    className="fs-icon-btn"
+                    onClick={() => setSelected(null)}
+                    aria-label="Back to food search"
+                  >
+                    <ArrowLeft size={17} strokeWidth={1.8} aria-hidden="true" />
+                  </button>
+                  <select
+                    className="fs-meal-select"
+                    value={meal}
+                    disabled={Boolean(selected.editLogId)}
+                    onChange={(event) => setMeal(event.target.value as Meal)}
+                    aria-label="Meal slot"
+                  >
+                    {MEAL_ORDER.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="fs-icon-btn"
+                    onClick={() => {
+                      setSelected(null)
+                      setFinderOpen(false)
+                    }}
+                    aria-label="Close food finder"
+                  >
+                    <X size={16} strokeWidth={1.8} aria-hidden="true" />
+                  </button>
+                </div>
 
-            <div className="chip-row" role="group" aria-label="Target meal slot">
-              {MEAL_ORDER.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  className={meal === m.id ? 'chip-btn on' : 'chip-btn'}
-                  onClick={() => setMeal(m.id)}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="wl-tabs" role="tablist" aria-label="Food finder modes">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={finderTab === 'search'}
-                className={finderTab === 'search' ? 'on' : undefined}
-                onClick={() => setFinderTab('search')}
-              >
-                Search database
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={finderTab === 'saved'}
-                className={finderTab === 'saved' ? 'on' : undefined}
-                onClick={() => setFinderTab('saved')}
-              >
-                Saved &amp; custom ({day?.customFoods.length ?? 0})
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={finderTab === 'barcode'}
-                className={finderTab === 'barcode' ? 'on' : undefined}
-                onClick={() => setFinderTab('barcode')}
-              >
-                Barcode
-              </button>
-            </div>
-
-            {finderTab === 'search' && (
-              <div className="fs-finder-pane">
-                <label className="search-field picker-search">
-                  <Search size={16} strokeWidth={1.5} aria-hidden="true" />
-                  <input
-                    type="search"
-                    autoFocus
-                    placeholder="Search dal, paneer, yogabar, roti, oats…"
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
-                    aria-label="Search foods"
-                  />
-                </label>
-
-                {query.trim().length < 2 && (
-                  <div className="chip-row">
-                    {['Dal', 'Roti', 'Chicken', 'Paneer', 'Rice', 'Oats', 'Yogabar'].map(
-                      (quick) => (
-                        <button
-                          key={quick}
-                          type="button"
-                          className="chip-btn"
-                          onClick={() => setQuery(quick)}
-                        >
-                          {quick}
-                        </button>
-                      ),
-                    )}
-                  </div>
-                )}
-
-                {searching && <p className="muted small">Searching Indian &amp; global foods…</p>}
-
-                {!searching && similar && results.length > 0 && (
-                  <div className="search-fallback">
-                    <p className="notice small">
-                      {fallback
-                        ? `No exact match for “${query.trim()}”. Showing popular foods.`
-                        : `Showing close matches for “${query.trim()}”.`}
+                <div>
+                  {(selected.brand || selected.kind === 'custom') && (
+                    <p className="fs-detail-brand">
+                      {selected.brand || 'Custom dish'}
                     </p>
-                    {suggestions.length > 0 && (
-                      <div className="search-chips">
-                        {suggestions.map((word) => (
-                          <button
-                            key={word}
-                            type="button"
-                            className="chip-btn"
-                            onClick={() => setQuery(word)}
-                          >
-                            {word}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
+                  )}
+                  <h2 className="fs-detail-title">{selected.name}</h2>
+                </div>
 
-                {!searching && query.trim().length >= 2 && !results.length && (
-                  <p className="muted small">
-                    Nothing close matched. Try a shorter name or add a custom food in the Saved tab.
-                  </p>
-                )}
-
-                {results.length > 0 && (
-                  <ul className="food-results">
-                    {results.map((food) => (
-                      <li key={food.id}>
-                        <button
-                          type="button"
-                          className={
-                            selected?.kind === 'food' && selected.id === food.id
-                              ? 'food-pick on'
-                              : 'food-pick'
-                          }
-                          onClick={() =>
-                            pick({
-                              kind: 'food',
-                              id: food.id,
-                              name: food.name,
-                              unit: food.servingUnit,
-                              grams: food.servingGrams,
-                              calories: food.calories,
-                              protein: food.protein,
-                              carbs: food.carbs,
-                              fat: food.fat,
-                              fiber: food.fiber,
-                            })
-                          }
-                        >
-                          <span className="food-name">
-                            {food.name}
-                            {food.localName && <em className="muted"> · {food.localName}</em>}
-                          </span>
-                          <span className="food-meta">
-                            {kcal(food.calories)} kcal · {food.protein}P / {food.carbs}C /{' '}
-                            {food.fat}F
-                            {food.servingUnit !== 'g' &&
-                              ` · 1 ${food.servingUnit} ${food.servingGrams} g`}
-                            <em className="food-source">{food.source}</em>
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-
-                {external.length > 0 && (
-                  <>
-                    <p className="label">Packaged foods · Open Food Facts</p>
-                    <ul className="food-results">
-                      {external.map((food) => (
-                        <li key={food.id}>
-                          <button
-                            type="button"
-                            className="food-pick"
-                            disabled={busy}
-                            onClick={() => void importExternal(food)}
-                          >
-                            <span className="food-name">{food.name}</span>
-                            <span className="food-meta">
-                              {kcal(food.calories)} kcal / 100 g · {food.protein}P / {food.carbs}C
-                              / {food.fat}F
-                              <em className="food-source">{food.localName || 'packaged'}</em>
-                            </span>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  </>
-                )}
-              </div>
-            )}
-
-            {finderTab === 'saved' && (
-              <div className="fs-finder-pane">
-                {day?.customFoods.length ? (
-                  <div className="chips">
-                    {day.customFoods.map((food) => (
-                      <span className="chip-group" key={food.id}>
-                        <button
-                          type="button"
-                          className={
-                            selected?.kind === 'custom' && selected.id === food.id
-                              ? 'chip-btn on'
-                              : 'chip-btn'
-                          }
-                          onClick={() =>
-                            pick({
-                              kind: 'custom',
-                              id: food.id,
-                              name: food.name,
-                              unit: food.servingUnit,
-                              grams: food.servingGrams,
-                              calories: food.calories,
-                              protein: food.protein,
-                              carbs: food.carbs,
-                              fat: food.fat,
-                              fiber: food.fiber,
-                            })
-                          }
-                        >
-                          {food.name}
-                        </button>
-                        <button
-                          type="button"
-                          className="chip-del"
-                          disabled={busy}
-                          onClick={() => void removeCustomFood(food)}
-                          aria-label={`Delete ${food.name}`}
-                          title={`Delete ${food.name}`}
-                        >
-                          <X size={12} strokeWidth={1.7} aria-hidden="true" />
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="muted small">No saved dishes yet. Create one below.</p>
-                )}
-
-                <form className="form custom-form" onSubmit={saveCustom}>
-                  <label className="field wide">
-                    <span>Create custom food (per 100 g)</span>
-                    <input
-                      className="input"
-                      maxLength={80}
-                      placeholder="Mum's rajma, homemade shake…"
-                      value={custom.name}
-                      onChange={(event) => setCustom({ ...custom, name: event.target.value })}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>Serving unit</span>
-                    <select
-                      className="input"
-                      value={custom.servingUnit}
-                      onChange={(event) =>
-                        setCustom({ ...custom, servingUnit: event.target.value })
-                      }
-                    >
-                      <option value="katori">katori</option>
-                      <option value="piece">piece</option>
-                      <option value="serving">serving</option>
-                      <option value="g">g</option>
-                    </select>
-                  </label>
-                  <label className="field">
-                    <span>Serving grams</span>
-                    <input
-                      className="input"
-                      inputMode="decimal"
-                      value={custom.servingGrams}
-                      onChange={(event) =>
-                        setCustom({ ...custom, servingGrams: event.target.value })
-                      }
-                    />
-                  </label>
-                  <label className="field">
-                    <span>Calories / 100 g</span>
-                    <input
-                      className="input"
-                      inputMode="decimal"
-                      value={custom.calories}
-                      onChange={(event) => setCustom({ ...custom, calories: event.target.value })}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>Protein / 100 g</span>
-                    <input
-                      className="input"
-                      inputMode="decimal"
-                      value={custom.protein}
-                      onChange={(event) => setCustom({ ...custom, protein: event.target.value })}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>Carbs / 100 g</span>
-                    <input
-                      className="input"
-                      inputMode="decimal"
-                      value={custom.carbs}
-                      onChange={(event) => setCustom({ ...custom, carbs: event.target.value })}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>Fat / 100 g</span>
-                    <input
-                      className="input"
-                      inputMode="decimal"
-                      value={custom.fat}
-                      onChange={(event) => setCustom({ ...custom, fat: event.target.value })}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>Fiber / 100 g</span>
-                    <input
-                      className="input"
-                      inputMode="decimal"
-                      value={custom.fiber}
-                      onChange={(event) => setCustom({ ...custom, fiber: event.target.value })}
-                    />
-                  </label>
-                  <button className="btn" disabled={busy}>
-                    <Check size={16} strokeWidth={1.5} aria-hidden="true" />
-                    Save dish
-                  </button>
-                </form>
-              </div>
-            )}
-
-            {finderTab === 'barcode' && (
-              <div className="fs-finder-pane">
-                <form className="barcode-row" onSubmit={lookupBarcode}>
-                  <label className="field">
-                    <span>Barcode lookup (EAN / UPC)</span>
-                    <input
-                      className="input"
-                      inputMode="numeric"
-                      placeholder="8901234567890"
-                      maxLength={14}
-                      value={barcode}
-                      onChange={(event) => setBarcode(event.target.value)}
-                    />
-                  </label>
-                  <button type="submit" className="btn" disabled={busy}>
-                    <Barcode size={14} strokeWidth={1.5} aria-hidden="true" />
-                    Lookup
-                  </button>
-                </form>
-                {barcodeMatch && (
-                  <ul className="food-results">
-                    <li>
-                      <button
-                        type="button"
-                        className="food-pick"
-                        disabled={busy}
-                        onClick={() => void importExternal(barcodeMatch)}
-                      >
-                        <span className="food-name">
-                          {barcodeMatch.name}
-                          {barcodeMatch.localName && (
-                            <em className="muted"> · {barcodeMatch.localName}</em>
-                          )}
-                        </span>
-                        <span className="food-meta">
-                          {kcal(barcodeMatch.calories)} kcal / 100 g · {barcodeMatch.protein}P /{' '}
-                          {barcodeMatch.carbs}C / {barcodeMatch.fat}F
-                          <em className="food-source">Tap to import</em>
-                        </span>
-                      </button>
-                    </li>
-                  </ul>
-                )}
-              </div>
-            )}
-
-            {/* Live Serving Macro Calculator */}
-            {selected && (
-              <div className="add-food">
-                <div className="fs-serving-head">
-                  <strong>{selected.name}</strong>
-                  <span className="muted small mono">
-                    {Math.round(previewGrams)} g · {kcal(selected.calories * previewFactor)} kcal
+                <div className="fs-detail-inputs">
+                  <span className="muted small">
+                    {selected.editLogId ? 'Edit Logged Quantity' : 'Add to My Food Diary'}
                   </span>
-                </div>
-                <div className="fs-serving-macros mono">
-                  <span>P {round1(selected.protein * previewFactor)}g</span>
-                  <span>C {round1(selected.carbs * previewFactor)}g</span>
-                  <span>F {round1(selected.fat * previewFactor)}g</span>
-                  <span>Fiber {round1(selected.fiber * previewFactor)}g</span>
-                </div>
-                <div className="add-food-row">
-                  <label className="field">
-                    <span>Quantity</span>
+                  <div className="fs-input-row">
+                    <span className="fs-input-icon" aria-hidden="true">+/-</span>
                     <input
                       className="input"
+                      type="number"
+                      step="any"
+                      min="0.1"
+                      max="5000"
                       inputMode="decimal"
+                      autoFocus
                       value={quantity}
                       onChange={(event) => setQuantity(event.target.value)}
+                      aria-label="Quantity"
                     />
-                  </label>
-                  <label className="field">
-                    <span>Unit</span>
+                  </div>
+                  <div className="fs-input-row">
+                    <span className="fs-input-icon" aria-hidden="true">
+                      <List size={17} strokeWidth={1.7} />
+                    </span>
                     <select
                       className="input"
-                      value={unit}
-                      onChange={(event) => setUnit(event.target.value)}
+                      value={activePortion.key}
+                      disabled={Boolean(selected.editLogId)}
+                      onChange={(event) => {
+                        const nextKey = event.target.value
+                        const nextChoice = portionChoices.find((c) => c.key === nextKey)
+                        setPortionKey(nextKey)
+                        if (nextChoice) {
+                          setUnit(nextChoice.unit)
+                          setQuantity(
+                            nextKey === '__g__' || nextKey === '__ml__' ? '100' : '1',
+                          )
+                        }
+                      }}
+                      aria-label="Serving unit"
                     >
-                      {unitOptions.map((option) => (
-                        <option key={option} value={option}>
-                          {option === 'g' ? 'grams' : option}
+                      {portionChoices.map((choice) => (
+                        <option key={choice.key} value={choice.key}>
+                          {choice.label}
                         </option>
                       ))}
                     </select>
-                  </label>
+                  </div>
+                  <div className="fs-qty-chips">
+                    {(activePortion.key === '__g__' || activePortion.key === '__ml__'
+                      ? ['50', '100', '150', '200', '250']
+                      : ['0.5', '1', '1.5', '2', '3']
+                    ).map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        className={quantity === preset ? 'chip-btn on' : 'chip-btn'}
+                        onClick={() => setQuantity(preset)}
+                      >
+                        {preset}
+                        {activePortion.key === '__g__'
+                          ? 'g'
+                          : activePortion.key === '__ml__'
+                            ? 'ml'
+                            : '×'}
+                      </button>
+                    ))}
+                  </div>
                   <button
                     type="button"
-                    className="btn"
+                    className="btn fs-save-btn"
                     onClick={() => void addFood()}
-                    disabled={busy || !canLogOnDate}
+                    disabled={busy || !canLogOnDate || !Number.isFinite(parsedQty) || parsedQty <= 0}
                   >
-                    <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
-                    Add to {MEAL_ORDER.find((m) => m.id === meal)?.label ?? meal}
+                    SAVE
                   </button>
                 </div>
+
+                {(() => {
+                  const previewKcal = selected.calories * previewFactor
+                  const dailyCalPct =
+                    targets.calories > 0 ? Math.round((previewKcal / targets.calories) * 100) : 0
+                  const unitSuffix = unit === 'ml' || activePortion.label.includes('ml') ? 'ml' : 'g'
+                  return (
+                    <>
+                      <div className="fs-macro-cards">
+                        <div className="fs-macro-cell">
+                          <span>Calories</span>
+                          <strong>
+                            {kcal(previewKcal)} ({dailyCalPct}%)
+                          </strong>
+                        </div>
+                        <div className="fs-macro-cell">
+                          <span>Total Fat</span>
+                          <strong>{round1(selected.fat * previewFactor)}g</strong>
+                        </div>
+                        <div className="fs-macro-cell">
+                          <span>Total Carb</span>
+                          <strong>{round1(selected.carbs * previewFactor)}g</strong>
+                        </div>
+                        <div className="fs-macro-cell">
+                          <span>Protein</span>
+                          <strong>{round1(selected.protein * previewFactor)}g</strong>
+                        </div>
+                      </div>
+
+                      <div className="fs-nutrition-box">
+                        <strong>Nutritional Information</strong>
+                        <div className="fs-nutrition-row">
+                          <span>Serving Size</span>
+                          <strong className="mono">
+                            {Math.round(previewGrams)} {unitSuffix}
+                          </strong>
+                        </div>
+                        <div className="fs-nutrition-bar">
+                          <span style={{ width: `${Math.min(100, dailyCalPct)}%` }} />
+                        </div>
+                        <div className="fs-nutrition-row muted small">
+                          <span>Energy</span>
+                          <span className="mono">
+                            {Math.round(previewKcal * 4.184)} kJ · {kcal(previewKcal)} kcal
+                          </span>
+                        </div>
+                        <div className="fs-nutrition-row muted small">
+                          <span>Dietary Fiber</span>
+                          <span className="mono">{round1(selected.fiber * previewFactor)} g</span>
+                        </div>
+                      </div>
+                    </>
+                  )
+                })()}
               </div>
+            ) : (
+              /* ---------- Step 1 & 2: Search Input + Results Screen ---------- */
+              <>
+                <div className="fs-modal-bar">
+                  <button
+                    type="button"
+                    className="fs-icon-btn"
+                    onClick={() => setFinderOpen(false)}
+                    aria-label="Close"
+                  >
+                    <X size={16} strokeWidth={1.8} aria-hidden="true" />
+                  </button>
+                  <select
+                    className="fs-meal-select"
+                    value={meal}
+                    onChange={(event) => setMeal(event.target.value as Meal)}
+                    aria-label="Target meal slot"
+                  >
+                    {MEAL_ORDER.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label} ▾
+                      </option>
+                    ))}
+                  </select>
+                  <span style={{ width: 34 }} aria-hidden="true" />
+                </div>
+
+                {finderTab === 'search' && (
+                  <label className="fs-search-pill">
+                    <Search size={17} strokeWidth={1.8} aria-hidden="true" />
+                    <input
+                      type="text"
+                      autoFocus
+                      placeholder="Search for a single food"
+                      value={query}
+                      onChange={(event) => setQuery(event.target.value)}
+                      aria-label="Search foods"
+                    />
+                    {query && (
+                      <button
+                        type="button"
+                        className="fs-clear-btn"
+                        onClick={() => setQuery('')}
+                        aria-label="Clear search"
+                      >
+                        <X size={13} strokeWidth={2} aria-hidden="true" />
+                      </button>
+                    )}
+                  </label>
+                )}
+
+                <div className="wl-tabs" role="tablist" aria-label="Food finder modes">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={finderTab === 'search'}
+                    className={finderTab === 'search' ? 'on' : undefined}
+                    onClick={() => setFinderTab('search')}
+                  >
+                    Food Search
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={finderTab === 'saved'}
+                    className={finderTab === 'saved' ? 'on' : undefined}
+                    onClick={() => setFinderTab('saved')}
+                  >
+                    Saved ({day?.customFoods.length ?? 0})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={finderTab === 'barcode'}
+                    className={finderTab === 'barcode' ? 'on' : undefined}
+                    onClick={() => setFinderTab('barcode')}
+                  >
+                    Barcode
+                  </button>
+                </div>
+
+                {finderTab === 'search' && (
+                  <div className="fs-finder-pane">
+                    {query.trim().length < 2 && (
+                      <>
+                        {Boolean(day?.recentFoods?.length) && (
+                          <div className="fs-recent-picks">
+                            <span className="eyebrow">Recent</span>
+                            <ul className="fs-quick-list">
+                              {day!.recentFoods!.map((food) => (
+                                <li key={food.id}>
+                                  <button
+                                    type="button"
+                                    className="fs-result-pick"
+                                    onClick={() =>
+                                      pick({
+                                        kind: 'food',
+                                        id: food.id,
+                                        name: food.name,
+                                        brand: food.brand || food.localName,
+                                        unit: food.servingUnit,
+                                        grams: food.servingGrams,
+                                        calories: food.calories,
+                                        protein: food.protein,
+                                        carbs: food.carbs,
+                                        fat: food.fat,
+                                        fiber: food.fiber,
+                                        portions: food.portions,
+                                      })
+                                    }
+                                  >
+                                    <div>
+                                      <strong>{food.name}</strong>
+                                      <span className="fs-result-sub">
+                                        {food.servingGrams} {food.servingUnit === 'ml' ? 'ml' : 'g'} ·{' '}
+                                        {kcal(food.calories)} kcal
+                                      </span>
+                                    </div>
+                                    <ChevronRight size={17} strokeWidth={1.7} className="muted" />
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                        <ul className="fs-quick-list">
+                          {[
+                            'yogabar oats',
+                            'chapati',
+                            'paneer',
+                            'chai',
+                            'dal tadka',
+                            'chicken breast',
+                            'banana',
+                          ].map((quick) => (
+                            <li key={quick}>
+                              <button
+                                type="button"
+                                className="fs-quick-row"
+                                onClick={() => setQuery(quick)}
+                              >
+                                <span className="fs-quick-left">
+                                  <Search size={16} strokeWidth={1.6} className="muted" />
+                                  <span>{quick}</span>
+                                </span>
+                                <ArrowUpLeft size={16} strokeWidth={1.6} className="muted" />
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </>
+                    )}
+
+                    {searching && (
+                      <p className="muted small">Searching Indian &amp; global foods…</p>
+                    )}
+
+                    {!searching && similar && results.length > 0 && (
+                      <div className="search-fallback">
+                        <p className="notice small">
+                          {fallback
+                            ? `No exact match for “${query.trim()}”. Showing popular foods.`
+                            : `Showing close matches for “${query.trim()}”.`}
+                        </p>
+                        {suggestions.length > 0 && (
+                          <div className="search-chips">
+                            {suggestions.map((word) => (
+                              <button
+                                key={word}
+                                type="button"
+                                className="chip-btn"
+                                onClick={() => setQuery(word)}
+                              >
+                                {word}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {!searching && query.trim().length >= 2 && !results.length && (
+                      <p className="muted small">
+                        Nothing close matched. Try a shorter name or add a custom food in the Saved tab.
+                      </p>
+                    )}
+
+                    {results.length > 0 && (
+                      <>
+                        <div className="fs-quick-left muted small">
+                          <Globe size={15} strokeWidth={1.6} aria-hidden="true" />
+                          <span>Results</span>
+                        </div>
+                        <ul className="food-results">
+                          {results.map((food) => {
+                            const calPctPer100 =
+                              targets.calories > 0
+                                ? Math.round((food.calories / targets.calories) * 100)
+                                : 0
+                            return (
+                              <li key={food.id}>
+                                <button
+                                  type="button"
+                                  className="fs-result-pick"
+                                  onClick={() =>
+                                    pick({
+                                      kind: 'food',
+                                      id: food.id,
+                                      name: food.name,
+                                      brand: food.brand || food.localName,
+                                      unit: food.servingUnit,
+                                      grams: food.servingGrams,
+                                      calories: food.calories,
+                                      protein: food.protein,
+                                      carbs: food.carbs,
+                                      fat: food.fat,
+                                      fiber: food.fiber,
+                                      portions: food.portions,
+                                    })
+                                  }
+                                >
+                                  <div>
+                                    <strong>
+                                      {food.name}
+                                      {food.brand ? ` (${food.brand})` : ''}
+                                    </strong>
+                                    <span className="fs-result-sub">
+                                      100{food.servingUnit === 'ml' ? 'ml' : 'g'} ·{' '}
+                                      {kcal(food.calories)} kcal ({calPctPer100}%)
+                                    </span>
+                                  </div>
+                                  <ChevronRight size={18} strokeWidth={1.7} className="muted" />
+                                </button>
+                              </li>
+                            )
+                          })}
+                        </ul>
+                      </>
+                    )}
+
+                    {!searching && query.trim().length >= 3 && (
+                      <button
+                        type="button"
+                        className="btn ghost small"
+                        onClick={() => void searchGlobal()}
+                      >
+                        Search global database (Open Food Facts &amp; USDA)
+                      </button>
+                    )}
+
+                    {external.length > 0 && (
+                      <>
+                        <p className="label">Packaged foods · Open Food Facts</p>
+                        <ul className="food-results">
+                          {external.map((food) => (
+                            <li key={food.id}>
+                              <button
+                                type="button"
+                                className="fs-result-pick"
+                                disabled={busy}
+                                onClick={() => void importExternal(food)}
+                              >
+                                <div>
+                                  <strong>{food.name}</strong>
+                                  <span className="fs-result-sub">
+                                    100 g · {kcal(food.calories)} kcal · P {food.protein}g / C{' '}
+                                    {food.carbs}g / F {food.fat}g
+                                  </span>
+                                </div>
+                                <ChevronRight size={18} strokeWidth={1.7} className="muted" />
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {finderTab === 'saved' && (
+                  <div className="fs-finder-pane">
+                    {day?.customFoods.length ? (
+                      <div className="chips">
+                        {day.customFoods.map((food) => (
+                          <span className="chip-group" key={food.id}>
+                            <button
+                              type="button"
+                              className="chip-btn"
+                              onClick={() =>
+                                pick({
+                                  kind: 'custom',
+                                  id: food.id,
+                                  name: food.name,
+                                  unit: food.servingUnit,
+                                  grams: food.servingGrams,
+                                  calories: food.calories,
+                                  protein: food.protein,
+                                  carbs: food.carbs,
+                                  fat: food.fat,
+                                  fiber: food.fiber,
+                                })
+                              }
+                            >
+                              {food.name}
+                            </button>
+                            <button
+                              type="button"
+                              className="chip-del"
+                              disabled={busy}
+                              onClick={() => void removeCustomFood(food)}
+                              aria-label={`Delete ${food.name}`}
+                              title={`Delete ${food.name}`}
+                            >
+                              <X size={12} strokeWidth={1.7} aria-hidden="true" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="muted small">No saved dishes yet. Create one below.</p>
+                    )}
+
+                    <form className="form custom-form" onSubmit={saveCustom}>
+                      <label className="field wide">
+                        <span>Create custom food (per 100 g)</span>
+                        <input
+                          className="input"
+                          maxLength={80}
+                          placeholder="Mum's rajma, homemade shake…"
+                          value={custom.name}
+                          onChange={(event) => setCustom({ ...custom, name: event.target.value })}
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Serving unit</span>
+                        <select
+                          className="input"
+                          value={custom.servingUnit}
+                          onChange={(event) =>
+                            setCustom({ ...custom, servingUnit: event.target.value })
+                          }
+                        >
+                          <option value="katori">katori</option>
+                          <option value="piece">piece</option>
+                          <option value="serving">serving</option>
+                          <option value="g">g</option>
+                          <option value="ml">ml</option>
+                        </select>
+                      </label>
+                      <label className="field">
+                        <span>Serving grams</span>
+                        <input
+                          className="input"
+                          inputMode="decimal"
+                          value={custom.servingGrams}
+                          onChange={(event) =>
+                            setCustom({ ...custom, servingGrams: event.target.value })
+                          }
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Calories / 100 g</span>
+                        <input
+                          className="input"
+                          inputMode="decimal"
+                          value={custom.calories}
+                          onChange={(event) => setCustom({ ...custom, calories: event.target.value })}
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Protein / 100 g</span>
+                        <input
+                          className="input"
+                          inputMode="decimal"
+                          value={custom.protein}
+                          onChange={(event) => setCustom({ ...custom, protein: event.target.value })}
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Carbs / 100 g</span>
+                        <input
+                          className="input"
+                          inputMode="decimal"
+                          value={custom.carbs}
+                          onChange={(event) => setCustom({ ...custom, carbs: event.target.value })}
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Fat / 100 g</span>
+                        <input
+                          className="input"
+                          inputMode="decimal"
+                          value={custom.fat}
+                          onChange={(event) => setCustom({ ...custom, fat: event.target.value })}
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Fiber / 100 g</span>
+                        <input
+                          className="input"
+                          inputMode="decimal"
+                          value={custom.fiber}
+                          onChange={(event) => setCustom({ ...custom, fiber: event.target.value })}
+                        />
+                      </label>
+                      <button className="btn" disabled={busy}>
+                        <Check size={16} strokeWidth={1.5} aria-hidden="true" />
+                        Save dish
+                      </button>
+                    </form>
+                  </div>
+                )}
+
+                {finderTab === 'barcode' && (
+                  <div className="fs-finder-pane">
+                    <form className="barcode-row" onSubmit={lookupBarcode}>
+                      <label className="field">
+                        <span>Barcode lookup (EAN / UPC)</span>
+                        <input
+                          className="input"
+                          inputMode="numeric"
+                          placeholder="8901234567890"
+                          maxLength={14}
+                          value={barcode}
+                          onChange={(event) => setBarcode(event.target.value)}
+                        />
+                      </label>
+                      <button type="submit" className="btn" disabled={busy}>
+                        <Barcode size={14} strokeWidth={1.5} aria-hidden="true" />
+                        Lookup
+                      </button>
+                    </form>
+                    {barcodeMatch && (
+                      <ul className="food-results">
+                        <li>
+                          <button
+                            type="button"
+                            className="fs-result-pick"
+                            disabled={busy}
+                            onClick={() => void importExternal(barcodeMatch)}
+                          >
+                            <div>
+                              <strong>
+                                {barcodeMatch.name}
+                                {barcodeMatch.localName ? ` · ${barcodeMatch.localName}` : ''}
+                              </strong>
+                              <span className="fs-result-sub">
+                                100 g · {kcal(barcodeMatch.calories)} kcal · Tap to import
+                              </span>
+                            </div>
+                            <ChevronRight size={18} strokeWidth={1.7} className="muted" />
+                          </button>
+                        </li>
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>

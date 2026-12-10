@@ -87,8 +87,11 @@ const PRIVATE: [string, string][] = [
   ['/api/nutrition/targets', 'PUT'],
   ['/api/diet/logs', 'POST'],
   ['/api/nutrition/logs', 'POST'],
+  ['/api/diet/logs/some-id', 'PATCH'],
+  ['/api/nutrition/logs/some-id', 'PATCH'],
   ['/api/diet/logs/some-id', 'DELETE'],
   ['/api/nutrition/logs/some-id', 'DELETE'],
+  ['/api/nutrition/recent', 'GET'],
   ['/api/diet/custom-foods', 'GET'],
   ['/api/diet/custom-foods', 'POST'],
   ['/api/nutrition/foods/custom', 'POST'],
@@ -125,6 +128,11 @@ const PRIVATE: [string, string][] = [
   ['/api/admin/diet', 'GET'],
   ['/api/admin/members/some-id/diet', 'GET'],
   ['/api/admin/members/some-id/diet-plan', 'POST'],
+  ['/api/admin/food-review', 'GET'],
+  ['/api/admin/foods/fetch', 'POST'],
+  ['/api/admin/foods', 'POST'],
+  ['/api/admin/foods/some-id', 'DELETE'],
+  ['/api/admin/food-review/some-query', 'DELETE'],
 ]
 
 test('every private route answers 401 signed out, and never leaks a body', async () => {
@@ -257,6 +265,9 @@ test('one member cannot touch another member log or dish', async () => {
   const logId = (await json<{ day: { logs: { id: string }[] } }>(ownerLog)).day.logs[0]!.id
 
   expect(
+    (await call(`/api/diet/logs/${logId}`, 'member-critical', 'PATCH', { quantity: 200 })).status,
+  ).toBe(404)
+  expect(
     (await call(`/api/diet/logs/${logId}`, 'member-critical', 'DELETE')).status,
   ).toBe(404)
   expect(
@@ -290,6 +301,9 @@ test('one member cannot touch another member log or dish', async () => {
   expect(
     (await call(`/api/logs/sets/${set.set.id}`, 'member-critical', 'DELETE')).status,
   ).toBe(404)
+  expect(
+    (await call(`/api/workout/sets/${set.set.id}`, 'member-critical', 'DELETE')).status,
+  ).toBe(404)
 })
 
 test('validation rejects bad shapes instead of writing them', async () => {
@@ -311,14 +325,21 @@ test('validation rejects bad shapes instead of writing them', async () => {
     const response = await call(path, 'owner-critical', method, body)
     expect({ path, status: response.status }).toEqual({ path, status: 400 })
   }
+  expect(
+    (await call(`/api/nutrition/search?q=${'a'.repeat(85)}`, 'owner-critical')).status,
+  ).toBe(400)
 })
 
-test('unknown API routes and oversized bodies are handled, not crashed', async () => {
+test('security headers, unknown API routes, rate limits and oversized bodies are handled', async () => {
   const missing = await call('/api/nope', 'owner-critical')
   expect(missing.status).toBe(404)
   expect(await json<{ error: string }>(missing)).toEqual({ error: 'Endpoint not found.' })
 
-  expect(await (await call('/some/page')).text()).toBe('public page')
+  const pub = await call('/some/page')
+  expect(await pub.text()).toBe('public page')
+  expect(pub.headers.get('X-Content-Type-Options')).toBe('nosniff')
+  expect(pub.headers.get('X-Frame-Options')).toBe('DENY')
+  expect(pub.headers.get('Content-Security-Policy')).toContain("script-src 'self'")
 
   const huge = await call('/api/me/progress', 'owner-critical', 'POST', {
     note: 'x'.repeat(20_000),

@@ -1,16 +1,22 @@
 import { useEffect, useState } from 'react'
 import { Trophy } from 'lucide-react'
 import type { PublicSummary } from '../../shared/types'
-import { api } from '../core'
+import { api, readCached, writeCached } from '../core'
 
 export function LeaderboardPage() {
-  const [summary, setSummary] = useState<PublicSummary | null>(null)
+  const [summary, setSummary] = useState<PublicSummary | null>(() =>
+    readCached<PublicSummary>('public-summary-v1'),
+  )
   const [error, setError] = useState('')
 
   useEffect(() => {
     let live = true
     api<PublicSummary>('/api/public/summary')
-      .then((data) => live && setSummary(data))
+      .then((data) => {
+        if (!live) return
+        setSummary(data)
+        writeCached('public-summary-v1', data)
+      })
       .catch((e: unknown) =>
         live && setError(e instanceof Error ? e.message : 'Failed to load.'),
       )
@@ -23,7 +29,7 @@ export function LeaderboardPage() {
     <main className="wrap section">
       <header className="page-head">
         <span className="eyebrow">30-day standings · Public</span>
-        <h1>Active roster</h1>
+        <h1>Ranking</h1>
         <p className="lede">
           Ten points per visit and per protein day, five per logged session. A
           protein day means meals logged and 90% of the daily protein target.

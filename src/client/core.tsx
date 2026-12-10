@@ -66,6 +66,47 @@ export const AppContext = createContext<AppState>({
 
 export const useApp = () => useContext(AppContext)
 
+const CACHE_PREFIX = 'ih:v1:'
+const memoryCache = new Map<string, { value: unknown; savedAt: number }>()
+
+// Clear any legacy persistent profile/role caches on startup so user data and
+// roles never remain in localStorage or sessionStorage.
+try {
+  if (typeof window !== 'undefined') {
+    for (const store of [window.localStorage, window.sessionStorage]) {
+      for (let i = store.length - 1; i >= 0; i -= 1) {
+        const k = store.key(i)
+        if (k && k.startsWith(CACHE_PREFIX)) store.removeItem(k)
+      }
+    }
+  }
+} catch {
+  // Ignore storage restrictions.
+}
+
+/** Reads cached JSON synchronously from private in-memory session cache (0ms SPA navigation, zero localStorage PII). */
+export function readCached<T>(key: string, maxAgeMs = 24 * 60 * 60 * 1000): T | null {
+  const mem = memoryCache.get(key)
+  if (mem && Date.now() - mem.savedAt <= maxAgeMs) return mem.value as T
+  return null
+}
+
+export function writeCached<T>(key: string, value: T): void {
+  memoryCache.set(key, { value, savedAt: Date.now() })
+}
+
+export function clearCached(): void {
+  memoryCache.clear()
+  try {
+    for (let i = window.localStorage.length - 1; i >= 0; i -= 1) {
+      const k = window.localStorage.key(i)
+      if (k && k.startsWith(CACHE_PREFIX)) window.localStorage.removeItem(k)
+    }
+  } catch {
+    // Ignore storage cleanup errors.
+  }
+}
+
 export function navigate(to: string) {
   if (to === window.location.pathname) return
   window.history.pushState(null, '', to)
@@ -86,10 +127,12 @@ export function usePath(): string {
 export function Link({
   href,
   className,
+  onPrefetch,
   children,
 }: {
   href: string
   className?: string
+  onPrefetch?: () => void
   children: ReactNode
 }) {
   const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -98,7 +141,13 @@ export function Link({
     navigate(href)
   }
   return (
-    <a href={href} className={className} onClick={onClick}>
+    <a
+      href={href}
+      className={className}
+      onClick={onClick}
+      onMouseEnter={onPrefetch}
+      onTouchStart={onPrefetch}
+    >
       {children}
     </a>
   )

@@ -77,21 +77,57 @@ const upgrades = [
   'ALTER TABLE members ADD COLUMN age INTEGER',
   "ALTER TABLE members ADD COLUMN goal TEXT NOT NULL DEFAULT 'maintain'",
   'ALTER TABLE members ADD COLUMN profile_skipped INTEGER NOT NULL DEFAULT 0',
+  "ALTER TABLE foods ADD COLUMN brand TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE foods ADD COLUMN aliases TEXT NOT NULL DEFAULT ''",
+  `CREATE TABLE IF NOT EXISTS food_portions (
+    id TEXT PRIMARY KEY,
+    food_id TEXT NOT NULL REFERENCES foods(id) ON DELETE CASCADE,
+    label TEXT NOT NULL,
+    gram_weight REAL NOT NULL,
+    is_default INTEGER NOT NULL DEFAULT 0
+  )`,
+  'CREATE INDEX IF NOT EXISTS food_portions_food ON food_portions(food_id, is_default DESC, gram_weight ASC)',
+  `CREATE TABLE IF NOT EXISTS food_search_logs (
+    id TEXT PRIMARY KEY,
+    query TEXT NOT NULL,
+    display_query TEXT NOT NULL,
+    member_id TEXT NOT NULL,
+    d1_count INTEGER NOT NULL DEFAULT 0,
+    external_added INTEGER NOT NULL DEFAULT 0,
+    top_food_id TEXT NOT NULL DEFAULT '',
+    top_food_name TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'matched',
+    created_at INTEGER NOT NULL
+  )`,
+  'CREATE INDEX IF NOT EXISTS food_search_logs_status_time ON food_search_logs(status, created_at DESC)',
+  'CREATE INDEX IF NOT EXISTS food_search_logs_query ON food_search_logs(query, created_at DESC)',
+  `CREATE TABLE IF NOT EXISTS rate_limits (
+    key TEXT PRIMARY KEY,
+    count INTEGER NOT NULL,
+    reset_at INTEGER NOT NULL
+  )`,
 ]
 
 export function ensureSchema(db: D1Database): Promise<void> {
   let pending = ready.get(db)
   if (!pending) {
-    pending = db
-      .batch(schema.map((sql) => db.prepare(sql)))
-      .then(async () => {
-        for (const sql of upgrades)
-          await db.prepare(sql).run().catch(() => undefined)
-      })
-      .catch((error) => {
-        ready.delete(db)
-        throw error
-      })
+    pending = (async () => {
+      const done = await db
+        .prepare("SELECT value FROM app_meta WHERE key = 'schema_v7' LIMIT 1")
+        .first<{ value: string }>()
+        .catch(() => null)
+      if (done?.value === '1') return
+      await db.batch(schema.map((sql) => db.prepare(sql)))
+      for (const sql of upgrades)
+        await db.prepare(sql).run().catch(() => undefined)
+      await db
+        .prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('schema_v7', '1')")
+        .run()
+        .catch(() => undefined)
+    })().catch((error) => {
+      ready.delete(db)
+      throw error
+    })
     ready.set(db, pending)
   }
   return pending

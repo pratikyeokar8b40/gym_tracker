@@ -32,9 +32,13 @@ import type {
   WorkoutSet,
   WorkoutStreak,
 } from '../../shared/types'
-import { Link, api, send, useApp } from '../core'
+import { Link, api, readCached, send, useApp, writeCached } from '../core'
 import { localDay, shiftDay } from '../logApi'
 import { useCatalog } from '../catalog'
+import {
+  QUICK_PRACTICE_SPLITS,
+  exerciseDisplayName,
+} from '../../data/indianExerciseAliases'
 import { searchExercises } from '../exerciseSearch'
 import { sortByPopularity } from '../popularity'
 import { titleCase } from './Library'
@@ -248,6 +252,9 @@ function ExerciseCard({
 }) {
   const { reload } = useApp()
   const catalogItem = catalog.get(exercise.exerciseId)
+  const displayLabel = catalogItem
+    ? exerciseDisplayName(catalogItem)
+    : { primary: exercise.exerciseId.replace(/_/g, ' '), subtitle: null }
   const last = exercise.sets[exercise.sets.length - 1]
   const prevNext =
     exercise.previous?.sets[exercise.sets.length] ?? exercise.previous?.sets[0]
@@ -427,13 +434,16 @@ function ExerciseCard({
     <article className="ex-card">
       <header className="ex-head">
         <ExerciseThumbnail
-          name={catalogItem?.name ?? exercise.exerciseId.replace(/_/g, ' ')}
+          name={displayLabel.primary}
           gifUrl={catalogItem?.gifUrl}
           muscle={catalogItem?.primaryMuscles[0]}
           size="sm"
         />
         <div>
-          <h4>{catalogItem?.name ?? exercise.exerciseId.replace(/_/g, ' ')}</h4>
+          <h4>{displayLabel.primary}</h4>
+          {displayLabel.subtitle && (
+            <p className="muted small jf-catalog-sub">{displayLabel.subtitle}</p>
+          )}
           <div className="ex-tags">
             <span className="tag">
               {titleCase(catalogItem?.primaryMuscles[0] ?? 'full body')}
@@ -981,7 +991,9 @@ export function WorkoutLog() {
   const [tab, setTab] = useState<'find' | 'planned' | 'instant' | 'progress'>('planned')
   const [planView, setPlanView] = useState<'overview' | 'details'>('overview')
   const [date, setDate] = useState(localDay())
-  const [day, setDay] = useState<DayLog | null>(null)
+  const [day, setDay] = useState<DayLog | null>(() =>
+    readCached<DayLog>(`workout:${localDay()}`),
+  )
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [picker, setPicker] = useState(false)
@@ -996,26 +1008,39 @@ export function WorkoutLog() {
   const [restOpen, setRestOpen] = useState(true)
   const [tick, setTick] = useState(Date.now())
   const chimedFor = useRef(0)
-  const [routines, setRoutines] = useState<WorkoutRoutine[]>([])
+  const [routines, setRoutines] = useState<WorkoutRoutine[]>(() =>
+    readCached<WorkoutRoutine[]>('routines-v1') ?? [],
+  )
   const [routineFor, setRoutineFor] = useState<WorkoutSession | null>(null)
   const [routineName, setRoutineName] = useState('')
   const [routineDay, setRoutineDay] = useState<string>('')
   const [notice, setNotice] = useState('')
-  const [streak, setStreak] = useState<WorkoutStreak | null>(null)
+  const [streak, setStreak] = useState<WorkoutStreak | null>(() =>
+    readCached<WorkoutStreak>('streak-v1'),
+  )
   const [streakOpen, setStreakOpen] = useState(false)
   const autoSwitched = useRef(false)
 
   const load = useCallback(async (value: string) => {
+    const cachedDay = readCached<DayLog>(`workout:${value}`)
+    if (cachedDay) {
+      setDay(cachedDay)
+      if (!autoSwitched.current && cachedDay.sessions.some((s) => s.exercises.length > 0)) {
+        autoSwitched.current = true
+        setPlanView('details')
+      }
+    }
     try {
       setError('')
       const data = await api<DayLog>(`/api/logs/by-date?date=${encodeURIComponent(value)}`)
       setDay(data)
+      writeCached(`workout:${value}`, data)
       if (!autoSwitched.current && data.sessions.some((s) => s.exercises.length > 0)) {
         autoSwitched.current = true
         setPlanView('details')
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load that day.')
+      if (!cachedDay) setError(e instanceof Error ? e.message : 'Could not load that day.')
     }
   }, [])
 
@@ -1028,7 +1053,9 @@ export function WorkoutLog() {
     let live = true
     api<{ routines: WorkoutRoutine[] }>('/api/routines')
       .then((data) => {
-        if (live) setRoutines(data.routines)
+        if (!live) return
+        setRoutines(data.routines)
+        writeCached('routines-v1', data.routines)
       })
       .catch(() => undefined)
     return () => {
@@ -1044,7 +1071,9 @@ export function WorkoutLog() {
     const tz = -new Date().getTimezoneOffset()
     api<WorkoutStreak>(`/api/workout/streak?tz_offset=${tz}`)
       .then((data) => {
-        if (live) setStreak(data)
+        if (!live) return
+        setStreak(data)
+        writeCached('streak-v1', data)
       })
       .catch(() => undefined)
     return () => {
@@ -1388,25 +1417,52 @@ export function WorkoutLog() {
             <Search size={16} strokeWidth={1.5} aria-hidden="true" />
             <input
               type="search"
-              placeholder="Search bench, squat, chest, obliques…"
+              placeholder="Search lat pull down, rowing, bench, squat…"
               value={findQuery}
               onChange={(event) => setFindQuery(event.target.value)}
               aria-label="Search exercises to add"
             />
           </label>
+          {!findQuery.trim() && (
+            <div className="picker-splits" role="group" aria-label="Quick Practice Splits">
+              <span className="eyebrow">Quick Practice Splits</span>
+              <div className="chip-row">
+                {QUICK_PRACTICE_SPLITS.map((split) => {
+                  const remaining = split.exerciseIds.filter((id) => !added.includes(id))
+                  const allAdded = remaining.length === 0
+                  return (
+                    <button
+                      key={split.id}
+                      type="button"
+                      className={`chip-btn${allAdded ? ' on' : ''}`}
+                      disabled={busy || allAdded}
+                      onClick={() => void addExercises(remaining)}
+                    >
+                      <Sparkles size={12} strokeWidth={1.7} aria-hidden="true" />
+                      {split.label} · {split.exerciseIds.length}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
           <ul className="jf-find-list">
             {findResults.map((exercise) => {
               const already = added.includes(exercise.id)
+              const label = exerciseDisplayName(exercise)
               return (
                 <li key={exercise.id} className="jf-find-row">
                   <ExerciseThumbnail
-                    name={exercise.name}
+                    name={label.primary}
                     gifUrl={exercise.gifUrl}
                     muscle={exercise.primaryMuscles[0]}
                     size="sm"
                   />
                   <Link href={`/library/${encodeURIComponent(exercise.id)}`} className="jf-find-copy">
-                    <strong>{exercise.name}</strong>
+                    <strong>{label.primary}</strong>
+                    {label.subtitle && (
+                      <span className="muted small">{label.subtitle}</span>
+                    )}
                     <span className="muted small">
                       {titleCase(exercise.primaryMuscles[0] ?? 'full body')} ·{' '}
                       {exercise.equipment === 'body only'
@@ -1903,6 +1959,7 @@ export function WorkoutLog() {
             <ul className="picker-list jf-builder-list">
               {builderResults.map((ex) => {
                 const picked = dayBuilderIds.includes(ex.id)
+                const label = exerciseDisplayName(ex)
                 return (
                   <li key={ex.id}>
                     <button
@@ -1917,13 +1974,16 @@ export function WorkoutLog() {
                       }
                     >
                       <ExerciseThumbnail
-                        name={ex.name}
+                        name={label.primary}
                         gifUrl={ex.gifUrl}
                         muscle={ex.primaryMuscles[0]}
                         size="sm"
                       />
                       <span className="picker-copy">
-                        <strong>{ex.name}</strong>
+                        <strong>{label.primary}</strong>
+                        {label.subtitle && (
+                          <span className="muted small">{label.subtitle}</span>
+                        )}
                         <span className="muted small">
                           {titleCase(ex.primaryMuscles[0] ?? 'full body')}
                         </span>
