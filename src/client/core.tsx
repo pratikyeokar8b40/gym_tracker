@@ -68,6 +68,8 @@ export const useApp = () => useContext(AppContext)
 
 const CACHE_PREFIX = 'ih:v1:'
 const memoryCache = new Map<string, { value: unknown; savedAt: number }>()
+const KEEPALIVE_PATHS = new Set(['/', '/library', '/leaderboard', '/diet', '/me'])
+const scrollMemory = new Map<string, number>()
 
 // Clear any legacy persistent profile/role caches on startup so user data and
 // roles never remain in localStorage or sessionStorage.
@@ -97,21 +99,34 @@ export function writeCached<T>(key: string, value: T): void {
 
 export function clearCached(): void {
   memoryCache.clear()
+  scrollMemory.clear()
   try {
     for (let i = window.localStorage.length - 1; i >= 0; i -= 1) {
       const k = window.localStorage.key(i)
-      if (k && k.startsWith(CACHE_PREFIX)) window.localStorage.removeItem(k)
+      if (k && (k.startsWith(CACHE_PREFIX) || k === 'ih:offline-queue-v1')) {
+        window.localStorage.removeItem(k)
+      }
     }
+    window.sessionStorage.removeItem('ih:rest-timer-v1')
   } catch {
     // Ignore storage cleanup errors.
   }
 }
 
 export function navigate(to: string) {
-  if (to === window.location.pathname) return
+  const from = window.location.pathname
+  if (to === from) return
+  if (KEEPALIVE_PATHS.has(from)) {
+    scrollMemory.set(from, window.scrollY)
+  }
   window.history.pushState(null, '', to)
   window.dispatchEvent(new PopStateEvent('popstate'))
-  window.scrollTo({ top: 0 })
+  if (KEEPALIVE_PATHS.has(to)) {
+    const saved = scrollMemory.get(to) ?? 0
+    window.requestAnimationFrame(() => window.scrollTo({ top: saved, behavior: 'instant' as ScrollBehavior }))
+  } else {
+    window.scrollTo({ top: 0 })
+  }
 }
 
 export function usePath(): string {

@@ -12,6 +12,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Copy,
   Download,
   Droplets,
   Flame,
@@ -46,6 +47,7 @@ import type {
 import { BarcodeScanner } from '../components/BarcodeScanner'
 import { Link, api, navigate, readCached, send, useApp, writeCached } from '../core'
 import { localDay, shiftDay } from '../logApi'
+import { enqueueOfflineWrite, haptic, isNetworkError, useOfflineQueue } from '../floorState'
 
 const kcal = (value: number) => Math.round(value).toLocaleString('en-IN')
 const round1 = (value: number) => Math.round(value * 10) / 10
@@ -236,6 +238,18 @@ export function DietPage() {
   useEffect(() => {
     if (session?.user && me?.active) void load(date)
   }, [date, load, session, me?.active])
+
+  useOfflineQueue(
+    useCallback(
+      (kinds: Set<'workout-set' | 'diet-log'>) => {
+        if (kinds.has('diet-log') && session?.user && me?.active) {
+          setFlash('Offline food logs synced to cloud.')
+          void load(date)
+        }
+      },
+      [date, load, me?.active, session?.user],
+    ),
+  )
 
   useEffect(() => {
     if (day) {
@@ -431,54 +445,146 @@ export function DietPage() {
 
   async function addFood() {
     if (!selected || busy) return
-    setBusy(true)
     setError('')
     setFlash('')
-    try {
-      if (selected.editLogId) {
+    if (selected.editLogId) {
+      setBusy(true)
+      try {
         const data = await send<{ day: DietDay; awarded: boolean }>(
           `/api/diet/logs/${encodeURIComponent(selected.editLogId)}`,
           'PATCH',
           { quantity: Number(quantity) },
         )
+        haptic(25)
         setDay(data.day)
+        writeCached(`diet:${date}`, data.day)
         setSelected(null)
         setFinderOpen(false)
         setFlash(`Updated ${selected.name} to ${quantity} ${unit}.`)
-        return
+      } catch (e) {
+        setError(e instanceof Error ? e.message : 'Could not update that entry.')
+      } finally {
+        setBusy(false)
       }
-      const isBaseMetric = portionKey === '__g__' || portionKey === '__ml__'
-      const payloadPortion =
-        selected.kind === 'food' &&
-        selected.portions?.some((p) => p.id === portionKey)
-          ? { portionId: portionKey }
-          : {}
-      const data = await send<{ day: DietDay; awarded: boolean }>(
-        '/api/diet/logs',
-        'POST',
-        {
-          date,
-          meal,
-          quantity: Number(quantity),
-          unit: isBaseMetric ? (portionKey === '__ml__' ? 'ml' : 'g') : unit,
-          ...payloadPortion,
-          ...(selected.kind === 'food'
-            ? { foodId: selected.id }
-            : { customFoodId: selected.id }),
-        },
-      )
+      return
+    }
+
+    const qty = Number(quantity)
+    const isBaseMetric = portionKey === '__g__' || portionKey === '__ml__'
+    const finalUnit = isBaseMetric ? (portionKey === '__ml__' ? 'ml' : 'g') : unit
+    const payloadPortion =
+      selected.kind === 'food' && selected.portions?.some((p) => p.id === portionKey)
+        ? { portionId: portionKey }
+        : {}
+    const payload = {
+      date,
+      meal,
+      quantity: qty,
+      unit: finalUnit,
+      ...payloadPortion,
+      ...(selected.kind === 'food' ? { foodId: selected.id } : { customFoodId: selected.id }),
+    }
+
+    const estGrams = Math.round(Math.max(1, previewGrams || qty) * 10) / 10
+    const factor = estGrams / 100
+    const addCal = Math.round(selected.calories * factor)
+    const addPro = round1(selected.protein * factor)
+    const addCarb = round1(selected.carbs * factor)
+    const addFat = round1(selected.fat * factor)
+    const addFib = round1(selected.fiber * factor)
+    const optimisticLog: DietLog = {
+      id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      day: date,
+      meal,
+      foodId: selected.id,
+      name: selected.name,
+      quantity: qty,
+      unit: finalUnit,
+      grams: estGrams,
+      calories: addCal,
+      protein: addPro,
+      carbs: addCarb,
+      fat: addFat,
+      fiber: addFib,
+      createdAt: Date.now(),
+    }
+
+    const targetMealLabel = MEAL_ORDER.find((m) => m.id === meal)?.label ?? meal
+    let snapshot: DietDay | null = null
+    setDay((prev) => {
+      snapshot = prev
+      if (!prev) return prev
+      const nextTotals = {
+        calories: prev.totals.calories + addCal,
+        protein: round1(prev.totals.protein + addPro),
+        carbs: round1(prev.totals.carbs + addCarb),
+        fat: round1(prev.totals.fat + addFat),
+        fiber: round1(prev.totals.fiber + addFib),
+      }
+      const proteinPct =
+        prev.targets.protein > 0
+          ? Math.round((nextTotals.protein / prev.targets.protein) * 100)
+          : 0
+      const nextDay: DietDay = {
+        ...prev,
+        logs: [...prev.logs, optimisticLog],
+        totals: nextTotals,
+        proteinPct,
+      }
+      writeCached(`diet:${date}`, nextDay)
+      return nextDay
+    })
+
+    haptic(25)
+    setSelected(null)
+    setQuery('')
+    setFinderOpen(false)
+    setExpandedMeals((prev) => ({ ...prev, [meal]: true }))
+    setFlash(`Added to ${targetMealLabel}.`)
+
+    try {
+      const data = await send<{ day: DietDay; awarded: boolean }>('/api/diet/logs', 'POST', payload)
       setDay(data.day)
-      setSelected(null)
-      setQuery('')
-      setFinderOpen(false)
-      setExpandedMeals((prev) => ({ ...prev, [meal]: true }))
-      setFlash(
-        data.awarded
-          ? `Logged. Protein target hit — +10 ranking points today.`
-          : `Added to ${MEAL_ORDER.find((m) => m.id === meal)?.label ?? meal}.`,
-      )
+      writeCached(`diet:${date}`, data.day)
+      if (data.awarded) {
+        haptic([35, 35, 70])
+        setFlash('Logged. Protein target hit — +10 ranking points today.')
+      }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not log that food.')
+      if (isNetworkError(e)) {
+        enqueueOfflineWrite({
+          kind: 'diet-log',
+          url: '/api/diet/logs',
+          method: 'POST',
+          body: payload,
+        })
+        setFlash('Saved offline · Will sync when connection returns.')
+      } else {
+        if (snapshot) setDay(snapshot)
+        setError(e instanceof Error ? e.message : 'Could not log that food.')
+      }
+    }
+  }
+
+  async function copyYesterdayMeal(targetMeal: Meal) {
+    if (busy || !canLogOnDate) return
+    setBusy(true)
+    setError('')
+    setFlash('')
+    try {
+      const data = await send<{ copied: number; fromDay: string; day: DietDay; awarded: boolean }>(
+        '/api/diet/copy-yesterday',
+        'POST',
+        { date, meal: targetMeal },
+      )
+      haptic(25)
+      setDay(data.day)
+      writeCached(`diet:${date}`, data.day)
+      setExpandedMeals((prev) => ({ ...prev, [targetMeal]: true }))
+      const label = MEAL_ORDER.find((m) => m.id === targetMeal)?.label ?? targetMeal
+      setFlash(`Copied ${data.copied} ${data.copied === 1 ? 'item' : 'items'} to ${label} (${data.fromDay}).`)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No previous meal found to copy.')
     } finally {
       setBusy(false)
     }
@@ -1170,6 +1276,19 @@ export function DietPage() {
                     )}
                   </div>
                 </button>
+                {logs.length === 0 && canLogOnDate && (
+                  <button
+                    type="button"
+                    className="btn ghost small fs-copy-meal-btn"
+                    disabled={busy}
+                    onClick={() => void copyYesterdayMeal(item.id)}
+                    aria-label={`Copy yesterday's ${item.label}`}
+                    title={`Copy recent ${item.label} items`}
+                  >
+                    <Copy size={13} strokeWidth={1.7} aria-hidden="true" />
+                    <span>Copy yesterday</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   className="fs-plus-btn"
@@ -1907,9 +2026,9 @@ export function DietPage() {
                       <>
                         {Boolean(day?.recentFoods?.length) && (
                           <div className="fs-recent-picks">
-                            <span className="eyebrow">Recent</span>
+                            <span className="eyebrow">Frequent &amp; Recent</span>
                             <ul className="fs-quick-list">
-                              {day!.recentFoods!.map((food) => (
+                              {day!.recentFoods!.slice(0, 8).map((food) => (
                                 <li key={food.id}>
                                   <button
                                     type="button"

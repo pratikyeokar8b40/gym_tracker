@@ -4426,3 +4426,242 @@ textarea.input {
   border-color: var(--accent);
   background: #182319;
 }
+
+/* ==================== Cross-Device Compatibility & Floor UX ==================== */
+
+html,
+body {
+  overflow-x: clip;
+  max-width: 100%;
+}
+
+.keepalive-pane[hidden] {
+  display: none !important;
+}
+
+/* Shimmer skeletons replacing blank loading text */
+.skeleton-page {
+  display: grid;
+  gap: 14px;
+}
+
+.skel {
+  border-radius: var(--radius);
+  background: linear-gradient(
+    90deg,
+    var(--panel) 25%,
+    var(--panel-2) 50%,
+    var(--panel) 75%
+  );
+  background-size: 200% 100%;
+  animation: skel-shimmer 1.25s infinite linear;
+}
+
+.skel-eyebrow {
+  width: 110px;
+  height: 14px;
+}
+
+.skel-title {
+  width: min(320px, 80%);
+  height: 36px;
+}
+
+.skel-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.skel-card {
+  height: 130px;
+  border: 1px solid var(--line);
+}
+
+@keyframes skel-shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+/* Persistent Floating Rest Timer & Offline Queue Stack */
+.floating-floor-stack {
+  position: fixed;
+  right: 16px;
+  bottom: 18px;
+  z-index: 45;
+  display: grid;
+  gap: 8px;
+  width: min(360px, calc(100vw - 24px));
+  pointer-events: none;
+}
+
+.floating-floor-stack > * {
+  pointer-events: auto;
+}
+
+.floating-sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  justify-self: end;
+  padding: 6px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
+.floating-sync-pill.offline {
+  border-color: rgba(250, 204, 21, 0.45);
+  color: var(--gold);
+}
+
+.floating-rest-pill {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: #0d120e;
+  color: var(--text);
+  overflow: hidden;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
+}
+
+.floating-rest-pill.done {
+  border-color: var(--accent);
+  background: #132111;
+}
+
+.floating-rest-jump {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  padding: 2px 4px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.floating-rest-jump svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.floating-rest-time {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.floating-rest-label {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.floating-rest-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.floating-rest-act:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.floating-rest-progress {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--accent);
+  transition: width 220ms linear;
+}
+
+/* Smart Stepper Controls beside KG and REPS */
+.set-stepper-cell {
+  display: grid;
+  gap: 4px;
+  min-width: 72px;
+}
+
+.set-stepper-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.set-step-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--muted);
+  font-family: ui-monospace, 'Consolas', monospace;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.set-step-btn:hover,
+.set-step-btn:active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--bg);
+}
+
+/* PR Celebration Micro-Banner */
+.pr-celebration {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border: 1px solid rgba(250, 204, 21, 0.5);
+  border-radius: var(--radius);
+  background: rgba(250, 204, 21, 0.12);
+  color: var(--gold);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+/* Copy Yesterday Meal Shortcut */
+.fs-copy-meal-btn {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  padding: 6px 10px;
+  min-height: 32px;
+  border-radius: 999px;
+}

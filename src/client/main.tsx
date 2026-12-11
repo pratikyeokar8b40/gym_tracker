@@ -3,14 +3,19 @@ import { createRoot } from 'react-dom/client'
 import {
   Apple,
   ArrowUpRight,
+  CloudOff,
   Dumbbell,
   Home,
   LogIn,
   LogOut,
   Mail,
   Phone,
+  Plus,
+  RefreshCw,
+  Timer,
   Trophy,
   UserRound,
+  X,
 } from 'lucide-react'
 import type { AppVersionInfo } from '../shared/appVersion'
 import type { Me, ProgressEntry, Session } from '../shared/types'
@@ -27,6 +32,7 @@ import {
   writeCached,
   type AppState,
 } from './core'
+import { useOfflineQueue, useRestTimer } from './floorState'
 import { ForceUpdateModal } from './components/ForceUpdateModal'
 import { InstallButton } from './components/InstallButton'
 import {
@@ -132,6 +138,103 @@ function MobileNav({ path }: { path: string }) {
   )
 }
 
+const KEEPALIVE_TABS = new Set(['/', '/library', '/leaderboard', '/diet', '/me'])
+
+const pad2 = (n: number) => String(n).padStart(2, '0')
+
+function AppSkeleton() {
+  return (
+    <main className="wrap section skeleton-page" aria-busy="true" aria-label="Loading page">
+      <div className="skel skel-eyebrow" />
+      <div className="skel skel-title" />
+      <div className="skel-grid">
+        <div className="skel skel-card" />
+        <div className="skel skel-card" />
+        <div className="skel skel-card" />
+      </div>
+    </main>
+  )
+}
+
+function FloatingFloorBar({ path }: { path: string }) {
+  const { rest, secondsLeft, adjustRest, stopRest } = useRestTimer()
+  const { pendingCount, syncing, online } = useOfflineQueue()
+
+  const showTimer = Boolean(rest && path !== '/me')
+  const showQueue = pendingCount > 0 || !online
+
+  if (!showTimer && !showQueue) return null
+
+  const pct =
+    rest && rest.duration > 0
+      ? Math.max(0, Math.min(100, (secondsLeft / rest.duration) * 100))
+      : 0
+
+  return (
+    <div className="floating-floor-stack" role="status" aria-live="polite">
+      {showQueue && (
+        <div className={`floating-sync-pill${!online ? ' offline' : ''}`}>
+          {syncing ? (
+            <RefreshCw size={13} strokeWidth={2} className="spin" aria-hidden="true" />
+          ) : (
+            <CloudOff size={13} strokeWidth={1.9} aria-hidden="true" />
+          )}
+          <span>
+            {syncing
+              ? `Syncing ${pendingCount} offline ${pendingCount === 1 ? 'log' : 'logs'}…`
+              : !online && pendingCount === 0
+                ? 'Offline mode · Logs queue locally'
+                : `Saved offline (${pendingCount}) · Will sync`}
+          </span>
+        </div>
+      )}
+
+      {showTimer && rest && (
+        <div className={`floating-rest-pill${secondsLeft === 0 ? ' done' : ''}`}>
+          <button
+            type="button"
+            className="floating-rest-jump"
+            onClick={() => navigate('/me')}
+            title="Jump back to active workout"
+          >
+            <Timer size={15} strokeWidth={1.9} aria-hidden="true" />
+            <span className="mono floating-rest-time">
+              {secondsLeft > 0
+                ? `${Math.floor(secondsLeft / 60)}:${pad2(secondsLeft % 60)}`
+                : 'Rest done!'}
+            </span>
+            <span className="floating-rest-label">{rest.label || 'Back to set'}</span>
+          </button>
+          <button
+            type="button"
+            className="floating-rest-act"
+            onClick={() => adjustRest(15)}
+            aria-label="Add 15 seconds rest"
+            title="+15s"
+          >
+            <Plus size={12} strokeWidth={2.2} aria-hidden="true" />
+            15s
+          </button>
+          <button
+            type="button"
+            className="floating-rest-act"
+            onClick={stopRest}
+            aria-label="Dismiss rest timer"
+            title="Dismiss"
+          >
+            <X size={13} strokeWidth={2} aria-hidden="true" />
+          </button>
+          <span
+            className="floating-rest-progress"
+            style={{ width: `${pct}%` }}
+            aria-hidden="true"
+          />
+        </div>
+      )}
+    </div>
+  )
+}
+
 function NotFoundPage({ path }: { path: string }) {
   return (
     <main className="wrap section">
@@ -168,6 +271,14 @@ function App() {
   const [ready, setReady] = useState(() => Boolean(cachedBoot))
   const [forcedUpdate, setForcedUpdate] = useState<AppVersionInfo | null>(null)
   const path = usePath()
+  const [visitedTabs, setVisitedTabs] = useState<string[]>(() =>
+    KEEPALIVE_TABS.has(window.location.pathname) ? [window.location.pathname] : ['/'],
+  )
+
+  useEffect(() => {
+    if (!KEEPALIVE_TABS.has(path)) return
+    setVisitedTabs((prev) => (prev.includes(path) ? prev : [...prev, path]))
+  }, [path])
 
   // Single-roundtrip bootstrap (`?include=me`) + instant SWR cache hydration.
   const reload = useCallback(async () => {
@@ -322,16 +433,18 @@ function App() {
     )
   }
 
-  let page = <NotFoundPage path={path} />
-  if (path === '/') page = <HomePage />
-  else if (path === '/library') page = <LibraryPage />
-  else if (path.startsWith('/library/'))
-    page = <ExercisePage id={decodeURIComponent(path.slice('/library/'.length))} />
-  else if (path === '/leaderboard') page = <LeaderboardPage />
-  else if (path === '/diet') page = <DietPage />
-  else if (path === '/me') page = <MePage />
-  else if (path === '/admin')
-    page = isAdmin ? <AdminPage /> : <MePage />
+  const isKeepAlive = KEEPALIVE_TABS.has(path)
+
+  let detailPage: React.ReactNode = null
+  if (!isKeepAlive) {
+    if (path.startsWith('/library/')) {
+      detailPage = <ExercisePage id={decodeURIComponent(path.slice('/library/'.length))} />
+    } else if (path === '/admin') {
+      detailPage = isAdmin ? <AdminPage /> : <MePage />
+    } else {
+      detailPage = <NotFoundPage path={path} />
+    }
+  }
 
   return (
     <AppContext.Provider value={state}>
@@ -398,10 +511,32 @@ function App() {
         </div>
       </header>
 
-      <Suspense fallback={<p className="wrap loading">Loading…</p>}>
-        {!ready ? <p className="wrap loading">Loading…</p> : page}
-      </Suspense>
+      {!ready ? (
+        <AppSkeleton />
+      ) : (
+        <>
+          {visitedTabs.map((tabPath) => {
+            const active = path === tabPath
+            let tabNode: React.ReactNode = null
+            if (tabPath === '/') tabNode = <HomePage />
+            else if (tabPath === '/library') tabNode = <LibraryPage />
+            else if (tabPath === '/leaderboard') tabNode = <LeaderboardPage />
+            else if (tabPath === '/diet') tabNode = <DietPage />
+            else if (tabPath === '/me') tabNode = <MePage />
+            if (!tabNode) return null
+            return (
+              <div key={tabPath} className="keepalive-pane" hidden={!active}>
+                <Suspense fallback={<AppSkeleton />}>{tabNode}</Suspense>
+              </div>
+            )
+          })}
+          {!isKeepAlive && (
+            <Suspense fallback={<AppSkeleton />}>{detailPage}</Suspense>
+          )}
+        </>
+      )}
 
+      <FloatingFloorBar path={path} />
       <MobileNav path={path} />
 
       <footer className="footer">

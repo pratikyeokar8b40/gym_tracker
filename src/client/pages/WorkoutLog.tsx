@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
+import type { Dispatch, FormEvent, SetStateAction } from 'react'
 import {
   ArrowLeftRight,
   BarChart3,
@@ -13,6 +13,7 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
+  RotateCcw,
   Save,
   Search,
   SlidersHorizontal,
@@ -34,6 +35,13 @@ import type {
 } from '../../shared/types'
 import { Link, api, readCached, send, useApp, writeCached } from '../core'
 import { localDay, shiftDay } from '../logApi'
+import {
+  enqueueOfflineWrite,
+  haptic,
+  isNetworkError,
+  useOfflineQueue,
+  useRestTimer,
+} from '../floorState'
 import { useCatalog } from '../catalog'
 import {
   QUICK_PRACTICE_SPLITS,
@@ -92,32 +100,6 @@ const setLabel = (set: { setType: SetType; setNumber: number }, index: number) =
   if (set.setType === 'dropset') return 'D'
   if (set.setType === 'failure') return 'F'
   return String(index + 1)
-}
-
-function chimeRestDone() {
-  try {
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate([120, 60, 120])
-    }
-    const Ctx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext })
-        .webkitAudioContext
-    if (!Ctx) return
-    const ctx = new Ctx()
-    const osc = ctx.createOscillator()
-    const gain = ctx.createGain()
-    osc.type = 'sine'
-    osc.frequency.setValueAtTime(880, ctx.currentTime)
-    gain.gain.setValueAtTime(0.08, ctx.currentTime)
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35)
-    osc.connect(gain)
-    gain.connect(ctx.destination)
-    osc.start()
-    osc.stop(ctx.currentTime + 0.36)
-  } catch {
-    // Audio playback is optional.
-  }
 }
 
 /* ------------------------------ calendar ------------------------------ */
@@ -242,13 +224,15 @@ function ExerciseCard({
   onDay,
   onRest,
   onChart,
+  onNotice,
 }: {
   session: WorkoutSession
   exercise: WorkoutExercise
   catalog: Map<string, Exercise>
-  onDay: (day: DayLog) => void
-  onRest: (seconds: number) => void
+  onDay: Dispatch<SetStateAction<DayLog | null>>
+  onRest: (seconds: number, label?: string) => void
   onChart: () => void
+  onNotice?: (message: string) => void
 }) {
   const { reload } = useApp()
   const catalogItem = catalog.get(exercise.exerciseId)
@@ -286,6 +270,7 @@ function ExerciseCard({
   const [targetReps, setTargetReps] = useState(String(exercise.targetReps))
   const [restSec, setRestSec] = useState(String(exercise.defaultRestSec))
   const [busy, setBusy] = useState(false)
+  const [prFlash, setPrFlash] = useState(false)
   const [error, setError] = useState('')
 
   const kg = Number(weight)
@@ -295,8 +280,19 @@ function ExerciseCard({
       ? estimated(kg, count)
       : 0
 
+  function adjustWeight(delta: number) {
+    const base = Number.isFinite(Number(weight)) && weight.trim() !== '' ? Number(weight) : 0
+    const next = Math.max(0, Math.min(600, Math.round((base + delta) * 10) / 10))
+    setWeight(String(next))
+  }
+
+  function adjustReps(delta: number) {
+    const base = Number.isFinite(Number(reps)) && reps.trim() !== '' ? Math.round(Number(reps)) : exercise.targetReps || 8
+    const next = Math.max(1, Math.min(200, base + delta))
+    setReps(String(next))
+  }
+
   async function logSet() {
-    if (busy) return
     if (!Number.isFinite(kg) || kg < 0 || kg > 600)
       return setError('Enter a weight between 0 and 600 kg.')
     if (!Number.isInteger(count) || count < 1 || count > 200)
@@ -304,25 +300,97 @@ function ExerciseCard({
     const parsedRpe = rpe.trim() ? Number(rpe) : null
     if (parsedRpe !== null && (!Number.isFinite(parsedRpe) || parsedRpe < 1 || parsedRpe > 10))
       return setError('RPE runs from 1 to 10.')
-    setBusy(true)
+
     setError('')
+    const payload = {
+      sessionId: session.id,
+      exerciseId: exercise.exerciseId,
+      setType,
+      weightKg: kg,
+      reps: count,
+      ...(parsedRpe !== null ? { rpe: parsedRpe } : {}),
+    }
+
+    const est = estimated(kg, count)
+    const bestPrior = Math.max(
+      0,
+      ...exercise.sets.map((s) => s.estimated1rm),
+      ...(exercise.previous?.sets.map((s) => estimated(s.weightKg, s.reps)) ?? []),
+      ...(exercise.recent?.map((p) => p.best1rm) ?? []),
+    )
+    const optimisticPr = setType === 'working' && bestPrior > 0 && est > bestPrior
+    const optimisticSet: WorkoutSet = {
+      id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      sessionId: session.id,
+      exerciseId: exercise.exerciseId,
+      setNumber: exercise.sets.length + 1,
+      setType,
+      weightKg: kg,
+      reps: count,
+      rpe: parsedRpe,
+      estimated1rm: est,
+      isPr: optimisticPr,
+      completedAt: Date.now(),
+    }
+
+    let snapshot: DayLog | null = null
+    onDay((prev) => {
+      snapshot = prev
+      if (!prev) return prev
+      const nextSessions = prev.sessions.map((s) =>
+        s.id === session.id
+          ? {
+              ...s,
+              exercises: s.exercises.map((ex) =>
+                ex.exerciseId === exercise.exerciseId
+                  ? { ...ex, sets: [...ex.sets, optimisticSet] }
+                  : ex,
+              ),
+            }
+          : s,
+      )
+      return {
+        ...prev,
+        sessions: nextSessions,
+        stats: {
+          ...prev.stats,
+          workingSets: prev.stats.workingSets + (setType === 'warmup' ? 0 : 1),
+          volumeKg: Math.round(prev.stats.volumeKg + kg * count),
+          prs: prev.stats.prs + (optimisticPr ? 1 : 0),
+        },
+      }
+    })
+
+    haptic(optimisticPr ? [35, 35, 70] : 25)
+    if (optimisticPr) {
+      setPrFlash(true)
+      window.setTimeout(() => setPrFlash(false), 3500)
+    }
+    onRest(exercise.defaultRestSec || 90, displayLabel.primary)
+    setRpe('')
+
     try {
-      const result = await send<{ pr: boolean; day: DayLog }>('/api/logs/sets', 'POST', {
-        sessionId: session.id,
-        exerciseId: exercise.exerciseId,
-        setType,
-        weightKg: kg,
-        reps: count,
-        ...(parsedRpe !== null ? { rpe: parsedRpe } : {}),
-      })
+      const result = await send<{ pr: boolean; day: DayLog }>('/api/logs/sets', 'POST', payload)
       onDay(result.day)
-      onRest(exercise.defaultRestSec || 90)
-      setRpe('')
+      if (result.pr && !optimisticPr) {
+        haptic([35, 35, 70])
+        setPrFlash(true)
+        window.setTimeout(() => setPrFlash(false), 3500)
+      }
       void reload()
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not log that set.')
-    } finally {
-      setBusy(false)
+      if (isNetworkError(e)) {
+        enqueueOfflineWrite({
+          kind: 'workout-set',
+          url: '/api/logs/sets',
+          method: 'POST',
+          body: payload,
+        })
+        onNotice?.('Saved offline · Will sync when connection returns.')
+      } else {
+        if (snapshot) onDay(snapshot)
+        setError(e instanceof Error ? e.message : 'Could not log that set.')
+      }
     }
   }
 
@@ -551,6 +619,13 @@ function ExerciseCard({
         </p>
       )}
 
+      {prFlash && (
+        <div className="pr-celebration" role="status" aria-live="polite">
+          <Trophy size={14} strokeWidth={1.8} aria-hidden="true" />
+          <span>New PR unlocked on {displayLabel.primary}!</span>
+        </div>
+      )}
+
       <div className="table-wrap">
         <table className="set-table">
           <thead>
@@ -690,24 +765,64 @@ function ExerciseCard({
               </td>
               <td className="mono muted">{prevLabel(exercise, exercise.sets.length)}</td>
               <td>
-                <input
-                  className="set-input-field"
-                  inputMode="decimal"
-                  placeholder="kg"
-                  value={weight}
-                  onChange={(event) => setWeight(event.target.value)}
-                  aria-label="Weight in kg"
-                />
+                <div className="set-stepper-cell">
+                  <input
+                    className="set-input-field"
+                    inputMode="decimal"
+                    placeholder="kg"
+                    value={weight}
+                    onChange={(event) => setWeight(event.target.value)}
+                    aria-label="Weight in kg"
+                  />
+                  <div className="set-stepper-row">
+                    <button
+                      type="button"
+                      className="set-step-btn"
+                      onClick={() => adjustWeight(-2.5)}
+                      aria-label="Decrease weight by 2.5 kg"
+                    >
+                      −2.5
+                    </button>
+                    <button
+                      type="button"
+                      className="set-step-btn"
+                      onClick={() => adjustWeight(2.5)}
+                      aria-label="Increase weight by 2.5 kg"
+                    >
+                      +2.5
+                    </button>
+                  </div>
+                </div>
               </td>
               <td>
-                <input
-                  className="set-input-field"
-                  inputMode="numeric"
-                  placeholder="reps"
-                  value={reps}
-                  onChange={(event) => setReps(event.target.value)}
-                  aria-label="Reps"
-                />
+                <div className="set-stepper-cell">
+                  <input
+                    className="set-input-field"
+                    inputMode="numeric"
+                    placeholder="reps"
+                    value={reps}
+                    onChange={(event) => setReps(event.target.value)}
+                    aria-label="Reps"
+                  />
+                  <div className="set-stepper-row">
+                    <button
+                      type="button"
+                      className="set-step-btn"
+                      onClick={() => adjustReps(-1)}
+                      aria-label="Decrease reps by 1"
+                    >
+                      −1
+                    </button>
+                    <button
+                      type="button"
+                      className="set-step-btn"
+                      onClick={() => adjustReps(1)}
+                      aria-label="Increase reps by 1"
+                    >
+                      +1
+                    </button>
+                  </div>
+                </div>
               </td>
               <td>
                 <input
@@ -1004,10 +1119,9 @@ export function WorkoutLog() {
   const [dayBuilderIds, setDayBuilderIds] = useState<string[]>([])
   const [findQuery, setFindQuery] = useState('')
   const [chart, setChart] = useState<{ id: string; name: string } | null>(null)
-  const [rest, setRest] = useState<{ endsAt: number; duration: number } | null>(null)
+  const { rest, secondsLeft: restSeconds, startRest: triggerRest, adjustRest, stopRest } =
+    useRestTimer()
   const [restOpen, setRestOpen] = useState(true)
-  const [tick, setTick] = useState(Date.now())
-  const chimedFor = useRef(0)
   const [routines, setRoutines] = useState<WorkoutRoutine[]>(() =>
     readCached<WorkoutRoutine[]>('routines-v1') ?? [],
   )
@@ -1081,38 +1195,83 @@ export function WorkoutLog() {
     }
   }, [me?.active, day])
 
-  useEffect(() => {
-    if (!rest) return
-    const timer = window.setInterval(() => setTick(Date.now()), 250)
-    return () => window.clearInterval(timer)
-  }, [rest])
+  const startRest = useCallback(
+    (seconds: number, label = 'Rest timer') => {
+      triggerRest(seconds, label)
+      setRestOpen(true)
+    },
+    [triggerRest],
+  )
 
-  const restSeconds = rest
-    ? Math.max(0, Math.ceil((rest.endsAt - tick) / 1000))
-    : 0
+  useOfflineQueue(
+    useCallback(
+      (kinds: Set<'workout-set' | 'diet-log'>) => {
+        if (kinds.has('workout-set')) {
+          setNotice('Offline sets synced to cloud.')
+          void load(date)
+        }
+      },
+      [date, load],
+    ),
+  )
 
+  // Keep the screen awake while an incomplete workout session is active on the floor.
+  const wakeActive = Boolean(
+    me?.active && day?.sessions.some((s) => s.exercises.length > 0 && !s.completedAt),
+  )
   useEffect(() => {
-    if (rest && restSeconds === 0 && chimedFor.current !== rest.endsAt) {
-      chimedFor.current = rest.endsAt
-      chimeRestDone()
+    if (!wakeActive) return
+    const nav = navigator as unknown as {
+      wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> }
     }
-  }, [rest, restSeconds])
+    if (!nav.wakeLock?.request) return
+    let sentinel: { release: () => Promise<void> } | null = null
+    let cancelled = false
 
-  const startRest = (seconds: number) => {
-    setRest({ endsAt: Date.now() + seconds * 1000, duration: seconds })
-    setTick(Date.now())
-    setRestOpen(true)
-  }
+    const acquire = () => {
+      if (cancelled || document.visibilityState !== 'visible') return
+      void nav.wakeLock
+        ?.request('screen')
+        .then((s) => {
+          if (cancelled) {
+            void s.release().catch(() => undefined)
+          } else {
+            sentinel = s
+          }
+        })
+        .catch(() => undefined)
+    }
 
-  async function startSession() {
+    acquire()
+    document.addEventListener('visibilitychange', acquire)
+    return () => {
+      cancelled = true
+      document.removeEventListener('visibilitychange', acquire)
+      if (sentinel) void sentinel.release().catch(() => undefined)
+    }
+  }, [wakeActive])
+
+  async function startSession(repeatLast = false) {
     if (busy) return
     setBusy(true)
     setError('')
+    setNotice('')
     try {
-      const result = await send<{ day: DayLog }>('/api/logs/sessions', 'POST', { date })
+      const result = await send<{ day: DayLog }>('/api/logs/sessions', 'POST', {
+        date,
+        ...(repeatLast ? { repeatLast: true } : {}),
+      })
       setDay(result.day)
       setTab('planned')
       setPlanView('details')
+      if (repeatLast) {
+        const count = result.day.sessions[0]?.exercises.length ?? 0
+        setNotice(
+          count > 0
+            ? `Loaded ${count} exercises from your last workout.`
+            : 'No previous workout found — started a fresh session.',
+        )
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not start that workout.')
     } finally {
@@ -1695,6 +1854,15 @@ export function WorkoutLog() {
                         <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
                         Start workout today
                       </button>
+                      <button
+                        type="button"
+                        className="btn ghost"
+                        disabled={busy}
+                        onClick={() => void startSession(true)}
+                      >
+                        <RotateCcw size={15} strokeWidth={1.6} aria-hidden="true" />
+                        Repeat last workout
+                      </button>
                     </div>
                   </div>
                 )
@@ -1825,6 +1993,15 @@ export function WorkoutLog() {
                       <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
                       Start workout
                     </button>
+                    <button
+                      type="button"
+                      className="btn ghost"
+                      onClick={() => void startSession(true)}
+                      disabled={busy}
+                    >
+                      <RotateCcw size={15} strokeWidth={1.6} aria-hidden="true" />
+                      Repeat last workout
+                    </button>
                     <button type="button" className="btn ghost" onClick={() => setPicker(true)}>
                       <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
                       Add exercise
@@ -1869,6 +2046,7 @@ export function WorkoutLog() {
                       catalog={catalog ?? new Map()}
                       onDay={setDay}
                       onRest={startRest}
+                      onNotice={setNotice}
                       onChart={() =>
                         setChart({
                           id: exercise.exerciseId,
@@ -2101,18 +2279,9 @@ export function WorkoutLog() {
           seconds={restSeconds}
           open={restOpen}
           onToggle={() => setRestOpen((value) => !value)}
-          onStart={startRest}
-          onAdjust={(delta) =>
-            setRest((current) =>
-              current
-                ? {
-                    endsAt: current.endsAt + delta * 1000,
-                    duration: Math.max(15, current.duration + delta),
-                  }
-                : current,
-            )
-          }
-          onStop={() => setRest(null)}
+          onStart={(seconds) => startRest(seconds, rest.label)}
+          onAdjust={adjustRest}
+          onStop={stopRest}
         />
       )}
     </section>

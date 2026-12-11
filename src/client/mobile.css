@@ -811,3 +811,113 @@
   min-height: 46px;
   justify-content: center;
 }
+
+/* Cross-viewport compatibility: tablets, small phones, notch safe areas & modals */
+@media (max-width: 1040px) and (min-width: 761px) {
+  .nav {
+    padding: 0 18px;
+    gap: 12px;
+  }
+  .nav-links {
+    gap: 10px;
+  }
+  .nav-links a {
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+  .wrap {
+    width: min(var(--max), 100% - 32px);
+  }
+}
+
+@media (max-width: 760px) {
+  .floating-floor-stack {
+    left: 10px;
+    right: 10px;
+    width: auto;
+    bottom: calc(74px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
+  }
+
+  .floating-sync-pill {
+    justify-self: center;
+  }
+
+  .picker {
+    max-height: 90dvh;
+    padding-bottom: max(16px, var(--safe-area-inset-bottom, env(safe-area-inset-bottom)));
+  }
+
+  .diet-finder,
+  .chart-sheet {
+    max-height: 92dvh;
+  }
+
+  .wl-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .date-nav {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .date-nav .date-input {
+    flex: 1;
+    min-width: 130px;
+  }
+
+  .ex-card {
+    padding: 10px;
+  }
+
+  .set-table th,
+  .set-table td {
+    padding: 6px 4px;
+  }
+
+  .fs-meal-info,
+  .food-pick,
+  .ex-head > div {
+    min-width: 0;
+  }
+
+  .fs-copy-meal-btn span {
+    display: inline;
+  }
+}
+
+@media (max-width: 480px) {
+  .day-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .fs-macro-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .fs-copy-meal-btn {
+    padding: 5px 8px;
+    font-size: 11px;
+  }
+
+  .jf-subtabs,
+  .jf-top-tabs {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+@media (max-width: 360px) {
+  .wrap {
+    width: calc(100% - 20px);
+  }
+  .tabbar a {
+    font-size: 8.5px;
+    letter-spacing: 0.01em;
+  }
+  .fs-copy-meal-btn span {
+    display: none;
+  }
+}

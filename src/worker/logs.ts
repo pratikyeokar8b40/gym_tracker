@@ -391,12 +391,63 @@ async function copyRoutineIntoSession(
   )
 }
 
+async function copyLastSessionExercises(
+  db: D1Database,
+  userId: string,
+  targetSessionId: string,
+  beforeDate: string,
+): Promise<string | null> {
+  const prev = await db
+    .prepare(
+      `SELECT ws.id, ws.title
+       FROM workout_sessions ws
+       WHERE ws.user_id = ? AND ws.session_date < ?
+         AND EXISTS (SELECT 1 FROM workout_session_exercises wse WHERE wse.session_id = ws.id)
+       ORDER BY ws.session_date DESC, ws.started_at DESC
+       LIMIT 1`,
+    )
+    .bind(userId, beforeDate)
+    .first<{ id: string; title: string }>()
+  if (!prev) return null
+  const exercises = await db
+    .prepare(
+      `SELECT exercise_id, order_index, target_sets, target_reps, default_rest_sec
+       FROM workout_session_exercises
+       WHERE session_id = ?
+       ORDER BY order_index`,
+    )
+    .bind(prev.id)
+    .all<Record<string, unknown>>()
+  if (!exercises.results.length) return null
+  await db.batch(
+    exercises.results.map((ex, idx) =>
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO workout_session_exercises
+            (id, session_id, exercise_id, order_index, target_sets, target_reps, default_rest_sec)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          crypto.randomUUID(),
+          targetSessionId,
+          String(ex.exercise_id),
+          idx,
+          Number(ex.target_sets ?? 3),
+          Number(ex.target_reps ?? 10),
+          Number(ex.default_rest_sec ?? 90),
+        ),
+    ),
+  )
+  return prev.title || 'Last workout'
+}
+
 export async function openSession(
   db: D1Database,
   userId: string,
   date: string,
   title: string,
   routineId: string | null,
+  repeatLast = false,
 ): Promise<{ id: string; created: boolean }> {
   let effectiveTitle = title
   if (!effectiveTitle && routineId) {
@@ -414,8 +465,6 @@ export async function openSession(
     .bind(userId, date)
     .first<{ id: string; title: string }>()
   if (existing) {
-    // If an empty session was already opened on this day and the member picks a
-    // routine, populate that empty session instead of ignoring the routine.
     if (routineId) {
       const count = await db
         .prepare('SELECT COUNT(*) AS n FROM workout_session_exercises WHERE session_id = ?')
@@ -427,6 +476,20 @@ export async function openSession(
           .prepare('UPDATE workout_sessions SET routine_id = ?, title = ? WHERE id = ?')
           .bind(routineId, existing.title || effectiveTitle, existing.id)
           .run()
+      }
+    } else if (repeatLast) {
+      const count = await db
+        .prepare('SELECT COUNT(*) AS n FROM workout_session_exercises WHERE session_id = ?')
+        .bind(existing.id)
+        .first<{ n: number }>()
+      if ((count?.n ?? 0) === 0) {
+        const copiedTitle = await copyLastSessionExercises(db, userId, existing.id, date)
+        if (copiedTitle) {
+          await db
+            .prepare('UPDATE workout_sessions SET title = ? WHERE id = ?')
+            .bind(existing.title || copiedTitle, existing.id)
+            .run()
+        }
       }
     }
     return { id: existing.id, created: false }
@@ -444,6 +507,14 @@ export async function openSession(
 
   if (routineId) {
     await copyRoutineIntoSession(db, id, routineId)
+  } else if (repeatLast) {
+    const copiedTitle = await copyLastSessionExercises(db, userId, id, date)
+    if (copiedTitle && !effectiveTitle) {
+      await db
+        .prepare('UPDATE workout_sessions SET title = ? WHERE id = ?')
+        .bind(copiedTitle, id)
+        .run()
+    }
   }
   return { id, created: true }
 }

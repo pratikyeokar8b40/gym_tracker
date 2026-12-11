@@ -816,6 +816,89 @@ export function createApp(authenticate: Authenticate = currentUser) {
   app.post('/api/diet/logs', foodLogRoute)
   app.post('/api/nutrition/logs', foodLogRoute)
 
+  const copyYesterdayMealRoute = async (c: Ctx) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return bad(c, 'Send the target date and meal slot.')
+    }
+    const raw = body as Record<string, unknown>
+    const meal = isMeal(raw.meal)
+      ? raw.meal
+      : raw.meal === 'snacks'
+        ? 'pre_post'
+        : null
+    if (!meal) return bad(c, 'Choose breakfast, lunch, pre/post-workout or dinner.')
+    const day = raw.date === undefined ? today() : raw.date
+    if (!isDay(day)) return bad(c, 'Use a calendar date (YYYY-MM-DD).')
+    const oldest = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+    if (day > today() || day < oldest) {
+      return bad(c, 'Copy meals only into the last seven days.')
+    }
+
+    const prevDayRow = await base.db
+      .prepare(
+        `SELECT day FROM diet_logs
+         WHERE member_id = ? AND meal = ? AND day < ? AND day >= ?
+         ORDER BY day DESC
+         LIMIT 1`,
+      )
+      .bind(base.member.id, meal, day, new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10))
+      .first<{ day: string }>()
+    if (!prevDayRow?.day) {
+      return c.json({ error: 'No recent logs found for that meal to copy.' }, 404)
+    }
+
+    const prevLogs = await base.db
+      .prepare(
+        `SELECT food_id, name, quantity, unit, grams, calories, protein_g, carbs_g, fat_g, fiber_g
+         FROM diet_logs
+         WHERE member_id = ? AND day = ? AND meal = ?
+         ORDER BY created_at`,
+      )
+      .bind(base.member.id, prevDayRow.day, meal)
+      .all<Record<string, unknown>>()
+    if (!prevLogs.results.length) {
+      return c.json({ error: 'No recent logs found for that meal to copy.' }, 404)
+    }
+
+    const now = Date.now()
+    await base.db.batch(
+      prevLogs.results.map((item, idx) =>
+        base.db
+          .prepare(
+            `INSERT INTO diet_logs (id, member_id, day, meal, food_id, name, quantity, unit, grams,
+              calories, protein_g, carbs_g, fat_g, fiber_g, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .bind(
+            crypto.randomUUID(),
+            base.member.id,
+            day,
+            meal,
+            item.food_id === null ? null : String(item.food_id),
+            String(item.name),
+            Number(item.quantity),
+            String(item.unit),
+            Number(item.grams),
+            Number(item.calories),
+            Number(item.protein_g),
+            Number(item.carbs_g),
+            Number(item.fat_g),
+            Number(item.fiber_g),
+            now + idx,
+          ),
+      ),
+    )
+
+    const awarded = await evaluateProteinBonus(base.db, base.member.id, day)
+    const dayData = await dietDay(base.db, base.member.id, day)
+    return c.json({ copied: prevLogs.results.length, fromDay: prevDayRow.day, day: dayData, awarded }, 201)
+  }
+  app.post('/api/diet/copy-yesterday', copyYesterdayMealRoute)
+  app.post('/api/nutrition/copy-yesterday', copyYesterdayMealRoute)
+
   const updateFoodLogRoute = async (c: Ctx) => {
     const base = await activeMember(c)
     if ('error' in base) return base.error
@@ -1033,6 +1116,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
       date,
       title,
       ownedRoutine,
+      Boolean(raw.repeatLast),
     )
     return c.json(
       {
