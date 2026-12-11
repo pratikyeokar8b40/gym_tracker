@@ -9,6 +9,7 @@ import { searchExercises } from '../exerciseSearch'
 import { titleCase } from '../pages/Library'
 import { sortByPopularity } from '../popularity'
 import { useCatalog } from '../catalog'
+import { resolveExerciseFallbackImages } from '../../utils/exerciseMedia'
 import { ExerciseThumbnail } from './ExerciseThumbnail'
 
 const GROUPS = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Legs', 'Core']
@@ -222,6 +223,7 @@ export function ExercisePicker({
                   <ExerciseThumbnail
                     name={label.primary}
                     gifUrl={exercise.gifUrl}
+                    fallbackImages={resolveExerciseFallbackImages(exercise)}
                     muscle={exercise.primaryMuscles[0]}
                     size="sm"
                   />

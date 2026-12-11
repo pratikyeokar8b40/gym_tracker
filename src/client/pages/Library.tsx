@@ -12,31 +12,36 @@ import {
 import { Anatomy } from '../components/Anatomy'
 import { MovementMedia } from '../components/MovementMedia'
 import { sortByPopularity } from '../popularity'
+import { MEDIA_CREDITS, hydrateExerciseMedia } from '../../utils/exerciseMedia'
 
 let cache: Exercise[] | null = null
 let pending: Promise<Exercise[]> | null = null
 
-const CATALOG_CACHE = 'ironhouse-catalog-v2'
+const CATALOG_CACHE = 'ironhouse-catalog-v3'
 
 async function fetchCatalog(): Promise<Exercise[]> {
   try {
     if (typeof caches !== 'undefined') {
       const store = await caches.open(CATALOG_CACHE)
       const hit = await store.match('/exercises.json')
-      if (hit) return (await hit.json()) as Exercise[]
+      if (hit) {
+        const parsed = (await hit.json()) as Exercise[]
+        return parsed.map(hydrateExerciseMedia)
+      }
       const response = await fetch('/exercises.json')
       if (!response.ok) throw new Error('Could not load the exercise library.')
       const copy = response.clone()
       const data = (await response.json()) as Exercise[]
       void store.put('/exercises.json', copy).catch(() => undefined)
-      return data
+      return data.map(hydrateExerciseMedia)
     }
   } catch {
     // Cache Storage is unavailable in some privacy modes; use the network.
   }
   const response = await fetch('/exercises.json')
   if (!response.ok) throw new Error('Could not load the exercise library.')
-  return (await response.json()) as Exercise[]
+  const data = (await response.json()) as Exercise[]
+  return data.map(hydrateExerciseMedia)
 }
 
 /**
@@ -516,6 +521,11 @@ export function LibraryPage() {
           {!filtered.length && (
             <p className="empty">
               Nothing matches those filters. Try a broader search.
+            </p>
+          )}
+          {MEDIA_CREDITS.length > 0 && (
+            <p className="muted small mt" style={{ textAlign: 'center' }}>
+              Media attribution: {MEDIA_CREDITS.join(' · ')}
             </p>
           )}
         </>

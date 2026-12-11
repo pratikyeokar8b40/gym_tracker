@@ -1,51 +1,29 @@
-import { useEffect, useState } from 'react'
-
-const initials = (name: string) =>
-  name
-    .split(/[\s/-]+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((word) => word[0]!.toUpperCase())
-    .join('')
+import { ExerciseGifPreview } from './ExerciseGifPreview'
 
 /**
- * Jefit-style movement thumbnail: the demo GIF when one is known, otherwise a
- * lime tile with the movement's initials. The tile keeps every list scannable
- * on a phone even when the CDN is unreachable or the app is offline.
+ * Movement thumbnail delegating to `<ExerciseGifPreview />`: renders the animated
+ * GIF when resolved, walking fallback pose frames and initials tile if offline.
  */
 export function ExerciseThumbnail({
   name,
   gifUrl,
+  fallbackImages,
   muscle,
   size = 'md',
 }: {
   name: string
   gifUrl?: string | null
+  fallbackImages?: string[]
   muscle?: string | null
-  size?: 'sm' | 'md' | 'lg'
+  size?: 'sm' | 'md' | 'lg' | 'xl'
 }) {
-  const [broken, setBroken] = useState(false)
-
-  useEffect(() => {
-    setBroken(false)
-  }, [gifUrl])
-
   return (
-    <span className={`ex-thumb ${size}`} aria-hidden="true">
-      {gifUrl && !broken ? (
-        <img
-          src={gifUrl}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          onError={() => setBroken(true)}
-        />
-      ) : (
-        <span className="ex-thumb-fallback">
-          <strong>{initials(name)}</strong>
-          {muscle && <em>{muscle}</em>}
-        </span>
-      )}
-    </span>
+    <ExerciseGifPreview
+      name={name}
+      gifUrl={gifUrl}
+      fallbackImages={fallbackImages}
+      muscle={muscle}
+      size={size}
+    />
   )
 }

@@ -33,6 +33,7 @@ import {
   type AppState,
 } from './core'
 import { useOfflineQueue, useRestTimer } from './floorState'
+import { MEDIA_CREDITS } from '../utils/exerciseMedia'
 import { ForceUpdateModal } from './components/ForceUpdateModal'
 import { InstallButton } from './components/InstallButton'
 import {
@@ -549,6 +550,9 @@ function App() {
             <p className="muted small">
               {GYM.city} · Open {GYM.openHours} · {GYM.capacity} capacity
             </p>
+            {MEDIA_CREDITS.length > 0 && (
+              <p className="muted small">{MEDIA_CREDITS.join(' · ')}</p>
+            )}
           </div>
           <div className="footer-links">
             <a href={`tel:${GYM.phone}`}>

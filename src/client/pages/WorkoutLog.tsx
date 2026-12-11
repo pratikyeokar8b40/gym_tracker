@@ -54,6 +54,7 @@ import { Anatomy } from '../components/Anatomy'
 import { ExercisePicker } from '../components/ExercisePicker'
 import { ExerciseSparkline, ProgressPanel } from '../components/ProgressChart'
 import { StreakPill, StreakSheet } from '../components/StreakHeatmap'
+import { resolveExerciseFallbackImages } from '../../utils/exerciseMedia'
 import { ExerciseThumbnail } from '../components/ExerciseThumbnail'
 
 const pad = (value: number) => String(value).padStart(2, '0')
@@ -504,6 +505,7 @@ function ExerciseCard({
         <ExerciseThumbnail
           name={displayLabel.primary}
           gifUrl={catalogItem?.gifUrl}
+          fallbackImages={catalogItem ? resolveExerciseFallbackImages(catalogItem) : []}
           muscle={catalogItem?.primaryMuscles[0]}
           size="sm"
         />
@@ -1612,6 +1614,7 @@ export function WorkoutLog() {
                   <ExerciseThumbnail
                     name={label.primary}
                     gifUrl={exercise.gifUrl}
+                    fallbackImages={resolveExerciseFallbackImages(exercise)}
                     muscle={exercise.primaryMuscles[0]}
                     size="sm"
                   />
@@ -2152,6 +2155,7 @@ export function WorkoutLog() {
                       <ExerciseThumbnail
                         name={label.primary}
                         gifUrl={ex.gifUrl}
+                        fallbackImages={resolveExerciseFallbackImages(ex)}
                         muscle={ex.primaryMuscles[0]}
                         size="sm"
                       />

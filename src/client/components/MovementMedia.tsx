@@ -1,8 +1,13 @@
 import { useState } from 'react'
 import { Pause, Play, RotateCcw } from 'lucide-react'
 import type { Exercise } from '../../shared/types'
+import {
+  resolveExerciseFallbackImages,
+  resolveExerciseGifUrl,
+} from '../../utils/exerciseMedia'
 import { imageUrl } from '../media'
 import { AthleteSilhouette } from './Anatomy'
+import { ExerciseGifPreview } from './ExerciseGifPreview'
 
 const reduceMotion = () =>
   typeof window !== 'undefined' &&
@@ -57,18 +62,14 @@ type Props = {
  */
 export function MovementMedia({ exercise, variant }: Props) {
   const [start, finish] = exercise.images
-  const gif = exercise.gifUrl ?? ''
+  const gif = resolveExerciseGifUrl(exercise)
+  const fallbackImages = resolveExerciseFallbackImages(exercise)
   const hasGif = Boolean(gif)
 
   const [playing, setPlaying] = useState(
-    () =>
-      variant === 'detail' &&
-      !reduceMotion() &&
-      Boolean(gif || (start && finish)),
+    () => !reduceMotion() && Boolean(gif || (start && finish)),
   )
   const [gifFailed, setGifFailed] = useState(false)
-  const [gifReady, setGifReady] = useState(false)
-  const [attempt, setAttempt] = useState(0)
   const [startFailed, setStartFailed] = useState(false)
   const [finishFailed, setFinishFailed] = useState(false)
 
@@ -86,16 +87,11 @@ export function MovementMedia({ exercise, variant }: Props) {
 
   function toggle() {
     if (playing) {
-      // Unmounting the GIF is the only reliable pause: it stops decoding and
-      // bandwidth use instead of leaving an invisible animation running.
       setPlaying(false)
-      setGifReady(false)
       return
     }
     if (hasGif && gifFailed) {
       setGifFailed(false)
-      setGifReady(false)
-      setAttempt((value) => value + 1)
     }
     setPlaying(true)
   }
@@ -105,32 +101,17 @@ export function MovementMedia({ exercise, variant }: Props) {
       <div className="movement-media card">
         {gifLive ? (
           <div className="media-frame square">
-            {start && !startFailed && (
-              <img
-                className="media-poster"
-                src={imageUrl(start)}
-                alt=""
-                aria-hidden="true"
-                loading="lazy"
-                decoding="async"
-                onError={() => setStartFailed(true)}
-              />
-            )}
-            <img
-              key={attempt}
-              className={gifReady ? 'media-gif ready' : 'media-gif'}
-              src={gif}
-              alt={`${exercise.name}, animated movement`}
+            <ExerciseGifPreview
+              name={exercise.name}
+              gifUrl={gif}
+              fallbackImages={fallbackImages}
+              muscle={exercise.primaryMuscles[0]}
+              size="xl"
               loading="lazy"
-              decoding="async"
-              onLoad={() => setGifReady(true)}
-              onError={() => {
-                setGifFailed(true)
-                setGifReady(false)
-              }}
+              alt={`${exercise.name}, animated movement`}
             />
             <div className="media-overlay">
-              <span className="media-note">Animated</span>
+              <span className="media-note">GIF</span>
               <button
                 type="button"
                 className="btn ghost small"
@@ -188,29 +169,14 @@ export function MovementMedia({ exercise, variant }: Props) {
     <figure className={`media-detail hero-loop${playing ? ' playing' : ''}`}>
       {gifLive ? (
         <div className="media-frame">
-          {start && !startFailed && (
-            <img
-              className="media-poster"
-              src={imageUrl(start)}
-              alt=""
-              aria-hidden="true"
-              loading="eager"
-              decoding="async"
-              onError={() => setStartFailed(true)}
-            />
-          )}
-          <img
-            key={attempt}
-            className={gifReady ? 'media-gif ready' : 'media-gif'}
-            src={gif}
-            alt={`${exercise.name}, animated movement`}
+          <ExerciseGifPreview
+            name={exercise.name}
+            gifUrl={gif}
+            fallbackImages={fallbackImages}
+            muscle={exercise.primaryMuscles[0]}
+            size="xl"
             loading="eager"
-            decoding="async"
-            onLoad={() => setGifReady(true)}
-            onError={() => {
-              setGifFailed(true)
-              setGifReady(false)
-            }}
+            alt={`${exercise.name}, animated movement`}
           />
           <span className="media-flag">GIF</span>
         </div>
