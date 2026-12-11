@@ -1,5 +1,13 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useState,
+  type ComponentType,
+} from 'react'
 import { createRoot } from 'react-dom/client'
+import { ErrorBoundary } from './ErrorBoundary'
 import './refinements.css'
 import {
   Apple,
@@ -92,18 +100,36 @@ const loadWelcome = () => import('./pages/Welcome').then((m) => ({ default: m.We
 const loadAuthCallback = () =>
   import('./pages/AuthCallback').then((m) => ({ default: m.AuthCallbackPage }))
 
-const HomePage = lazy(loadHome)
-const LibraryPage = lazy(loadLibrary)
-const ExercisePage = lazy(loadExercise)
-const LeaderboardPage = lazy(loadLeaderboard)
-const MePage = lazy(loadMe)
-const ProfilePage = lazy(loadProfile)
-const AdminPage = lazy(loadAdmin)
-const DietPage = lazy(loadDiet)
-const LoginPage = lazy(loadLogin)
-const SignupPage = lazy(loadSignup)
-const WelcomePage = lazy(loadWelcome)
-const AuthCallbackPage = lazy(loadAuthCallback)
+/**
+ * A chunk download can fail on a weak phone network, and a rejected lazy load
+ * removes the whole React tree (a black page). Retry the import once before
+ * the error boundary takes over.
+ */
+function retryLoad<T>(load: () => Promise<T>): Promise<T> {
+  return load().catch(
+    (error: unknown) =>
+      new Promise<T>((resolve, reject) => {
+        window.setTimeout(() => load().then(resolve, reject), 600)
+        void error
+      }),
+  )
+}
+
+const lazyPage = <P,>(load: () => Promise<{ default: ComponentType<P> }>) =>
+  lazy(() => retryLoad(load))
+
+const HomePage = lazyPage(loadHome)
+const LibraryPage = lazyPage(loadLibrary)
+const ExercisePage = lazyPage(loadExercise)
+const LeaderboardPage = lazyPage(loadLeaderboard)
+const MePage = lazyPage(loadMe)
+const ProfilePage = lazyPage(loadProfile)
+const AdminPage = lazyPage(loadAdmin)
+const DietPage = lazyPage(loadDiet)
+const LoginPage = lazyPage(loadLogin)
+const SignupPage = lazyPage(loadSignup)
+const WelcomePage = lazyPage(loadWelcome)
+const AuthCallbackPage = lazyPage(loadAuthCallback)
 
 const PRELOADERS: Record<string, () => Promise<unknown>> = {
   '/': loadHome,
@@ -386,10 +412,24 @@ function App() {
         loadDiet(),
         loadMe(),
         loadProfile(),
+        // Small chunks that are needed at the worst moment: the sign-out
+        // screen and the admin desk.
+        loadWelcome(),
+        loadLogin(),
+        loadSignup(),
+        loadAdmin(),
       ])
     }, 1500)
     return () => window.clearTimeout(timer)
   }, [])
+
+  // A dead or very slow network must not leave the app on a skeleton, which
+  // looks like a black page. Show the app after a few seconds either way.
+  useEffect(() => {
+    if (ready) return
+    const timer = window.setTimeout(() => setReady(true), 8000)
+    return () => window.clearTimeout(timer)
+  }, [ready])
 
   useEffect(() => {
     const stopUpdateWatch = subscribeAppUpdate(setForcedUpdate)
@@ -445,10 +485,24 @@ function App() {
   }
 
   async function signOut() {
+    // Leave the member screens at once. The network calls run after the swap
+    // and can never hold the app on a blank page.
     clearCached()
-    await signOutNow().catch(() => undefined)
-    await reload()
+    setSession(null)
+    setMe(null)
+    setProgress([])
+    if (window.location.search || window.location.hash) {
+      window.history.replaceState(null, '', window.location.pathname)
+    }
+    void loadWelcome().catch(() => undefined)
     navigateHome()
+    const capped = <T,>(work: Promise<T>) =>
+      Promise.race([
+        work.catch(() => undefined),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 5000)),
+      ])
+    await capped(signOutNow())
+    await capped(reload())
   }
 
   function navigateHome() {
@@ -485,9 +539,11 @@ function App() {
 
     return (
       <AppContext.Provider value={state}>
-        <Suspense fallback={<p className="wrap loading">Loading…</p>}>
-          {ready ? screen : <p className="wrap loading">Loading…</p>}
-        </Suspense>
+        <ErrorBoundary label="account">
+          <Suspense fallback={<p className="wrap loading">Loading…</p>}>
+            {ready ? screen : <p className="wrap loading">Loading…</p>}
+          </Suspense>
+        </ErrorBoundary>
       </AppContext.Provider>
     )
   }
@@ -598,12 +654,16 @@ function App() {
             if (!tabNode) return null
             return (
               <div key={tabPath} className="keepalive-pane" hidden={!active}>
-                <Suspense fallback={<AppSkeleton />}>{tabNode}</Suspense>
+                <ErrorBoundary label={tabPath}>
+                  <Suspense fallback={<AppSkeleton />}>{tabNode}</Suspense>
+                </ErrorBoundary>
               </div>
             )
           })}
           {!isKeepAlive && (
-            <Suspense fallback={<AppSkeleton />}>{detailPage}</Suspense>
+            <ErrorBoundary label={path}>
+              <Suspense fallback={<AppSkeleton />}>{detailPage}</Suspense>
+            </ErrorBoundary>
           )}
         </>
       )}
@@ -645,7 +705,34 @@ function App() {
   )
 }
 
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(
+  <ErrorBoundary>
+    <App />
+  </ErrorBoundary>,
+)
+
+// A new deploy replaces the old chunk files. A tab that still points at an old
+// file gets a failed import; reload once so the fresh build loads.
+const RELOAD_KEY = 'ih:chunk-reload-at'
+function reloadOnce() {
+  try {
+    const last = Number(window.sessionStorage.getItem(RELOAD_KEY) ?? 0)
+    if (Date.now() - last < 30_000) return
+    window.sessionStorage.setItem(RELOAD_KEY, String(Date.now()))
+  } catch {
+    // Storage can be blocked; the reload still helps.
+  }
+  window.location.reload()
+}
+window.addEventListener('vite:preloadError', reloadOnce)
+
+// Android can drop the page while the app sits in the background. If the app
+// comes back with an empty root, put the shell back instead of a black screen.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return
+  const root = document.getElementById('root')
+  if (root && root.childElementCount === 0) reloadOnce()
+})
 
 // The installed app keeps its shell (not API data) available offline.
 if (import.meta.env.PROD && 'serviceWorker' in navigator)

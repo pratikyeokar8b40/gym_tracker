@@ -10,7 +10,13 @@ self.addEventListener('activate', (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))),
+        // Only drop old app shells. The exercise catalog cache is separate and
+        // must survive an update, or every release re-downloads 1.3 MB.
+        Promise.all(
+          keys
+            .filter((key) => key.startsWith('ironhouse-shell-') && key !== CACHE)
+            .map((key) => caches.delete(key)),
+        ),
       )
       .then(() => self.clients.claim()),
   )

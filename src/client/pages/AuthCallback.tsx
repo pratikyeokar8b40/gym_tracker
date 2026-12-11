@@ -132,6 +132,17 @@ export function AuthCallbackPage() {
     void finish()
   }, [finish])
 
+  // A stalled network call must not leave this screen on a spinner forever.
+  useEffect(() => {
+    if (stage !== 'working') return
+    const timer = window.setTimeout(() => {
+      if (!running.current) return
+      setStage('error')
+      setMessage('The sign-in took too long. Check your connection, then try again.')
+    }, 25_000)
+    return () => window.clearTimeout(timer)
+  }, [stage])
+
   // Built without the callback query string: the code is a one-time secret.
   const diagnostics = [
     'IRONHOUSE sign-in report',

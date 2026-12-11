@@ -4448,6 +4448,17 @@ body {
   display: none !important;
 }
 
+/* Shown when one screen fails to load, instead of an empty black page. */
+.crash-panel {
+  padding-top: 48px;
+  padding-bottom: 72px;
+}
+
+.crash-detail {
+  margin-top: 16px;
+  word-break: break-word;
+}
+
 /* Shimmer skeletons replacing blank loading text */
 .skeleton-page {
   display: grid;

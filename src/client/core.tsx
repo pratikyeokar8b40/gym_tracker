@@ -20,7 +20,28 @@ export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   } catch {
     // Non-native builds omit Android build headers.
   }
-  const response = await fetch(apiUrl(url), { ...init, headers })
+  // A phone network can leave a request open for minutes. Cap every call so the
+  // screen never waits without end and always shows a clear message.
+  const controller = new AbortController()
+  const timer = window.setTimeout(() => controller.abort(), 20_000)
+  if (init?.signal) {
+    if (init.signal.aborted) controller.abort()
+    else init.signal.addEventListener('abort', () => controller.abort(), { once: true })
+  }
+  let response: Response
+  try {
+    response = await fetch(apiUrl(url), {
+      ...init,
+      headers,
+      signal: controller.signal,
+    })
+  } catch (error) {
+    if (controller.signal.aborted)
+      throw new Error('The server took too long to answer. Check your connection and try again.')
+    throw error
+  } finally {
+    window.clearTimeout(timer)
+  }
   const body = (await response.json().catch(() => {
     throw new Error('Could not reach the server. Please try again.')
   })) as T & Partial<AppVersionInfo> & { error?: string; code?: string }
@@ -150,14 +171,20 @@ export function navigate(to: string) {
       startViewTransition?: (update: () => Promise<void> | void) => unknown
     }
   ).startViewTransition
-  if (transition && !reduceMotion) {
-    transition.call(document, () => {
-      commit()
-      return new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      )
-    })
-    return
+  if (transition && !reduceMotion && document.visibilityState !== 'hidden') {
+    try {
+      const result = transition.call(document, () => {
+        commit()
+        return new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        )
+      }) as { finished?: Promise<void> } | undefined
+      // A skipped or failed transition must never freeze the old frame.
+      result?.finished?.catch(() => undefined)
+      return
+    } catch {
+      // Fall through to the plain swap.
+    }
   }
   commit()
 }
