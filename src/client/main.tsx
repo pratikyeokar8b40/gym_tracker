@@ -18,12 +18,12 @@ import {
   Timer,
   Trophy,
   UserRound,
+  CircleUser,
   X,
 } from 'lucide-react'
 import type { AppVersionInfo } from '../shared/appVersion'
 import type { Me, ProgressEntry, Session } from '../shared/types'
 import { GYM } from '../shared/config'
-import { CommandMenu } from './components/CommandMenu'
 import { checkForAppUpdate, subscribeAppUpdate } from './appUpdate'
 import {
   AppContext,
@@ -82,6 +82,8 @@ const loadExercise = () => import('./pages/Exercise').then((m) => ({ default: m.
 const loadLeaderboard = () =>
   import('./pages/Leaderboard').then((m) => ({ default: m.LeaderboardPage }))
 const loadMe = () => import('./pages/Me').then((m) => ({ default: m.MePage }))
+const loadProfile = () =>
+  import('./pages/Profile').then((m) => ({ default: m.ProfilePage }))
 const loadAdmin = () => import('./pages/Admin').then((m) => ({ default: m.AdminPage }))
 const loadDiet = () => import('./pages/Diet').then((m) => ({ default: m.DietPage }))
 const loadLogin = () => import('./pages/Login').then((m) => ({ default: m.LoginPage }))
@@ -95,6 +97,7 @@ const LibraryPage = lazy(loadLibrary)
 const ExercisePage = lazy(loadExercise)
 const LeaderboardPage = lazy(loadLeaderboard)
 const MePage = lazy(loadMe)
+const ProfilePage = lazy(loadProfile)
 const AdminPage = lazy(loadAdmin)
 const DietPage = lazy(loadDiet)
 const LoginPage = lazy(loadLogin)
@@ -108,6 +111,7 @@ const PRELOADERS: Record<string, () => Promise<unknown>> = {
   '/leaderboard': loadLeaderboard,
   '/diet': loadDiet,
   '/me': loadMe,
+  '/profile': loadProfile,
   '/admin': loadAdmin,
   '/login': loadLogin,
 }
@@ -118,11 +122,12 @@ function preloadRoute(href: string) {
 }
 
 const NAV = [
-  { href: '/', label: 'Home', icon: Home },
-  { href: '/library', label: 'Exercise Library', icon: Dumbbell },
-  { href: '/leaderboard', label: 'Ranking', icon: Trophy },
-  { href: '/diet', label: 'My Diet', icon: Apple },
-  { href: '/me', label: 'Workout Plan', icon: UserRound },
+  { href: '/', label: 'Home', short: 'Home', icon: Home },
+  { href: '/library', label: 'Exercise Library', short: 'Movements', icon: Dumbbell },
+  { href: '/leaderboard', label: 'Ranking', short: 'Ranking', icon: Trophy },
+  { href: '/diet', label: 'My Diet', short: 'Diet', icon: Apple },
+  { href: '/me', label: 'Workout Plan', short: 'Plan', icon: UserRound },
+  { href: '/profile', label: 'Me', short: 'Me', icon: CircleUser },
 ]
 
 function MobileNav({ path }: { path: string }) {
@@ -141,7 +146,7 @@ function MobileNav({ path }: { path: string }) {
             onPrefetch={() => preloadRoute(item.href)}
           >
             <Icon size={19} strokeWidth={1.6} aria-hidden="true" />
-            <span>{item.label}</span>
+            <span>{item.short}</span>
           </Link>
         )
       })}
@@ -492,6 +497,8 @@ function App() {
       detailPage = <ExercisePage id={decodeURIComponent(path.slice('/library/'.length))} />
     } else if (path === '/admin') {
       detailPage = isAdmin ? <AdminPage /> : <MePage />
+    } else if (path === '/profile') {
+      detailPage = <ProfilePage />
     } else {
       detailPage = <NotFoundPage path={path} />
     }
@@ -499,7 +506,6 @@ function App() {
 
   return (
     <AppContext.Provider value={state}>
-      <CommandMenu />
       <header className="nav">
         <Link href="/" className="wordmark">
           <Dumbbell size={18} strokeWidth={1.5} aria-hidden="true" />
@@ -527,19 +533,6 @@ function App() {
           )}
         </nav>
         <div className="account">
-          <button
-            type="button"
-            className="btn ghost small kbd-hint"
-            onClick={() =>
-              window.dispatchEvent(
-                new KeyboardEvent('keydown', { key: 'k', metaKey: true }),
-              )
-            }
-            aria-label="Open the command menu"
-            title="Search pages and actions (Ctrl or Cmd + K)"
-          >
-            <span aria-hidden="true">⌘K</span>
-          </button>
           <InstallButton />
           {isAdmin && (
             <Link
