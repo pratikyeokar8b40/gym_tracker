@@ -307,6 +307,34 @@ function FloatingFloorBar({ path }: { path: string }) {
   )
 }
 
+function BootRetry({ onRetry }: { onRetry: () => Promise<void> | void }) {
+  const [busy, setBusy] = useState(false)
+  return (
+    <main className="wrap section">
+      <header className="page-head">
+        <span className="eyebrow">Slow connection</span>
+        <h1>Still loading</h1>
+        <p className="lede">
+          The app could not reach the server yet. Check your connection, then retry.
+        </p>
+      </header>
+      <div className="actions">
+        <button
+          type="button"
+          className="btn"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true)
+            void Promise.resolve(onRetry()).finally(() => setBusy(false))
+          }}
+        >
+          {busy ? 'Retrying…' : 'Retry'}
+        </button>
+      </div>
+    </main>
+  )
+}
+
 function NotFoundPage({ path }: { path: string }) {
   return (
     <main className="wrap section">
@@ -341,6 +369,7 @@ function App() {
   const [me, setMe] = useState<Me | null>(() => cachedBoot?.me ?? null)
   const [progress, setProgress] = useState<ProgressEntry[]>(() => cachedBoot?.progress ?? [])
   const [ready, setReady] = useState(() => Boolean(cachedBoot))
+  const [bootStalled, setBootStalled] = useState(false)
   const [forcedUpdate, setForcedUpdate] = useState<AppVersionInfo | null>(null)
   const path = usePath()
   const [visitedTabs, setVisitedTabs] = useState<string[]>(() =>
@@ -423,11 +452,11 @@ function App() {
     return () => window.clearTimeout(timer)
   }, [])
 
-  // A dead or very slow network must not leave the app on a skeleton, which
-  // looks like a black page. Show the app after a few seconds either way.
+  // A dead network must not leave the app on a skeleton forever. After 8 s the
+  // boot shows a retry panel, so a slow phone never flashes the signed-out page.
   useEffect(() => {
     if (ready) return
-    const timer = window.setTimeout(() => setReady(true), 8000)
+    const timer = window.setTimeout(() => setBootStalled(true), 8000)
     return () => window.clearTimeout(timer)
   }, [ready])
 
@@ -541,7 +570,13 @@ function App() {
       <AppContext.Provider value={state}>
         <ErrorBoundary label="account">
           <Suspense fallback={<p className="wrap loading">Loading…</p>}>
-            {ready ? screen : <p className="wrap loading">Loading…</p>}
+            {ready ? (
+              screen
+            ) : bootStalled ? (
+              <BootRetry onRetry={reload} />
+            ) : (
+              <p className="wrap loading">Loading…</p>
+            )}
           </Suspense>
         </ErrorBoundary>
       </AppContext.Provider>
@@ -592,6 +627,8 @@ function App() {
           )}
         </nav>
         <div className="account">
+          {ready ? (
+            <>
           <InstallButton />
           {isAdmin && (
             <Link
@@ -635,11 +672,13 @@ function App() {
               Sign in
             </Link>
           )}
+            </>
+          ) : null}
         </div>
       </header>
 
       {!ready ? (
-        <AppSkeleton />
+        bootStalled ? <BootRetry onRetry={reload} /> : <AppSkeleton />
       ) : (
         <>
           {visitedTabs.map((tabPath) => {
