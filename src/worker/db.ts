@@ -77,6 +77,8 @@ const upgrades = [
   'ALTER TABLE members ADD COLUMN age INTEGER',
   "ALTER TABLE members ADD COLUMN goal TEXT NOT NULL DEFAULT 'maintain'",
   'ALTER TABLE members ADD COLUMN profile_skipped INTEGER NOT NULL DEFAULT 0',
+  'ALTER TABLE members ADD COLUMN weight_kg REAL',
+  'ALTER TABLE members ADD COLUMN height_cm REAL',
   "ALTER TABLE foods ADD COLUMN brand TEXT NOT NULL DEFAULT ''",
   "ALTER TABLE foods ADD COLUMN aliases TEXT NOT NULL DEFAULT ''",
   `CREATE TABLE IF NOT EXISTS food_portions (
@@ -144,6 +146,8 @@ export type MemberRow = {
   age: number | null
   goal: string
   profile_skipped: number
+  weight_kg: number | null
+  height_cm: number | null
   plan: string
   role: Role
   active: number
@@ -204,6 +208,8 @@ export async function bootstrapMember(
     age: null,
     goal: 'maintain',
     profile_skipped: 0,
+    weight_kg: null,
+    height_cm: null,
     plan: 'monthly',
     role: isFirst ? 'admin' : 'member',
     active: isFirst ? 1 : 0,
@@ -305,16 +311,25 @@ async function streakDays(db: D1Database, id: string): Promise<number> {
 const GENDERS: Gender[] = ['male', 'female', 'other', 'unspecified']
 const GOALS: DietGoal[] = ['cut', 'bulk', 'maintain']
 
+const round1 = (value: number) => Math.round(value * 10) / 10
+
 export async function toMe(db: D1Database, row: MemberRow): Promise<Me> {
   const stats = await memberStats(db, row.id)
   const gender = (row.gender || '') as Gender
+  // Rank comes from the same public board the roster shows, so the number a
+  // member sees on their own page matches what everyone else sees.
+  const board = await leaderboard(db, 1000)
+  const rank = board.find((entry) => entry.nickname === row.nickname) ?? null
   return {
     id: row.id,
     name: row.name,
     nickname: row.nickname,
     phone: row.phone,
+    email: row.email ?? '',
     gender: GENDERS.includes(gender) ? gender : 'unspecified',
     age: typeof row.age === 'number' ? row.age : null,
+    weightKg: typeof row.weight_kg === 'number' ? round1(row.weight_kg) : null,
+    heightCm: typeof row.height_cm === 'number' ? round1(row.height_cm) : null,
     goal: GOALS.includes(row.goal as DietGoal)
       ? (row.goal as DietGoal)
       : 'maintain',
@@ -331,6 +346,8 @@ export async function toMe(db: D1Database, row: MemberRow): Promise<Me> {
     logs30: stats.logs,
     dietDays30: stats.diet_days,
     streak: await streakDays(db, row.id),
+    gymRank: rank?.rank ?? null,
+    totalRankedMembers: board.length,
     inside: stats.open_since !== null,
     since: stats.open_since,
   }

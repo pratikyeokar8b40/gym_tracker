@@ -15,8 +15,11 @@ export type Me = {
   name: string
   nickname: string
   phone: string
+  email: string
   gender: Gender
   age: number | null
+  weightKg: number | null
+  heightCm: number | null
   goal: DietGoal
   /** False until the member has given their name, gender, age and phone. */
   profileComplete: boolean
@@ -30,8 +33,36 @@ export type Me = {
   logs30: number
   dietDays30: number
   streak: number
+  gymRank: number | null
+  totalRankedMembers: number
   inside: boolean
   since: number | null
+}
+
+export type OverviewStreak = {
+  current: number
+  longest: number
+  total30: number
+}
+
+export type OverviewDay = {
+  date: string
+  checkedIn: boolean
+  visitsCount: number
+  dietCompleted: boolean
+  caloriesLogged: number
+  proteinLogged: number
+}
+
+export type MemberOverview = {
+  me: Me
+  targets: DietTargets
+  days: OverviewDay[]
+  streaks: {
+    checkIn: OverviewStreak
+    diet: OverviewStreak
+    workout: OverviewStreak
+  }
 }
 
 export type LeaderRow = {
