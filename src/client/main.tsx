@@ -154,7 +154,7 @@ function MobileNav({ path }: { path: string }) {
   )
 }
 
-const KEEPALIVE_TABS = new Set(['/', '/library', '/leaderboard', '/diet', '/me'])
+const KEEPALIVE_TABS = new Set(['/', '/library', '/leaderboard', '/diet', '/me', '/profile'])
 
 const pad2 = (n: number) => String(n).padStart(2, '0')
 
@@ -591,6 +591,7 @@ function App() {
             else if (tabPath === '/leaderboard') tabNode = <LeaderboardPage />
             else if (tabPath === '/diet') tabNode = <DietPage />
             else if (tabPath === '/me') tabNode = <MePage />
+            else if (tabPath === '/profile') tabNode = <ProfilePage />
             if (!tabNode) return null
             return (
               <div key={tabPath} className="keepalive-pane" hidden={!active}>

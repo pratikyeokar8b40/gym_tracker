@@ -488,3 +488,26 @@ test('weight and height save on the profile, and the rank stays cheap', async ()
     expect((await call('/api/me/profile', 'owner-routes', 'POST', body)).status).toBe(400)
   }
 })
+
+test('the Me overview returns identity, targets, 30 days and streaks', async () => {
+  await call('/api/diet/targets', 'owner-routes', 'PUT', {
+    goal: 'cut',
+    calories: 1900,
+    protein: 150,
+    carbs: 180,
+    fat: 55,
+  })
+  const overview = await json<{
+    me: { id: string; name: string; gymRank: number | null }
+    targets: { goal: string; calories: number; protein: number }
+    days: { date: string; checkedIn: boolean; dietCompleted: boolean }[]
+    streaks: { checkIn: { current: number }; diet: { current: number }; workout: { current: number } }
+  }>(await call('/api/me/overview', 'owner-routes'))
+  expect(overview.me.name).toBe('Route Owner')
+  expect(overview.targets).toMatchObject({ goal: 'cut', protein: 150 })
+  expect(overview.days).toHaveLength(30)
+  expect(overview.days[29]!.date >= overview.days[0]!.date).toBe(true)
+  expect(typeof overview.streaks.checkIn.current).toBe('number')
+  expect(typeof overview.streaks.diet.current).toBe('number')
+  expect(typeof overview.streaks.workout.current).toBe('number')
+})

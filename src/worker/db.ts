@@ -4,12 +4,15 @@ import type {
   Gender,
   LeaderRow,
   Me,
+  MemberOverview,
+  OverviewDay,
+  OverviewStreak,
   ProgressEntry,
   Role,
   SetRecord,
 } from '../shared/types'
 import { POINTS } from '../shared/config'
-import { dietSchema } from './diet'
+import { dietSchema, getTargets } from './diet'
 import { workoutSchema } from './logs'
 
 export const WINDOW_MS = 30 * 24 * 60 * 60 * 1000
@@ -730,5 +733,107 @@ export async function ensureLocalDemo(db: D1Database, sub: string) {
   }
   for (let i = 0; i < statements.length; i += 40) {
     await db.batch(statements.slice(i, i + 40))
+  }
+}
+
+/** Current and longest run of days in a set, counting back from today. */
+function streakOf(days: Set<string>, _todayDay: string): OverviewStreak {
+  let current = 0
+  for (let back = 0; back < 400; back += 1) {
+    const day = istDay(Date.now() - back * DAY_MS)
+    if (days.has(day)) current += 1
+    else if (back === 0) continue // today may simply not be logged yet
+    else break
+  }
+  const dayMs = 24 * 60 * 60 * 1000
+  const toUtc = (day: string) => Date.parse(`${day}T00:00:00Z`)
+  let longest = 0
+  let run = 0
+  let previous = ''
+  for (const day of [...days].sort()) {
+    run = previous && toUtc(day) - toUtc(previous) === dayMs ? run + 1 : 1
+    if (run > longest) longest = run
+    previous = day
+  }
+  return { current, longest: Math.max(longest, current), total30: days.size }
+}
+
+/**
+ * The Me page: identity, targets, gym rank and a 30-day picture of check-ins,
+ * diet days and workouts, with a streak for each.
+ */
+export async function memberOverview(
+  db: D1Database,
+  member: MemberRow,
+): Promise<MemberOverview> {
+  const since = Date.now() - WINDOW_MS
+  const [me, targets, visits, diet, bonus, workouts] = await Promise.all([
+    toMe(db, member),
+    getTargets(db, member.id),
+    db
+      .prepare('SELECT checked_in_at FROM visits WHERE member_id = ? AND checked_in_at >= ?')
+      .bind(member.id, since)
+      .all<{ checked_in_at: number }>(),
+    db
+      .prepare(
+        'SELECT day, SUM(calories) AS calories, SUM(protein_g) AS protein FROM diet_logs WHERE member_id = ? AND day >= ? GROUP BY day',
+      )
+      .bind(member.id, istDay(since))
+      .all<{ day: string; calories: number; protein: number }>(),
+    db
+      .prepare('SELECT day FROM diet_bonus WHERE member_id = ? AND day >= ?')
+      .bind(member.id, istDay(since))
+      .all<{ day: string }>(),
+    db
+      .prepare(
+        `SELECT w.id, w.started_at FROM workout_sessions w
+         JOIN workout_sets s ON s.session_id = w.id
+         JOIN members m ON m.user_sub = w.user_id
+         WHERE m.id = ? AND w.started_at >= ? GROUP BY w.id`,
+      )
+      .bind(member.id, since)
+      .all<{ id: string; started_at: number }>(),
+  ])
+
+  const visitDays = new Set(visits.results.map((row) => istDay(row.checked_in_at)))
+  const workoutDays = new Set(workouts.results.map((row) => istDay(row.started_at)))
+  const dietTotals = new Map(
+    diet.results.map((row) => [
+      row.day,
+      { calories: Number(row.calories ?? 0), protein: Number(row.protein ?? 0) },
+    ]),
+  )
+  const bonusDays = new Set(bonus.results.map((row) => row.day))
+
+  const todayDay = istDay(Date.now())
+  const days: OverviewDay[] = []
+  for (let back = 29; back >= 0; back -= 1) {
+    const day = istDay(Date.now() - back * DAY_MS)
+    const totals = dietTotals.get(day)
+    const proteinLogged = Math.round(totals?.protein ?? 0)
+    days.push({
+      date: day,
+      checkedIn: visitDays.has(day),
+      visitsCount: visitDays.has(day) ? 1 : 0,
+      dietCompleted:
+        bonusDays.has(day) ||
+        (targets.protein > 0 && proteinLogged >= targets.protein),
+      caloriesLogged: Math.round(totals?.calories ?? 0),
+      proteinLogged,
+    })
+  }
+
+  return {
+    me,
+    targets,
+    days,
+    streaks: {
+      checkIn: streakOf(visitDays, todayDay),
+      diet: streakOf(
+        new Set(days.filter((day) => day.dietCompleted).map((day) => day.date)),
+        todayDay,
+      ),
+      workout: streakOf(workoutDays, todayDay),
+    },
   }
 }

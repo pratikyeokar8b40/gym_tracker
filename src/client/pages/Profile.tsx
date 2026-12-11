@@ -1,17 +1,28 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { ArrowRight, Scale, Trophy } from 'lucide-react'
-import type { DietGoal, Gender } from '../../shared/types'
+import { Activity, ArrowRight, Flame, Mail, Phone, Scale, Trophy, UserRound } from 'lucide-react'
+import type { DietGoal, Gender, MemberOverview } from '../../shared/types'
 import { GOALS, GYM } from '../../shared/config'
-import { Link, useApp } from '../core'
+import { Link, api, readCached, useApp, writeCached } from '../core'
 import { GENDERS, isGoalId, saveDetails } from '../profile'
+import {
+  calculateBodyTargets,
+  cmToFeetInches,
+  feetInchesToCm,
+} from '../../shared/nutritionCalc'
+
+type HeightMode = 'cm' | 'ft'
 
 /**
- * "Me": the member's own card. It shows the rank and the 30-day numbers, and
- * lets the member correct their details, weight and height at any time.
+ * "Me": the member's own card. It shows the registered details, the body data,
+ * the maintenance and goal targets, the gym rank, and a 30-day picture of
+ * check-ins, diet days and workouts with the streaks.
  */
 export function ProfilePage() {
   const { me, session, reload } = useApp()
+  const [overview, setOverview] = useState<MemberOverview | null>(() =>
+    me ? readCached<MemberOverview>(`overview:${me.id}`, 5 * 60 * 1000) : null,
+  )
   const [name, setName] = useState(me?.name ?? '')
   const [gender, setGender] = useState<Gender | ''>(
     me && me.gender !== 'unspecified' ? me.gender : '',
@@ -19,11 +30,39 @@ export function ProfilePage() {
   const [age, setAge] = useState(me?.age ? String(me.age) : '')
   const [phone, setPhone] = useState(me?.phone ?? '')
   const [goal, setGoal] = useState<DietGoal>(me?.goal ?? 'maintain')
+  const [heightMode, setHeightMode] = useState<HeightMode>('cm')
   const [weightKg, setWeightKg] = useState(me?.weightKg ? String(me.weightKg) : '')
   const [heightCm, setHeightCm] = useState(me?.heightCm ? String(me.heightCm) : '')
+  const [feet, setFeet] = useState('')
+  const [inches, setInches] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState('')
+
+  // Feet and inches are a view of the same stored centimetres.
+  useEffect(() => {
+    if (heightMode !== 'ft') return
+    const value = Number(heightCm)
+    if (!Number.isFinite(value) || value <= 0) return
+    const parts = cmToFeetInches(value)
+    setFeet(String(parts.feet))
+    setInches(String(parts.inches))
+  }, [heightMode, heightCm])
+
+  useEffect(() => {
+    if (!me) return
+    let live = true
+    api<MemberOverview>('/api/me/overview')
+      .then((data) => {
+        if (!live) return
+        setOverview(data)
+        writeCached(`overview:${me.id}`, data)
+      })
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [me?.id])
 
   if (!me) {
     return (
@@ -35,7 +74,7 @@ export function ProfilePage() {
         <section className="panel">
           <h2>Sign in to see your card</h2>
           <p className="muted">
-            Your details, weight, height and gym rank live on your member record.
+            Your details, targets, rank and streaks live on your member record.
           </p>
           <Link href="/login" className="btn">
             Sign in
@@ -45,6 +84,19 @@ export function ProfilePage() {
       </main>
     )
   }
+
+  const current = overview?.me ?? me
+  const targets = overview?.targets
+  const body = calculateBodyTargets({
+    weightKg: current.weightKg ?? 0,
+    heightCm: current.heightCm ?? 0,
+    age: current.age,
+    gender: current.gender,
+    goal: current.goal,
+  })
+  const hasBody = Boolean(current.weightKg && current.heightCm)
+  const days = overview?.days ?? []
+  const email = me.email || session?.user?.email || ''
 
   async function save(event: FormEvent) {
     event.preventDefault()
@@ -61,7 +113,14 @@ export function ProfilePage() {
     const kg = weightKg.trim() ? Number(weightKg) : null
     if (kg !== null && (!Number.isFinite(kg) || kg < 25 || kg > 300))
       return setError('Enter a weight between 25 and 300 kg, or leave it blank.')
-    const cm = heightCm.trim() ? Number(heightCm) : null
+    const cm =
+      heightMode === 'ft'
+        ? feet.trim() || inches.trim()
+          ? feetInchesToCm(Number(feet) || 0, Number(inches) || 0)
+          : null
+        : heightCm.trim()
+          ? Number(heightCm)
+          : null
     if (cm !== null && (!Number.isFinite(cm) || cm < 100 || cm > 250))
       return setError('Enter a height between 100 and 250 cm, or leave it blank.')
     setBusy(true)
@@ -78,7 +137,7 @@ export function ProfilePage() {
         heightCm: cm,
       })
       await reload()
-      setSaved('Saved.')
+      setSaved('Saved. Your targets below use the new numbers.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save your details.')
     } finally {
@@ -86,87 +145,181 @@ export function ProfilePage() {
     }
   }
 
-  const rank = me.gymRank
   return (
-    <main className="wrap section">
+    <main className="wrap section me-page">
       <header className="section-head">
         <span className="eyebrow">Me</span>
-        <h1>{me.name.toUpperCase()}</h1>
+        <h1>{current.name.toUpperCase()}</h1>
         <p className="muted">
-          @{me.nickname} · {me.plan} plan ·{' '}
-          {me.role === 'admin' ? 'staff' : 'member'}
-          {session?.user?.email ? ` · ${session.user.email}` : ''}
+          @{current.nickname} · {current.plan} plan ·{' '}
+          {current.role === 'admin' ? 'staff' : 'member'}
         </p>
       </header>
 
       <div className="me-grid">
-        <section className="panel me-rank" aria-label="Gym rank">
+        <section className="panel" aria-label="Registered details">
           <div className="me-rank-head">
-            <Trophy size={16} strokeWidth={1.6} aria-hidden="true" />
-            <span className="eyebrow">Gym rank</span>
+            <UserRound size={16} strokeWidth={1.6} aria-hidden="true" />
+            <span className="eyebrow">Registered</span>
           </div>
-          <p className="me-rank-value">
-            {rank ? `#${rank}` : '—'}
-            <span className="muted">
-              {rank
-                ? `of ${me.totalRankedMembers} on the board`
-                : 'Log a visit or a meal to join the board'}
-            </span>
-          </p>
-          <dl className="me-stats">
+          <dl className="me-list">
             <div>
-              <dt>Points</dt>
-              <dd>{me.points}</dd>
+              <dt>Name</dt>
+              <dd>{current.name}</dd>
             </div>
             <div>
-              <dt>Visit streak</dt>
-              <dd>{me.streak} d</dd>
+              <dt>
+                <Phone size={12} strokeWidth={1.6} aria-hidden="true" /> Phone
+              </dt>
+              <dd>{current.phone || '—'}</dd>
             </div>
             <div>
-              <dt>Visits / 30d</dt>
-              <dd>{me.visits30}</dd>
-            </div>
-            <div>
-              <dt>Sessions / 30d</dt>
-              <dd>{me.logs30}</dd>
+              <dt>
+                <Mail size={12} strokeWidth={1.6} aria-hidden="true" /> Email
+              </dt>
+              <dd className="me-email">{email || '—'}</dd>
             </div>
           </dl>
         </section>
 
-        <section className="panel me-body" aria-label="Body data">
+        <section className="panel" aria-label="Body and goal">
           <div className="me-rank-head">
             <Scale size={16} strokeWidth={1.6} aria-hidden="true" />
-            <span className="eyebrow">Body</span>
+            <span className="eyebrow">Body and target</span>
           </div>
-          <dl className="me-stats">
+          <dl className="me-list">
+            <div>
+              <dt>Age</dt>
+              <dd>{current.age ?? '—'}</dd>
+            </div>
             <div>
               <dt>Weight</dt>
-              <dd>{me.weightKg ? `${me.weightKg} kg` : '—'}</dd>
+              <dd>{current.weightKg ? `${current.weightKg} kg` : '—'}</dd>
             </div>
             <div>
               <dt>Height</dt>
-              <dd>{me.heightCm ? `${me.heightCm} cm` : '—'}</dd>
-            </div>
-            <div>
-              <dt>Age</dt>
-              <dd>{me.age ?? '—'}</dd>
+              <dd>
+                {current.heightCm
+                  ? `${current.heightCm} cm · ${cmToFeetInches(current.heightCm).feet}′${cmToFeetInches(current.heightCm).inches}″`
+                  : '—'}
+              </dd>
             </div>
             <div>
               <dt>Goal</dt>
-              <dd>{me.goal}</dd>
+              <dd className="me-goal">{GOALS[current.goal].label}</dd>
             </div>
           </dl>
-          <p className="muted small">
-            Weight and height feed the calorie targets in {GYM.name}.
-          </p>
         </section>
       </div>
+
+      <section className="panel" aria-label="Calories and protein">
+        <div className="me-rank-head">
+          <Flame size={16} strokeWidth={1.6} aria-hidden="true" />
+          <span className="eyebrow">Calories and protein</span>
+        </div>
+        {hasBody ? (
+          <div className="me-targets">
+            <div>
+              <span className="muted small">Maintenance</span>
+              <strong>
+                {body.maintenanceCalories}
+                <em> kcal</em>
+              </strong>
+              <small>{body.maintenanceProtein} g protein to hold your weight</small>
+            </div>
+            <div>
+              <span className="muted small">
+                {GOALS[current.goal].label} target
+              </span>
+              <strong>
+                {targets?.calories ?? body.target.calories}
+                <em> kcal</em>
+              </strong>
+              <small>
+                {targets?.protein ?? body.target.protein} g protein ·{' '}
+                {targets?.carbs ?? body.target.carbs} g carbs ·{' '}
+                {targets?.fat ?? body.target.fat} g fat
+              </small>
+            </div>
+            <div>
+              <span className="muted small">Gym rank</span>
+              <strong>
+                {current.gymRank ? `#${current.gymRank}` : '—'}
+                <em>
+                  {current.gymRank ? ` / ${current.totalRankedMembers}` : ' unranked'}
+                </em>
+              </strong>
+              <small>{current.points} points in 30 days</small>
+            </div>
+          </div>
+        ) : (
+          <p className="muted">
+            Add your weight and height below, then your maintenance calories and
+            protein appear here.
+          </p>
+        )}
+        <p className="muted small">
+          Maintenance uses the Mifflin-St Jeor formula at a moderate gym load.
+          Your goal target comes from your saved nutrition targets.
+        </p>
+      </section>
+
+      <section className="panel" aria-label="Progress">
+        <div className="me-rank-head">
+          <Activity size={16} strokeWidth={1.6} aria-hidden="true" />
+          <span className="eyebrow">Last 30 days</span>
+        </div>
+        <div className="me-chart" role="img" aria-label="Daily check-in and diet chart">
+          {days.length === 0 && <p className="muted small">Loading your days…</p>}
+          {days.map((day, index) => (
+            <div
+              key={day.date}
+              className="me-chart-day"
+              title={`${day.date} · ${day.checkedIn ? 'checked in' : 'no visit'} · ${
+                day.dietCompleted ? 'diet done' : 'diet not complete'
+              }`}
+            >
+              <span
+                className={`me-bar${day.checkedIn ? ' on' : ''}`}
+                style={{ height: `${day.checkedIn ? 100 : 8}%` }}
+              />
+              <span
+                className={`me-bar diet${day.dietCompleted ? ' on' : ''}`}
+                style={{ height: `${day.dietCompleted ? 70 : 8}%` }}
+              />
+              {index === days.length - 1 && <em>today</em>}
+            </div>
+          ))}
+        </div>
+        <p className="me-legend muted small">
+          <span className="dot" /> Check-in <span className="dot diet" /> Diet target met
+        </p>
+        <div className="me-streaks">
+          {[
+            ['Check-in streak', overview?.streaks.checkIn],
+            ['Diet streak', overview?.streaks.diet],
+            ['Workout streak', overview?.streaks.workout],
+          ].map(([label, streak]) => (
+            <div key={label as string} className="me-streak">
+              <span className="muted small">{label as string}</span>
+              <strong>
+                {(streak as { current: number } | undefined)?.current ?? 0}
+                <em> days</em>
+              </strong>
+              <small>
+                best {(streak as { longest: number } | undefined)?.longest ?? 0} ·{' '}
+                {(streak as { total30: number } | undefined)?.total30 ?? 0} days this month
+              </small>
+            </div>
+          ))}
+        </div>
+      </section>
 
       <section className="panel">
         <h2>Your details</h2>
         <p className="muted small">
-          Fix a name, phone number, weight or height here. The front desk sees
-          the same record.
+          Fix a name, phone number, weight, height or goal here. The front desk
+          sees the same record.
         </p>
         {error && <p className="error">{error}</p>}
         {saved && <p className="notice">{saved}</p>}
@@ -232,20 +385,87 @@ export function ProfilePage() {
                 disabled={busy}
               />
             </label>
-            <label className="field">
-              <span>Height (cm)</span>
-              <input
-                className="input"
-                type="number"
-                inputMode="numeric"
-                min={100}
-                max={250}
-                placeholder="175"
-                value={heightCm}
-                onChange={(event) => setHeightCm(event.target.value)}
-                disabled={busy}
-              />
-            </label>
+            <div className="field">
+              <span className="field-label">Height</span>
+              <div className="unit-toggle" role="group" aria-label="Height unit">
+                <button
+                  type="button"
+                  className={heightMode === 'cm' ? 'on' : undefined}
+                  onClick={() => setHeightMode('cm')}
+                  aria-pressed={heightMode === 'cm'}
+                >
+                  cm
+                </button>
+                <button
+                  type="button"
+                  className={heightMode === 'ft' ? 'on' : undefined}
+                  onClick={() => setHeightMode('ft')}
+                  aria-pressed={heightMode === 'ft'}
+                >
+                  ft / in
+                </button>
+              </div>
+              {heightMode === 'cm' ? (
+                <input
+                  className="input"
+                  type="number"
+                  inputMode="numeric"
+                  min={100}
+                  max={250}
+                  placeholder="175"
+                  value={heightCm}
+                  onChange={(event) => setHeightCm(event.target.value)}
+                  disabled={busy}
+                />
+              ) : (
+                <div className="form-two">
+                  <input
+                    className="input"
+                    type="number"
+                    inputMode="numeric"
+                    min={3}
+                    max={8}
+                    placeholder="5 ft"
+                    aria-label="Height in feet"
+                    value={feet}
+                    onChange={(event) => {
+                      setFeet(event.target.value)
+                      setHeightCm(
+                        String(
+                          feetInchesToCm(
+                            Number(event.target.value) || 0,
+                            Number(inches) || 0,
+                          ),
+                        ),
+                      )
+                    }}
+                    disabled={busy}
+                  />
+                  <input
+                    className="input"
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    max={11}
+                    placeholder="9 in"
+                    aria-label="Height in inches"
+                    value={inches}
+                    onChange={(event) => {
+                      setInches(event.target.value)
+                      setHeightCm(
+                        String(
+                          feetInchesToCm(
+                            Number(feet) || 0,
+                            Number(event.target.value) || 0,
+                          ),
+                        ),
+                      )
+                    }}
+                    disabled={busy}
+                  />
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="form-two">
@@ -286,6 +506,11 @@ export function ProfilePage() {
           </button>
         </form>
       </section>
+
+      <p className="muted small me-foot">
+        <Trophy size={12} strokeWidth={1.6} aria-hidden="true" /> Rank and points
+        come from the same 30-day board as {GYM.name}’s roster.
+      </p>
     </main>
   )
 }

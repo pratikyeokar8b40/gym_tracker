@@ -21,6 +21,7 @@ import {
   listMembers,
   loadMember,
   memberProgress,
+  memberOverview,
   memberStats,
   occupancy,
   sessionsThisWeek,
@@ -383,6 +384,13 @@ export function createApp(authenticate: Authenticate = currentUser) {
    * member row the account is already linked to, so nothing here can touch
    * another member's record.
    */
+  /** The Me page: identity, targets, rank and a 30-day streak picture. */
+  app.get('/api/me/overview', async (c) => {
+    const base = await resolve(c, authenticate)
+    if ('error' in base) return base.error
+    return c.json(await memberOverview(base.db, base.member))
+  })
+
   app.post('/api/me/profile', async (c) => {
     const base = await resolve(c, authenticate)
     if ('error' in base) return base.error

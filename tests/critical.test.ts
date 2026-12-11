@@ -73,6 +73,7 @@ const json = async <T>(response: Response) => (await response.json()) as T
 
 const PRIVATE: [string, string][] = [
   ['/api/me', 'GET'],
+  ['/api/me/overview', 'GET'],
   ['/api/me/sets?exerciseId=Squat', 'GET'],
   ['/api/me/profile', 'POST'],
   ['/api/me/profile/skip', 'POST'],

@@ -173,3 +173,202 @@ a svg {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* ---------- Me page: lists, targets, chart, streaks ---------- */
+.me-list {
+  display: grid;
+  gap: 10px;
+  margin: 10px 0 0;
+}
+.me-list > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  padding-bottom: 8px;
+}
+.me-list dt {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.45);
+}
+.me-list dd {
+  margin: 0;
+  font-size: 14px;
+  color: #fff;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.me-email {
+  font-size: 12.5px !important;
+  color: rgba(255, 255, 255, 0.8) !important;
+}
+.me-goal {
+  color: #9eff00 !important;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 12px !important;
+}
+.me-targets {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 12px 0 10px;
+}
+.me-targets > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.me-targets strong {
+  font-family: var(--font-display);
+  font-size: 26px;
+  line-height: 1.1;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+.me-targets strong em {
+  font-style: normal;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.5);
+}
+.me-targets small {
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.55);
+}
+.me-chart {
+  display: grid;
+  grid-template-columns: repeat(30, minmax(0, 1fr));
+  align-items: end;
+  gap: 3px;
+  height: 96px;
+  margin: 12px 0 8px;
+  padding: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.me-chart-day {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 1px;
+  height: 100%;
+}
+.me-chart-day em {
+  position: absolute;
+  bottom: -14px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-style: normal;
+  font-size: 8px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.35);
+}
+.me-bar {
+  width: 45%;
+  min-height: 3px;
+  border-radius: 2px 2px 0 0;
+  background: rgba(255, 255, 255, 0.12);
+  transition: height 180ms ease;
+}
+.me-bar.on {
+  background: #9eff00;
+}
+.me-bar.diet.on {
+  background: #5bd1ff;
+}
+.me-legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 18px 0 0;
+}
+.me-legend .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: #9eff00;
+}
+.me-legend .dot.diet {
+  background: #5bd1ff;
+  margin-left: 8px;
+}
+.me-streaks {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.me-streak {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+}
+.me-streak strong {
+  font-family: var(--font-display);
+  font-size: 24px;
+  line-height: 1.1;
+  color: #9eff00;
+  font-variant-numeric: tabular-nums;
+}
+.me-streak strong em {
+  font-style: normal;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.5);
+}
+.me-streak small {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.45);
+}
+.field-label {
+  display: block;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.5);
+}
+.unit-toggle {
+  display: inline-flex;
+  gap: 4px;
+  margin: 4px 0;
+}
+.unit-toggle button {
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 7px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.65);
+  font-size: 12px;
+}
+.unit-toggle button.on {
+  border-color: rgba(158, 255, 0, 0.6);
+  background: rgba(158, 255, 0, 0.12);
+  color: #9eff00;
+}
+.me-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+@media (max-width: 760px) {
+  .me-targets,
+  .me-streaks {
+    grid-template-columns: 1fr;
+  }
+}
