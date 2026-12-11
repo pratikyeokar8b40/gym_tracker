@@ -8,6 +8,7 @@ import { GoogleMark } from '../components/GoogleMark'
 import { Link, navigate, useApp } from '../core'
 import { authRedirect, isNative, openExternal } from '../native'
 import { GENDERS, isGoalId, saveDetails, skipDetails } from '../profile'
+import { readProfile } from '../../shared/profile'
 import {
   signInWithGoogle,
   supabase,
@@ -58,49 +59,20 @@ export function SignupPage() {
   }, [busy])
 
   function readDetails() {
-    const cleanName = name.trim().replace(/\s+/g, ' ')
-    if (cleanName.length < 2) {
-      setError('Enter your full name.')
-      return null
-    }
-    if (!gender) {
-      setError('Choose a gender.')
-      return null
-    }
-    const years = Number(age)
-    if (!Number.isInteger(years) || years < 13 || years > 100) {
-      setError('Enter an age between 13 and 100.')
-      return null
-    }
-    const cleanPhone = phone.trim()
-    if (!cleanPhone) {
-      setError('Enter your phone number.')
-      return null
-    }
-    if (!/^[+0-9][0-9\s-]{5,19}$/.test(cleanPhone)) {
-      setError('Enter a phone number with 6 to 20 digits.')
-      return null
-    }
-    // Body data is optional. A number that is typed must be in range.
-    const kg = weightKg.trim() ? Number(weightKg) : null
-    if (kg !== null && (!Number.isFinite(kg) || kg < 25 || kg > 300)) {
-      setError('Enter a weight between 25 and 300 kg, or leave it blank.')
-      return null
-    }
-    const cm = heightCm.trim() ? Number(heightCm) : null
-    if (cm !== null && (!Number.isFinite(cm) || cm < 100 || cm > 250)) {
-      setError('Enter a height between 100 and 250 cm, or leave it blank.')
-      return null
-    }
-    return {
-      name: cleanName,
-      gender,
-      age: years,
-      phone: cleanPhone,
+    const checked = readProfile({
+      name,
+      gender: gender || undefined,
+      age: age.trim() ? Number(age) : Number.NaN,
+      phone,
       goal,
-      weightKg: kg === null ? null : Math.round(kg * 10) / 10,
-      heightCm: cm === null ? null : Math.round(cm * 10) / 10,
+      weightKg: weightKg.trim() ? Number(weightKg) : null,
+      heightCm: heightCm.trim() ? Number(heightCm) : null,
+    })
+    if (!checked.ok) {
+      setError(checked.error)
+      return null
     }
+    return checked.details
   }
 
   async function finish() {

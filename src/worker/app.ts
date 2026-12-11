@@ -1,4 +1,5 @@
 import { isSameOriginRequest } from '@freebuff/auth'
+import { readProfile } from '../shared/profile'
 import type { FreebuffUser } from '@freebuff/auth'
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
@@ -398,51 +399,29 @@ export function createApp(authenticate: Authenticate = currentUser) {
     if (!body || typeof body !== 'object' || Array.isArray(body))
       return bad(c, 'Send your name and details.')
     const raw = body as Record<string, unknown>
-    const allowed = ['name', 'gender', 'age', 'phone', 'goal', 'weightKg', 'heightCm']
-    if (Object.keys(raw).some((key) => !allowed.includes(key)))
-      return bad(c, 'Unexpected field in the request.')
-    const name = text(raw.name, 80)
-    if (name.length < 2) return bad(c, 'Enter your full name.')
-    const gender = text(raw.gender, 12).toLowerCase()
-    if (!['male', 'female', 'other', 'unspecified'].includes(gender))
-      return bad(c, 'Choose a gender.')
-    const age = raw.age
-    if (
-      typeof age !== 'number' ||
-      !Number.isInteger(age) ||
-      age < 13 ||
-      age > 100
-    )
-      return bad(c, 'Enter an age between 13 and 100.')
-    const phone = text(raw.phone, 20)
-    if (!phone) return bad(c, 'Enter your phone number.')
-    if (!/^[+0-9][0-9\s-]{5,19}$/.test(phone))
-      return bad(c, 'Enter a phone number with 6 to 20 characters.')
-    const goal = text(raw.goal, 10).toLowerCase()
-    if (!['cut', 'bulk', 'maintain'].includes(goal))
-      return bad(c, 'Choose a goal: cut, bulk or maintain.')
-    // Weight and height are optional, but a value that is sent must be sane.
-    const readMeasure = (value: unknown, min: number, max: number, label: string) => {
-      if (value === undefined || value === null || value === '') return { value: null }
-      if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max)
-        return { error: `${label} must be between ${min} and ${max}.` }
-      return { value: Math.round(value * 10) / 10 }
-    }
-    const weight = readMeasure(raw.weightKg, 25, 300, 'Weight')
-    if ('error' in weight) return bad(c, weight.error!)
-    const height = readMeasure(raw.heightCm, 100, 250, 'Height')
-    if ('error' in height) return bad(c, height.error!)
+    const checked = readProfile(raw)
+    if (!checked.ok) return bad(c, checked.error)
+    const details = checked.details
     // A field left out of the body keeps its stored value.
     const nextWeight =
-      raw.weightKg === undefined ? (base.member.weight_kg ?? null) : weight.value
+      raw.weightKg === undefined ? (base.member.weight_kg ?? null) : details.weightKg
     const nextHeight =
-      raw.heightCm === undefined ? (base.member.height_cm ?? null) : height.value
+      raw.heightCm === undefined ? (base.member.height_cm ?? null) : details.heightCm
     await base.db
       .prepare(
         `UPDATE members SET name = ?, phone = ?, gender = ?, age = ?, goal = ?,
           weight_kg = ?, height_cm = ?, profile_skipped = 0 WHERE id = ?`,
       )
-      .bind(name, phone, gender, age, goal, nextWeight, nextHeight, base.member.id)
+      .bind(
+        details.name,
+        details.phone,
+        details.gender,
+        details.age,
+        details.goal,
+        nextWeight,
+        nextHeight,
+        base.member.id,
+      )
       .run()
     const updated = await loadMember(base.db, base.user.sub)
     return c.json({ me: await toMe(base.db, updated ?? base.member) })

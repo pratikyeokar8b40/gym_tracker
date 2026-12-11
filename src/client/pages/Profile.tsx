@@ -5,6 +5,7 @@ import type { DietGoal, Gender, MemberOverview } from '../../shared/types'
 import { GOALS, GYM } from '../../shared/config'
 import { Link, api, readCached, useApp, writeCached } from '../core'
 import { GENDERS, isGoalId, saveDetails } from '../profile'
+import { readProfile } from '../../shared/profile'
 import {
   calculateBodyTargets,
   cmToFeetInches,
@@ -85,7 +86,7 @@ export function ProfilePage() {
     )
   }
 
-  const current = overview?.me ?? me
+  const current = me
   const targets = overview?.targets
   const body = calculateBodyTargets({
     weightKg: current.weightKg ?? 0,
@@ -101,18 +102,6 @@ export function ProfilePage() {
   async function save(event: FormEvent) {
     event.preventDefault()
     if (busy) return
-    const cleanName = name.trim().replace(/\s+/g, ' ')
-    if (cleanName.length < 2) return setError('Enter your full name.')
-    if (!gender) return setError('Choose a gender.')
-    const years = Number(age)
-    if (!Number.isInteger(years) || years < 13 || years > 100)
-      return setError('Enter an age between 13 and 100.')
-    const cleanPhone = phone.trim()
-    if (!/^[+0-9][0-9\s-]{5,19}$/.test(cleanPhone))
-      return setError('Enter a phone number with 6 to 20 digits.')
-    const kg = weightKg.trim() ? Number(weightKg) : null
-    if (kg !== null && (!Number.isFinite(kg) || kg < 25 || kg > 300))
-      return setError('Enter a weight between 25 and 300 kg, or leave it blank.')
     const cm =
       heightMode === 'ft'
         ? feet.trim() || inches.trim()
@@ -121,21 +110,30 @@ export function ProfilePage() {
         : heightCm.trim()
           ? Number(heightCm)
           : null
-    if (cm !== null && (!Number.isFinite(cm) || cm < 100 || cm > 250))
-      return setError('Enter a height between 100 and 250 cm, or leave it blank.')
+    const checked = readProfile({
+      name,
+      gender: gender || undefined,
+      age: age.trim() ? Number(age) : Number.NaN,
+      phone,
+      goal,
+      weightKg: weightKg.trim() ? Number(weightKg) : null,
+      heightCm: cm,
+    })
+    if (!checked.ok) {
+      setError(checked.error)
+      setSaved('')
+      return
+    }
     setBusy(true)
     setError('')
     setSaved('')
     try {
-      await saveDetails({
-        name: cleanName,
-        gender: gender as Gender,
-        age: years,
-        phone: cleanPhone,
-        goal,
-        weightKg: kg,
-        heightCm: cm,
-      })
+      const updated = await saveDetails(checked.details)
+      // The maintenance numbers read from this record, so show the saved
+      // values at once instead of waiting for the next page load.
+      setOverview((previous) =>
+        previous ? { ...previous, me: updated } : previous,
+      )
       await reload()
       setSaved('Saved. Your targets below use the new numbers.')
     } catch (e) {
