@@ -870,7 +870,7 @@ function SessionHeader({
   onSaveMeta: (sessionId: string, patch: { title?: string; notes?: string }) => Promise<void>
   onComplete: (session: WorkoutSession) => Promise<void>
   onSaveRoutine: (session: WorkoutSession) => void
-  onDeleteSession: (sessionId: string) => Promise<void>
+  onDeleteSession: (session: WorkoutSession) => void
 }) {
   const [editing, setEditing] = useState(false)
   const [title, setTitle] = useState(session.title)
@@ -945,10 +945,7 @@ function SessionHeader({
             type="button"
             className="btn ghost small danger"
             disabled={busy}
-            onClick={() => {
-              if (!confirm('Delete this entire workout day and its logged sets?')) return
-              void onDeleteSession(session.id)
-            }}
+            onClick={() => onDeleteSession(session)}
             aria-label="Delete workout session"
           >
             <Trash2 size={13} strokeWidth={1.5} aria-hidden="true" />
@@ -1133,6 +1130,7 @@ export function WorkoutLog() {
     readCached<WorkoutStreak>('streak-v1'),
   )
   const [streakOpen, setStreakOpen] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<WorkoutSession | null>(null)
   const autoSwitched = useRef(false)
 
   const load = useCallback(async (value: string) => {
@@ -2018,7 +2016,7 @@ export function WorkoutLog() {
                     onSaveMeta={updateSessionMeta}
                     onComplete={toggleCompleteSession}
                     onSaveRoutine={openRoutine}
-                    onDeleteSession={removeSession}
+                    onDeleteSession={setDeleteTarget}
                   />
                   {!session.exercises.length && !!routines.length && (
                     <div className="routine-picks">
@@ -2270,6 +2268,65 @@ export function WorkoutLog() {
 
       {streakOpen && streak && (
         <StreakSheet data={streak} onClose={() => setStreakOpen(false)} />
+      )}
+
+      {deleteTarget && (
+        <div
+          className="picker-scrim confirm-scrim"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm delete workout"
+          onClick={() => {
+            if (!busy) setDeleteTarget(null)
+          }}
+        >
+          <div
+            className="picker confirm-sheet"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <header className="picker-head">
+              <div>
+                <span className="eyebrow">Workout plan</span>
+                <h2>Delete workout</h2>
+              </div>
+              <button
+                type="button"
+                className="btn ghost small"
+                disabled={busy}
+                onClick={() => setDeleteTarget(null)}
+              >
+                <X size={14} strokeWidth={1.5} aria-hidden="true" />
+                Close
+              </button>
+            </header>
+            <p className="muted">
+              Delete <strong>{deleteTarget.title || 'this workout'}</strong> ({deleteTarget.date}) and all of its logged sets?
+            </p>
+            <div className="confirm-actions">
+              <button
+                type="button"
+                className="btn ghost"
+                disabled={busy}
+                onClick={() => setDeleteTarget(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn confirm-danger-btn"
+                disabled={busy}
+                onClick={() => {
+                  const id = deleteTarget.id
+                  setDeleteTarget(null)
+                  void removeSession(id)
+                }}
+              >
+                <Trash2 size={15} strokeWidth={1.7} aria-hidden="true" />
+                Delete workout
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {rest && (

@@ -8,6 +8,7 @@ import {
   RefreshCw,
   Trash2,
   UserPlus,
+  X,
 } from 'lucide-react'
 import type { AdminMember, Role } from '../../shared/types'
 import { api, elapsed, send, useApp } from '../core'
@@ -32,6 +33,7 @@ export function AdminPage() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [flash, setFlash] = useState('')
+  const [deleteMemberTarget, setDeleteMemberTarget] = useState<AdminMember | null>(null)
   const [form, setForm] = useState({
     name: '',
     nickname: '',
@@ -376,13 +378,7 @@ export function AdminPage() {
                       <button
                         className="btn ghost small icon danger"
                         disabled={busy || member.id === me.id}
-                        onClick={() => {
-                          if (!confirm(`Delete ${member.name} and their history?`)) return
-                          void act(
-                            () => send(`/api/admin/members/${member.id}`, 'DELETE'),
-                            'Member deleted.',
-                          )
-                        }}
+                        onClick={() => setDeleteMemberTarget(member)}
                         title="Delete member"
                         aria-label={`Delete ${member.name}`}
                       >
@@ -400,6 +396,65 @@ export function AdminPage() {
 
       <AdminDiet />
       <AdminFoodReview />
+
+      {deleteMemberTarget && (
+        <div
+          className="picker-scrim confirm-scrim"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm delete member"
+          onClick={() => {
+            if (!busy) setDeleteMemberTarget(null)
+          }}
+        >
+          <div className="picker confirm-sheet" onClick={(e) => e.stopPropagation()}>
+            <header className="picker-head">
+              <div>
+                <span className="eyebrow">Members</span>
+                <h2>Delete member</h2>
+              </div>
+              <button
+                type="button"
+                className="btn ghost small"
+                disabled={busy}
+                onClick={() => setDeleteMemberTarget(null)}
+              >
+                <X size={14} strokeWidth={1.5} aria-hidden="true" />
+                Close
+              </button>
+            </header>
+            <p className="muted">
+              Delete <strong>{deleteMemberTarget.name}</strong> and all of their gym history?
+            </p>
+            <div className="confirm-actions">
+              <button
+                type="button"
+                className="btn ghost"
+                disabled={busy}
+                onClick={() => setDeleteMemberTarget(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn confirm-danger-btn"
+                disabled={busy}
+                onClick={() => {
+                  const target = deleteMemberTarget
+                  setDeleteMemberTarget(null)
+                  void act(
+                    () => send(`/api/admin/members/${target.id}`, 'DELETE'),
+                    'Member deleted.',
+                  )
+                }}
+              >
+                <Trash2 size={15} strokeWidth={1.7} aria-hidden="true" />
+                Delete member
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   )
 }

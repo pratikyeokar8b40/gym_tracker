@@ -43,6 +43,7 @@ export function AdminFoodReview() {
   const [fetchQuery, setFetchQuery] = useState('')
   const [fetchedPreview, setFetchedPreview] = useState<Food[]>([])
   const [showManual, setShowManual] = useState(false)
+  const [deleteFoodTarget, setDeleteFoodTarget] = useState<AdminFoodItem | null>(null)
   const [manual, setManual] = useState<ManualFoodForm>(() => emptyManualForm())
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -162,7 +163,6 @@ export function AdminFoodReview() {
 
   async function removeCatalogFood(food: AdminFoodItem) {
     if (busy) return
-    if (!confirm(`Remove "${food.name}" from the shared database?`)) return
     setBusy(true)
     setError('')
     setFlash('')
@@ -475,7 +475,7 @@ export function AdminFoodReview() {
               <th>Food</th>
               <th>Source</th>
               <th className="right">kcal / 100g</th>
-              <th className="right">P / C / F</th>
+              <th className="right">Protein / Carbs / Fats</th>
               <th>Portions</th>
               <th />
             </tr>
@@ -504,7 +504,7 @@ export function AdminFoodReview() {
                     type="button"
                     className="btn ghost small icon danger"
                     disabled={busy}
-                    onClick={() => void removeCatalogFood(food)}
+                    onClick={() => setDeleteFoodTarget(food)}
                     title="Remove from shared database"
                     aria-label={`Remove ${food.name}`}
                   >
@@ -519,6 +519,62 @@ export function AdminFoodReview() {
           <p className="empty">No auto-added or community foods yet.</p>
         )}
       </div>
+
+      {deleteFoodTarget && (
+        <div
+          className="picker-scrim confirm-scrim"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm delete food"
+          onClick={() => {
+            if (!busy) setDeleteFoodTarget(null)
+          }}
+        >
+          <div className="picker confirm-sheet" onClick={(e) => e.stopPropagation()}>
+            <header className="picker-head">
+              <div>
+                <span className="eyebrow">Database</span>
+                <h2>Remove food</h2>
+              </div>
+              <button
+                type="button"
+                className="btn ghost small"
+                disabled={busy}
+                onClick={() => setDeleteFoodTarget(null)}
+              >
+                <X size={14} strokeWidth={1.5} aria-hidden="true" />
+                Close
+              </button>
+            </header>
+            <p className="muted">
+              Remove <strong>{deleteFoodTarget.name}</strong> from the shared food database?
+            </p>
+            <div className="confirm-actions">
+              <button
+                type="button"
+                className="btn ghost"
+                disabled={busy}
+                onClick={() => setDeleteFoodTarget(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn confirm-danger-btn"
+                disabled={busy}
+                onClick={() => {
+                  const target = deleteFoodTarget
+                  setDeleteFoodTarget(null)
+                  void removeCatalogFood(target)
+                }}
+              >
+                <Trash2 size={15} strokeWidth={1.7} aria-hidden="true" />
+                Remove food
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   )
 }

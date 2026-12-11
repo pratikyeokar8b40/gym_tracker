@@ -1146,7 +1146,7 @@ export function DietPage() {
           {day?.plan && (
             <p className="notice small">
               Assigned plan from staff: <strong>{day.plan.goal.toUpperCase()}</strong> ({day.plan.calories} kcal ·{' '}
-              {day.plan.protein}P / {day.plan.carbs}C / {day.plan.fat}F)
+              {day.plan.protein}g Protein / {day.plan.carbs}g Carbs / {day.plan.fat}g Fats)
               {day.plan.notes ? ` — ${day.plan.notes}` : ''}
             </p>
           )}
@@ -1270,7 +1270,7 @@ export function DietPage() {
                     <strong>{item.label}</strong>
                     {logs.length > 0 && (
                       <span className="muted small mono">
-                        {kcal(mealKcal)} kcal · P {round1(mealProtein)}g · C {round1(mealCarbs)}g · F{' '}
+                        {kcal(mealKcal)} kcal · Protein {round1(mealProtein)}g · Carbs {round1(mealCarbs)}g · Fats{' '}
                         {round1(mealFat)}g
                       </span>
                     )}
@@ -1336,7 +1336,7 @@ export function DietPage() {
                         <span className="muted small mono">
                           {log.quantity} {log.unit}
                           {log.unit !== 'g' && log.unit !== 'ml' ? ` (${log.grams} g)` : ''} ·{' '}
-                          {kcal(log.calories)} kcal · P {log.protein}g / C {log.carbs}g / F{' '}
+                          {kcal(log.calories)} kcal · Protein {log.protein}g · Carbs {log.carbs}g · Fats{' '}
                           {log.fat}g
                         </span>
                       </button>
@@ -1504,7 +1504,7 @@ export function DietPage() {
               <h2>Nutrition facts today</h2>
             </div>
             <span className="muted small mono">
-              C {splitPct.carbs}% · P {splitPct.protein}% · F {splitPct.fat}%
+              Carbs {splitPct.carbs}% · Protein {splitPct.protein}% · Fats {splitPct.fat}%
             </span>
           </div>
           <div className="fs-split-bar" aria-hidden="true">
@@ -2204,8 +2204,8 @@ export function DietPage() {
                                 <div>
                                   <strong>{food.name}</strong>
                                   <span className="fs-result-sub">
-                                    100 g · {kcal(food.calories)} kcal · P {food.protein}g / C{' '}
-                                    {food.carbs}g / F {food.fat}g
+                                    100 g · {kcal(food.calories)} kcal · Protein {food.protein}g · Carbs{' '}
+                                    {food.carbs}g · Fats {food.fat}g
                                   </span>
                                 </div>
                                 <ChevronRight size={18} strokeWidth={1.7} className="muted" />
