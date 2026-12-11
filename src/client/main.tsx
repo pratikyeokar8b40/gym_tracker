@@ -447,20 +447,30 @@ function App() {
     }
   }
 
+  const searchParams =
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null
+  const hashStr = typeof window !== 'undefined' ? window.location.hash : ''
+  const hasOAuthReturn =
+    Boolean(searchParams?.has('code')) ||
+    Boolean(searchParams?.has('error')) ||
+    Boolean(searchParams?.has('error_description')) ||
+    hashStr.includes('access_token=') ||
+    hashStr.includes('error=')
+
   // A visitor who is not signed in starts on the account choice, not the floor.
-  // These screens are standalone: they bring their own brand panel, no nav.
+  // Also handle OAuth redirects that land on `/` if `/auth/callback` falls back to Site URL.
   const firstVisit = ready && !session?.user
   const accountScreen =
     path === '/login' ||
     path === '/signup' ||
     path === '/auth/callback' ||
-    (path === '/' && firstVisit)
+    (path === '/' && (firstVisit || hasOAuthReturn))
 
   if (accountScreen) {
     let screen = <AuthCallbackPage />
     if (path === '/login') screen = <LoginPage />
     else if (path === '/signup') screen = <SignupPage />
-    else if (path === '/') screen = <WelcomePage />
+    else if (path === '/' && !hasOAuthReturn) screen = <WelcomePage />
 
     return (
       <AppContext.Provider value={state}>

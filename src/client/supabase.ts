@@ -130,22 +130,9 @@ export function readAuthParams(href: string): Params {
  * login (and refreshes the name/avatar on later logins). The role is never
  * written by the browser: the database default and RLS decide it.
  */
-export async function syncProfile(session: Session): Promise<void> {
-  const auth = supabase()
-  if (!auth) return
-  const user = session.user
-  const meta = (user.user_metadata ?? {}) as Record<string, string | undefined>
-  const { error } = await auth.from('profiles').upsert(
-    {
-      id: user.id,
-      email: user.email ?? null,
-      full_name: meta.full_name ?? meta.name ?? null,
-      avatar_url: meta.avatar_url ?? meta.picture ?? null,
-      last_seen_at: new Date().toISOString(),
-    },
-    { onConflict: 'id' },
-  )
-  if (error) throw new Error(error.message)
+export async function syncProfile(_session: Session): Promise<void> {
+  // Member profiles live in Cloudflare D1 (`members`), so avoid hitting a
+  // non-existent Supabase `public.profiles` REST table on every login.
 }
 
 /** One checkpoint of the callback, shown on the screen while it runs. */
