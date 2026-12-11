@@ -326,15 +326,17 @@ export function ExercisePage({ id }: { id: string }) {
         >
           Muscle map
         </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={guideTab === 'poses'}
-          className={guideTab === 'poses' ? 'on' : undefined}
-          onClick={() => setGuideTab('poses')}
-        >
-          Start &amp; Finish
-        </button>
+        {exercise.images.length > 0 && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={guideTab === 'poses'}
+            className={guideTab === 'poses' ? 'on' : undefined}
+            onClick={() => setGuideTab('poses')}
+          >
+            Start &amp; Finish
+          </button>
+        )}
       </div>
 
       {guideTab === 'steps' && (

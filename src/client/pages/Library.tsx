@@ -17,28 +17,39 @@ import { MEDIA_CREDITS, hydrateExerciseMedia } from '../../utils/exerciseMedia'
 let cache: Exercise[] | null = null
 let pending: Promise<Exercise[]> | null = null
 
-const CATALOG_CACHE = 'ironhouse-catalog-v3'
+const CATALOG_CACHE = 'ironhouse-catalog-v4'
+const CATALOG_URL = '/exercises.json?v=1325'
 
 async function fetchCatalog(): Promise<Exercise[]> {
   try {
     if (typeof caches !== 'undefined') {
+      void caches
+        .keys()
+        .then((keys) =>
+          Promise.all(
+            keys
+              .filter((k) => k.startsWith('ironhouse-catalog-') && k !== CATALOG_CACHE)
+              .map((k) => caches.delete(k)),
+          ),
+        )
+        .catch(() => undefined)
       const store = await caches.open(CATALOG_CACHE)
-      const hit = await store.match('/exercises.json')
+      const hit = await store.match(CATALOG_URL)
       if (hit) {
         const parsed = (await hit.json()) as Exercise[]
         return parsed.map(hydrateExerciseMedia)
       }
-      const response = await fetch('/exercises.json')
+      const response = await fetch(CATALOG_URL)
       if (!response.ok) throw new Error('Could not load the exercise library.')
       const copy = response.clone()
       const data = (await response.json()) as Exercise[]
-      void store.put('/exercises.json', copy).catch(() => undefined)
+      void store.put(CATALOG_URL, copy).catch(() => undefined)
       return data.map(hydrateExerciseMedia)
     }
   } catch {
     // Cache Storage is unavailable in some privacy modes; use the network.
   }
-  const response = await fetch('/exercises.json')
+  const response = await fetch(CATALOG_URL)
   if (!response.ok) throw new Error('Could not load the exercise library.')
   const data = (await response.json()) as Exercise[]
   return data.map(hydrateExerciseMedia)
@@ -330,10 +341,9 @@ export function LibraryPage() {
         <span className="eyebrow">Movement library</span>
         <h1>Exercise library</h1>
         <p className="lede">
-          Every movement with start and finish photos, step-by-step cues and a
-          front-and-back anatomy map that lights up the muscles it trains.
-          Filter by tapping the body or by equipment. Public domain data from
-          free-exercise-db.
+          1,324+ exercises with animated form GIFs, step-by-step cues and a
+          front-and-back anatomy map that lights up the muscles each lift trains.
+          Filter by tapping the body or by equipment.
         </p>
       </header>
 

@@ -12,6 +12,7 @@ import {
   Phone,
   Plus,
   RefreshCw,
+  RotateCcw,
   Timer,
   Trophy,
   UserRound,
@@ -32,7 +33,13 @@ import {
   writeCached,
   type AppState,
 } from './core'
-import { useOfflineQueue, useRestTimer } from './floorState'
+import {
+  dismissUndoById,
+  undoById,
+  useOfflineQueue,
+  useRestTimer,
+  useUndoToasts,
+} from './floorState'
 import { MEDIA_CREDITS } from '../utils/exerciseMedia'
 import { ForceUpdateModal } from './components/ForceUpdateModal'
 import { InstallButton } from './components/InstallButton'
@@ -160,11 +167,13 @@ function AppSkeleton() {
 function FloatingFloorBar({ path }: { path: string }) {
   const { rest, secondsLeft, adjustRest, stopRest } = useRestTimer()
   const { pendingCount, syncing, online } = useOfflineQueue()
+  const undoToasts = useUndoToasts()
 
   const showTimer = Boolean(rest && path !== '/me')
   const showQueue = pendingCount > 0 || !online
+  const showUndo = undoToasts.length > 0
 
-  if (!showTimer && !showQueue) return null
+  if (!showTimer && !showQueue && !showUndo) return null
 
   const pct =
     rest && rest.duration > 0
@@ -173,6 +182,34 @@ function FloatingFloorBar({ path }: { path: string }) {
 
   return (
     <div className="floating-floor-stack" role="status" aria-live="polite">
+      {undoToasts.map((toast) => (
+        <div key={toast.id} className="floating-undo-pill">
+          <RotateCcw size={14} strokeWidth={2} className="floating-undo-icon" aria-hidden="true" />
+          <span className="floating-undo-label">{toast.label}</span>
+          <button
+            type="button"
+            className="floating-undo-btn"
+            onClick={() => undoById(toast.id)}
+          >
+            Undo
+          </button>
+          <button
+            type="button"
+            className="floating-rest-act"
+            onClick={() => dismissUndoById(toast.id)}
+            aria-label="Dismiss undo notice"
+            title="Dismiss"
+          >
+            <X size={13} strokeWidth={2} aria-hidden="true" />
+          </button>
+          <span
+            className="floating-undo-progress"
+            style={{ animationDuration: `${toast.durationMs}ms` }}
+            aria-hidden="true"
+          />
+        </div>
+      ))}
+
       {showQueue && (
         <div className={`floating-sync-pill${!online ? ' offline' : ''}`}>
           {syncing ? (

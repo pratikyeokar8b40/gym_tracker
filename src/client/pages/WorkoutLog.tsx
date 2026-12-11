@@ -39,6 +39,7 @@ import {
   enqueueOfflineWrite,
   haptic,
   isNetworkError,
+  scheduleUndoableDelete,
   useOfflineQueue,
   useRestTimer,
 } from '../floorState'
@@ -54,7 +55,7 @@ import { Anatomy } from '../components/Anatomy'
 import { ExercisePicker } from '../components/ExercisePicker'
 import { ExerciseSparkline, ProgressPanel } from '../components/ProgressChart'
 import { StreakPill, StreakSheet } from '../components/StreakHeatmap'
-import { resolveExerciseFallbackImages } from '../../utils/exerciseMedia'
+import { hasHasaneyGif, resolveExerciseGifUrl } from '../../utils/exerciseMedia'
 import { ExerciseThumbnail } from '../components/ExerciseThumbnail'
 
 const pad = (value: number) => String(value).padStart(2, '0')
@@ -86,6 +87,33 @@ const nextSetType = (current: SetType): SetType =>
 
 const estimated = (weightKg: number, reps: number) =>
   Math.round(weightKg * (1 + reps / 30) * 10) / 10
+
+function withSessionStats(day: DayLog, sessions: WorkoutSession[]): DayLog {
+  let exercises = 0
+  let workingSets = 0
+  let volumeKg = 0
+  let prs = 0
+  for (const s of sessions) {
+    exercises += s.exercises.length
+    for (const ex of s.exercises) {
+      for (const st of ex.sets) {
+        if (st.setType !== 'warmup') workingSets += 1
+        volumeKg += st.weightKg * st.reps
+        if (st.isPr) prs += 1
+      }
+    }
+  }
+  return {
+    ...day,
+    sessions,
+    stats: {
+      exercises,
+      workingSets,
+      volumeKg: Math.round(volumeKg),
+      prs,
+    },
+  }
+}
 
 const volume = (kg: number, reps: number) => Math.round(kg * reps).toLocaleString('en-IN')
 
@@ -248,6 +276,7 @@ function ExerciseCard({
   const [reps, setReps] = useState(
     seedSet ? String(seedSet.reps) : String(exercise.targetReps),
   )
+  const [gifPaused, setGifPaused] = useState(false)
 
   useEffect(() => {
     const curLast = exercise.sets[exercise.sets.length - 1]
@@ -466,37 +495,154 @@ function ExerciseCard({
     }
   }
 
-  async function removeSet(id: string) {
-    if (busy) return
-    setBusy(true)
+  function removeSet(id: string) {
+    const targetSet = exercise.sets.find((s) => s.id === id)
+    if (!targetSet) return
     setError('')
-    try {
-      const result = await send<{ day?: DayLog }>(`/api/logs/sets/${id}`, 'DELETE')
-      if (result.day) onDay(result.day)
-      void reload()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not remove that set.')
-    } finally {
-      setBusy(false)
+    let deletedIndex = -1
+    onDay((prev) => {
+      if (!prev) return prev
+      const nextSessions = prev.sessions.map((s) => {
+        if (s.id !== session.id) return s
+        return {
+          ...s,
+          exercises: s.exercises.map((ex) => {
+            if (ex.exerciseId !== exercise.exerciseId) return ex
+            const idx = ex.sets.findIndex((st) => st.id === id)
+            if (idx >= 0) deletedIndex = idx
+            return { ...ex, sets: ex.sets.filter((st) => st.id !== id) }
+          }),
+        }
+      })
+      const nextDay = withSessionStats(prev, nextSessions)
+      writeCached(`workout:${prev.date}`, nextDay)
+      return nextDay
+    })
+
+    const restore = () => {
+      onDay((prev) => {
+        if (!prev) return prev
+        const nextSessions = prev.sessions.map((s) => {
+          if (s.id !== session.id) return s
+          return {
+            ...s,
+            exercises: s.exercises.map((ex) => {
+              if (ex.exerciseId !== exercise.exerciseId) return ex
+              if (ex.sets.some((st) => st.id === id)) return ex
+              const nextSets = [...ex.sets]
+              const at =
+                deletedIndex >= 0
+                  ? Math.min(deletedIndex, nextSets.length)
+                  : nextSets.length
+              nextSets.splice(at, 0, targetSet)
+              return { ...ex, sets: nextSets }
+            }),
+          }
+        })
+        const nextDay = withSessionStats(prev, nextSessions)
+        writeCached(`workout:${prev.date}`, nextDay)
+        return nextDay
+      })
     }
+
+    scheduleUndoableDelete({
+      label: `Removed set (${targetSet.weightKg}kg × ${targetSet.reps})`,
+      durationMs: 4000,
+      onRestore: () => {
+        restore()
+        onNotice?.(`Restored set on ${displayLabel.primary}.`)
+      },
+      onCommit: async () => {
+        if (id.startsWith('local-')) return
+        try {
+          const result = await send<{ day?: DayLog }>(`/api/logs/sets/${id}`, 'DELETE')
+          if (result.day) {
+            onDay(result.day)
+            writeCached(`workout:${result.day.date}`, result.day)
+          }
+          void reload()
+        } catch (err) {
+          if (isNetworkError(err)) {
+            enqueueOfflineWrite({
+              kind: 'workout-set',
+              url: `/api/logs/sets/${id}`,
+              method: 'DELETE',
+              body: undefined,
+            })
+            return
+          }
+          throw err
+        }
+      },
+      onCommitError: (err) => {
+        restore()
+        setError(err instanceof Error ? err.message : 'Could not remove that set.')
+      },
+    })
   }
 
-  async function removeExercise() {
-    if (busy) return
-    setBusy(true)
+  function removeExercise() {
     setError('')
-    try {
-      const result = await send<{ day: DayLog }>(
-        `/api/logs/sessions/${session.id}/exercises/${encodeURIComponent(exercise.exerciseId)}`,
-        'DELETE',
-      )
-      onDay(result.day)
-      void reload()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not remove that movement.')
-    } finally {
-      setBusy(false)
+    let deletedIndex = -1
+    const snapshotExercise = exercise
+    onDay((prev) => {
+      if (!prev) return prev
+      const nextSessions = prev.sessions.map((s) => {
+        if (s.id !== session.id) return s
+        const idx = s.exercises.findIndex((ex) => ex.exerciseId === exercise.exerciseId)
+        if (idx >= 0) deletedIndex = idx
+        return {
+          ...s,
+          exercises: s.exercises.filter((ex) => ex.exerciseId !== exercise.exerciseId),
+        }
+      })
+      const nextDay = withSessionStats(prev, nextSessions)
+      writeCached(`workout:${prev.date}`, nextDay)
+      return nextDay
+    })
+
+    const restore = () => {
+      onDay((prev) => {
+        if (!prev) return prev
+        const nextSessions = prev.sessions.map((s) => {
+          if (s.id !== session.id) return s
+          if (s.exercises.some((ex) => ex.exerciseId === snapshotExercise.exerciseId))
+            return s
+          const nextExercises = [...s.exercises]
+          const at =
+            deletedIndex >= 0
+              ? Math.min(deletedIndex, nextExercises.length)
+              : nextExercises.length
+          nextExercises.splice(at, 0, snapshotExercise)
+          return { ...s, exercises: nextExercises }
+        })
+        const nextDay = withSessionStats(prev, nextSessions)
+        writeCached(`workout:${prev.date}`, nextDay)
+        return nextDay
+      })
     }
+
+    scheduleUndoableDelete({
+      label: `Removed ${displayLabel.primary}`,
+      durationMs: 4000,
+      onRestore: () => {
+        restore()
+        onNotice?.(`Restored ${displayLabel.primary}.`)
+      },
+      onCommit: async () => {
+        const result = await send<{ day: DayLog }>(
+          `/api/logs/sessions/${session.id}/exercises/${encodeURIComponent(exercise.exerciseId)}`,
+          'DELETE',
+        )
+        onDay(result.day)
+        writeCached(`workout:${result.day.date}`, result.day)
+        void reload()
+      },
+      onCommitError: (err) => {
+        restore()
+        setError(err instanceof Error ? err.message : 'Could not remove that movement.')
+      },
+    })
   }
 
   return (
@@ -504,10 +650,12 @@ function ExerciseCard({
       <header className="ex-head">
         <ExerciseThumbnail
           name={displayLabel.primary}
-          gifUrl={catalogItem?.gifUrl}
-          fallbackImages={catalogItem ? resolveExerciseFallbackImages(catalogItem) : []}
+          gifUrl={resolveExerciseGifUrl(catalogItem)}
+          fallbackImages={[]}
           muscle={catalogItem?.primaryMuscles[0]}
           size="sm"
+          paused={gifPaused}
+          onTogglePlay={() => setGifPaused((p) => !p)}
         />
         <div>
           <h4>{displayLabel.primary}</h4>
@@ -1338,22 +1486,63 @@ export function WorkoutLog() {
     }
   }
 
-  async function removeSession(sessionId: string) {
-    if (busy) return
-    setBusy(true)
+  function removeSession(sessionId: string) {
     setError('')
-    try {
-      const result = await send<{ day: DayLog }>(
-        `/api/logs/sessions/${sessionId}`,
-        'DELETE',
+    let deletedIndex = -1
+    let removedSession: WorkoutSession | undefined
+    setDay((prev) => {
+      if (!prev) return prev
+      const idx = prev.sessions.findIndex((s) => s.id === sessionId)
+      if (idx >= 0) {
+        deletedIndex = idx
+        removedSession = prev.sessions[idx]
+      }
+      const nextDay = withSessionStats(
+        prev,
+        prev.sessions.filter((s) => s.id !== sessionId),
       )
-      setDay(result.day)
-      void reload()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not delete that session.')
-    } finally {
-      setBusy(false)
+      writeCached(`workout:${prev.date}`, nextDay)
+      return nextDay
+    })
+
+    const restore = () => {
+      if (!removedSession) return
+      const restored = removedSession
+      setDay((prev) => {
+        if (!prev || prev.sessions.some((s) => s.id === restored.id)) return prev
+        const nextSessions = [...prev.sessions]
+        const at =
+          deletedIndex >= 0
+            ? Math.min(deletedIndex, nextSessions.length)
+            : nextSessions.length
+        nextSessions.splice(at, 0, restored)
+        const nextDay = withSessionStats(prev, nextSessions)
+        writeCached(`workout:${prev.date}`, nextDay)
+        return nextDay
+      })
     }
+
+    scheduleUndoableDelete({
+      label: `Deleted ${removedSession?.title || 'workout'}`,
+      durationMs: 4000,
+      onRestore: () => {
+        restore()
+        setNotice(`Restored ${removedSession?.title || 'workout'}.`)
+      },
+      onCommit: async () => {
+        const result = await send<{ day: DayLog }>(
+          `/api/logs/sessions/${sessionId}`,
+          'DELETE',
+        )
+        setDay(result.day)
+        writeCached(`workout:${result.day.date}`, result.day)
+        void reload()
+      },
+      onCommitError: (err) => {
+        restore()
+        setError(err instanceof Error ? err.message : 'Could not delete that session.')
+      },
+    })
   }
 
   function openRoutine(session: WorkoutSession) {
@@ -1404,19 +1593,43 @@ export function WorkoutLog() {
     }
   }
 
-  async function removeRoutine(routine: WorkoutRoutine) {
-    if (busy) return
-    setBusy(true)
+  function removeRoutine(routine: WorkoutRoutine) {
     setError('')
-    try {
-      await send(`/api/routines/${routine.id}`, 'DELETE')
-      setRoutines((current) => current.filter((item) => item.id !== routine.id))
-      setNotice(`Removed routine “${routine.name}”.`)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not remove that routine.')
-    } finally {
-      setBusy(false)
+    let deletedIndex = -1
+    setRoutines((current) => {
+      const idx = current.findIndex((item) => item.id === routine.id)
+      if (idx >= 0) deletedIndex = idx
+      const next = current.filter((item) => item.id !== routine.id)
+      writeCached('routines-v1', next)
+      return next
+    })
+
+    const restore = () => {
+      setRoutines((current) => {
+        if (current.some((item) => item.id === routine.id)) return current
+        const next = [...current]
+        const at = deletedIndex >= 0 ? Math.min(deletedIndex, next.length) : next.length
+        next.splice(at, 0, routine)
+        writeCached('routines-v1', next)
+        return next
+      })
     }
+
+    scheduleUndoableDelete({
+      label: `Removed routine “${routine.name}”`,
+      durationMs: 4000,
+      onRestore: () => {
+        restore()
+        setNotice(`Restored routine “${routine.name}”.`)
+      },
+      onCommit: async () => {
+        await send(`/api/routines/${routine.id}`, 'DELETE')
+      },
+      onCommitError: (err) => {
+        restore()
+        setError(err instanceof Error ? err.message : 'Could not remove that routine.')
+      },
+    })
   }
 
   async function addExercises(ids: string[]) {
@@ -1494,14 +1707,14 @@ export function WorkoutLog() {
 
   const findResults = useMemo(() => {
     if (!catalog) return []
-    const all = [...catalog.values()]
+    const all = [...catalog.values()].filter(hasHasaneyGif)
     if (!findQuery.trim()) return sortByPopularity(all).slice(0, 12)
     return searchExercises(all, findQuery).items.slice(0, 20)
   }, [catalog, findQuery])
 
   const builderResults = useMemo(() => {
     if (!catalog) return []
-    const all = [...catalog.values()]
+    const all = [...catalog.values()].filter(hasHasaneyGif)
     if (!dayBuilderQuery.trim()) return sortByPopularity(all).slice(0, 30)
     return searchExercises(all, dayBuilderQuery).items.slice(0, 30)
   }, [catalog, dayBuilderQuery])
@@ -1613,8 +1826,8 @@ export function WorkoutLog() {
                 <li key={exercise.id} className="jf-find-row">
                   <ExerciseThumbnail
                     name={label.primary}
-                    gifUrl={exercise.gifUrl}
-                    fallbackImages={resolveExerciseFallbackImages(exercise)}
+                    gifUrl={resolveExerciseGifUrl(exercise)}
+                    fallbackImages={[]}
                     muscle={exercise.primaryMuscles[0]}
                     size="sm"
                   />
@@ -2154,8 +2367,8 @@ export function WorkoutLog() {
                     >
                       <ExerciseThumbnail
                         name={label.primary}
-                        gifUrl={ex.gifUrl}
-                        fallbackImages={resolveExerciseFallbackImages(ex)}
+                        gifUrl={resolveExerciseGifUrl(ex)}
+                        fallbackImages={[]}
                         muscle={ex.primaryMuscles[0]}
                         size="sm"
                       />

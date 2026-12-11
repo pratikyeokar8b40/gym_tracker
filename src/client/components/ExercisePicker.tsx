@@ -9,7 +9,7 @@ import { searchExercises } from '../exerciseSearch'
 import { titleCase } from '../pages/Library'
 import { sortByPopularity } from '../popularity'
 import { useCatalog } from '../catalog'
-import { resolveExerciseFallbackImages } from '../../utils/exerciseMedia'
+import { hasHasaneyGif, resolveExerciseGifUrl } from '../../utils/exerciseMedia'
 import { ExerciseThumbnail } from './ExerciseThumbnail'
 
 const GROUPS = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Legs', 'Core']
@@ -73,7 +73,10 @@ export function ExercisePicker({
     return () => window.removeEventListener('keydown', onKey)
   }, [open, onClose])
 
-  const all = useMemo(() => (catalog ? [...catalog.values()] : []), [catalog])
+  const all = useMemo(
+    () => (catalog ? [...catalog.values()].filter(hasHasaneyGif) : []),
+    [catalog],
+  )
 
   const filtered = useMemo(() => {
     const equipmentValues = equipment
@@ -222,8 +225,8 @@ export function ExercisePicker({
                   </span>
                   <ExerciseThumbnail
                     name={label.primary}
-                    gifUrl={exercise.gifUrl}
-                    fallbackImages={resolveExerciseFallbackImages(exercise)}
+                    gifUrl={resolveExerciseGifUrl(exercise)}
+                    fallbackImages={[]}
                     muscle={exercise.primaryMuscles[0]}
                     size="sm"
                   />

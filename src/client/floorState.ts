@@ -301,3 +301,138 @@ export function useOfflineQueue(onSynced?: (kinds: Set<'workout-set' | 'diet-log
 
   return { pendingCount: count, syncing, online, flush: () => flushOfflineQueue(onSynced) }
 }
+
+/* ------------------ Global 4-Second Undo Delete Toasts ------------------ */
+
+export type UndoToast = {
+  id: string
+  label: string
+  durationMs: number
+  expiresAt: number
+}
+
+type UndoEntry = UndoToast & {
+  timerId: number | null
+  onRestore: () => void
+  onCommit: () => Promise<void>
+  onCommitError?: (err: unknown) => void
+}
+
+const undoListeners = new Set<() => void>()
+let undoEntries: UndoEntry[] = []
+let pagehideHooked = false
+
+function notifyUndo() {
+  for (const listener of undoListeners) listener()
+}
+
+function flushEntryCommit(entry: UndoEntry) {
+  if (entry.timerId !== null && typeof window !== 'undefined') {
+    window.clearTimeout(entry.timerId)
+  }
+  undoEntries = undoEntries.filter((item) => item.id !== entry.id)
+  notifyUndo()
+  void entry.onCommit().catch((err) => {
+    entry.onRestore()
+    entry.onCommitError?.(err)
+  })
+}
+
+export function flushPendingDeletes(): void {
+  if (!undoEntries.length) return
+  const snapshot = [...undoEntries]
+  for (const entry of snapshot) {
+    if (entry.timerId !== null && typeof window !== 'undefined') {
+      window.clearTimeout(entry.timerId)
+    }
+    undoEntries = undoEntries.filter((item) => item.id !== entry.id)
+    void entry.onCommit().catch(() => undefined)
+  }
+  notifyUndo()
+}
+
+export function scheduleUndoableDelete({
+  label,
+  durationMs = 4000,
+  onRestore,
+  onCommit,
+  onCommitError,
+}: {
+  label: string
+  durationMs?: number
+  onRestore: () => void
+  onCommit: () => Promise<void>
+  onCommitError?: (err: unknown) => void
+}): string {
+  if (typeof window !== 'undefined' && !pagehideHooked) {
+    pagehideHooked = true
+    window.addEventListener('pagehide', flushPendingDeletes)
+  }
+  const id = `undo-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+  const entry: UndoEntry = {
+    id,
+    label,
+    durationMs,
+    expiresAt: Date.now() + durationMs,
+    timerId: null,
+    onRestore,
+    onCommit,
+    onCommitError,
+  }
+  if (typeof window !== 'undefined') {
+    entry.timerId = window.setTimeout(() => flushEntryCommit(entry), durationMs)
+  }
+  undoEntries = [...undoEntries.slice(-2), entry]
+  haptic(15)
+  notifyUndo()
+  return id
+}
+
+export function undoById(id: string): void {
+  const entry = undoEntries.find((item) => item.id === id)
+  if (!entry) return
+  if (entry.timerId !== null && typeof window !== 'undefined') {
+    window.clearTimeout(entry.timerId)
+  }
+  undoEntries = undoEntries.filter((item) => item.id !== id)
+  haptic(25)
+  notifyUndo()
+  entry.onRestore()
+}
+
+export function dismissUndoById(id: string): void {
+  const entry = undoEntries.find((item) => item.id === id)
+  if (!entry) return
+  flushEntryCommit(entry)
+}
+
+export function useUndoToasts(): UndoToast[] {
+  const [items, setItems] = useState<UndoToast[]>(() =>
+    undoEntries.map(({ id, label, durationMs, expiresAt }) => ({
+      id,
+      label,
+      durationMs,
+      expiresAt,
+    })),
+  )
+
+  useEffect(() => {
+    const sync = () => {
+      setItems(
+        undoEntries.map(({ id, label, durationMs, expiresAt }) => ({
+          id,
+          label,
+          durationMs,
+          expiresAt,
+        })),
+      )
+    }
+    undoListeners.add(sync)
+    sync()
+    return () => {
+      undoListeners.delete(sync)
+    }
+  }, [])
+
+  return items
+}

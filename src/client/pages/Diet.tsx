@@ -47,10 +47,37 @@ import type {
 import { BarcodeScanner } from '../components/BarcodeScanner'
 import { Link, api, navigate, readCached, send, useApp, writeCached } from '../core'
 import { localDay, shiftDay } from '../logApi'
-import { enqueueOfflineWrite, haptic, isNetworkError, useOfflineQueue } from '../floorState'
+import {
+  enqueueOfflineWrite,
+  haptic,
+  isNetworkError,
+  scheduleUndoableDelete,
+  useOfflineQueue,
+} from '../floorState'
 
 const kcal = (value: number) => Math.round(value).toLocaleString('en-IN')
 const round1 = (value: number) => Math.round(value * 10) / 10
+
+function withDietLogs(day: DietDay, logs: DietLog[]): DietDay {
+  const totals = logs.reduce(
+    (acc, item) => ({
+      calories: acc.calories + item.calories,
+      protein: round1(acc.protein + item.protein),
+      carbs: round1(acc.carbs + item.carbs),
+      fat: round1(acc.fat + item.fat),
+      fiber: round1(acc.fiber + item.fiber),
+    }),
+    { calories: 0, protein: 0, carbs: 0, fat: 0, fiber: 0 },
+  )
+  const proteinPct =
+    day.targets.protein > 0 ? Math.round((totals.protein / day.targets.protein) * 100) : 0
+  return {
+    ...day,
+    logs,
+    totals,
+    proteinPct,
+  }
+}
 
 const weekdayLetter = (date: string) =>
   new Date(`${date}T00:00:00`).toLocaleDateString('en-US', { weekday: 'short' }).slice(0, 1)
@@ -800,36 +827,116 @@ export function DietPage() {
     }
   }
 
-  async function removeLog(log: DietLog) {
-    if (busy) return
-    setBusy(true)
+  function removeLog(log: DietLog) {
     setError('')
     setFlash('')
-    try {
-      await send(`/api/diet/logs/${log.id}`, 'DELETE')
-      await load(date)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not remove that entry.')
-    } finally {
-      setBusy(false)
+    let deletedIndex = -1
+    setDay((prev) => {
+      if (!prev) return prev
+      const idx = prev.logs.findIndex((item) => item.id === log.id)
+      if (idx >= 0) deletedIndex = idx
+      const nextDay = withDietLogs(
+        prev,
+        prev.logs.filter((item) => item.id !== log.id),
+      )
+      writeCached(`diet:${log.day}`, nextDay)
+      return nextDay
+    })
+
+    const restore = () => {
+      setDay((prev) => {
+        if (!prev || prev.logs.some((item) => item.id === log.id)) return prev
+        const nextLogs = [...prev.logs]
+        const at =
+          deletedIndex >= 0 ? Math.min(deletedIndex, nextLogs.length) : nextLogs.length
+        nextLogs.splice(at, 0, log)
+        const nextDay = withDietLogs(prev, nextLogs)
+        writeCached(`diet:${log.day}`, nextDay)
+        return nextDay
+      })
     }
+
+    scheduleUndoableDelete({
+      label: `Removed ${log.name}`,
+      durationMs: 4000,
+      onRestore: () => {
+        restore()
+        setFlash(`Restored “${log.name}”.`)
+      },
+      onCommit: async () => {
+        if (log.id.startsWith('local-')) return
+        try {
+          await send(`/api/diet/logs/${log.id}`, 'DELETE')
+          void load(log.day)
+        } catch (err) {
+          if (isNetworkError(err)) {
+            enqueueOfflineWrite({
+              kind: 'diet-log',
+              url: `/api/diet/logs/${log.id}`,
+              method: 'DELETE',
+              body: undefined,
+            })
+            return
+          }
+          throw err
+        }
+      },
+      onCommitError: (err) => {
+        restore()
+        setError(err instanceof Error ? err.message : 'Could not remove that entry.')
+      },
+    })
   }
 
-  async function removeCustomFood(food: CustomFood) {
-    if (busy) return
-    setBusy(true)
+  function removeCustomFood(food: CustomFood) {
     setError('')
     setFlash('')
-    try {
-      await send(`/api/diet/custom-foods/${food.id}`, 'DELETE')
-      if (selected?.kind === 'custom' && selected.id === food.id) setSelected(null)
-      await load(date)
-      setFlash(`Removed “${food.name}”.`)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not remove that dish.')
-    } finally {
-      setBusy(false)
+    const prevSelected =
+      selected?.kind === 'custom' && selected.id === food.id ? selected : null
+    if (prevSelected) setSelected(null)
+    let deletedIndex = -1
+    setDay((prev) => {
+      if (!prev) return prev
+      const idx = prev.customFoods.findIndex((item) => item.id === food.id)
+      if (idx >= 0) deletedIndex = idx
+      const nextDay: DietDay = {
+        ...prev,
+        customFoods: prev.customFoods.filter((item) => item.id !== food.id),
+      }
+      writeCached(`diet:${date}`, nextDay)
+      return nextDay
+    })
+
+    const restore = () => {
+      if (prevSelected) setSelected(prevSelected)
+      setDay((prev) => {
+        if (!prev || prev.customFoods.some((item) => item.id === food.id)) return prev
+        const nextCustom = [...prev.customFoods]
+        const at =
+          deletedIndex >= 0 ? Math.min(deletedIndex, nextCustom.length) : nextCustom.length
+        nextCustom.splice(at, 0, food)
+        const nextDay: DietDay = { ...prev, customFoods: nextCustom }
+        writeCached(`diet:${date}`, nextDay)
+        return nextDay
+      })
     }
+
+    scheduleUndoableDelete({
+      label: `Deleted “${food.name}”`,
+      durationMs: 4000,
+      onRestore: () => {
+        restore()
+        setFlash(`Restored “${food.name}”.`)
+      },
+      onCommit: async () => {
+        await send(`/api/diet/custom-foods/${food.id}`, 'DELETE')
+        void load(date)
+      },
+      onCommitError: (err) => {
+        restore()
+        setError(err instanceof Error ? err.message : 'Could not remove that dish.')
+      },
+    })
   }
 
   async function saveCustom(event: FormEvent) {

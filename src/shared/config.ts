@@ -3,7 +3,7 @@ export const GYM = {
   name: 'IRONHOUSE',
   tagline: 'Floor. Roster. Progression.',
   blurb:
-    'Live floor occupancy, the active roster, and 876 movements with start and finish form. Log sets, track estimated 1RM and keep your best on record.',
+    'Live floor occupancy, the active roster, and 1,325 animated movements with step-by-step form GIFs. Log sets, track estimated 1RM and keep your best on record.',
   city: 'Pune',
   capacity: 60,
   openHours: '5:30 am - 11:00 pm',
