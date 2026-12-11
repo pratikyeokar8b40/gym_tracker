@@ -39,11 +39,9 @@ li,
   text-wrap: pretty;
 }
 
-/* ---------- Native feel: no pinch or double-tap zoom, no rubber-band page ---------- */
-html,
-body {
-  overscroll-behavior-y: none;
-}
+/* ---------- Native feel: no pinch or double-tap zoom ---------- */
+/* `overscroll-behavior: none` on the root stopped vertical scrolling on some
+   Android WebViews, so the page rubber-band stays and the scroll always works. */
 button,
 a,
 input,

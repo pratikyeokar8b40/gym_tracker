@@ -495,6 +495,13 @@ function App() {
     if (path === '/login') navigate('/')
   }, [ready, session?.user, session?.mode, path])
 
+  // A full-screen gate locks the page scroll. If the gate closes without its
+  // cleanup, the lock must not stay on and leave a page that cannot scroll.
+  useEffect(() => {
+    if (forcedUpdate) return
+    document.body.style.overflow = ''
+  }, [path, forcedUpdate])
+
   // An account still missing details (older accounts have no phone number) is
   // asked once, wherever it lands. Declining sets profileSkipped so the form
   // does not come back.
@@ -769,6 +776,9 @@ window.addEventListener('vite:preloadError', reloadOnce)
 // comes back with an empty root, put the shell back instead of a black screen.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return
+  // A killed view can leave the scroll lock behind. No gate, no lock.
+  if (document.body.style.overflow === 'hidden' && !document.querySelector('.update-gate'))
+    document.body.style.overflow = ''
   const root = document.getElementById('root')
   if (root && root.childElementCount === 0) reloadOnce()
 })

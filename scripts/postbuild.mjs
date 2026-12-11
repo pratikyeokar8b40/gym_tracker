@@ -14,6 +14,22 @@ function clean(dir) {
 const dist = fileURLToPath(new URL('../dist', import.meta.url))
 if (existsSync(dist)) clean(dist)
 
+// The CSS minifier writes `(width<=760px)`. Android WebViews older than
+// Chrome 104 ignore that form, so the phone got the desktop layout, a page
+// wider than the screen, and no scrolling. Write the classic form back.
+const assets = fileURLToPath(new URL('../dist/client/assets', import.meta.url))
+if (existsSync(assets)) {
+  for (const file of readdirSync(assets)) {
+    if (!file.endsWith('.css')) continue
+    const path = join(assets, file)
+    const css = readFileSync(path, 'utf8')
+    const fixed = css
+      .replace(/\(width<=([\d.]+)(px|em|rem)\)/g, '(max-width: $1$2)')
+      .replace(/\(width>=([\d.]+)(px|em|rem)\)/g, '(min-width: $1$2)')
+    if (fixed !== css) writeFileSync(path, fixed)
+  }
+}
+
 // Removing the .map files leaves the Worker bundle pointing at a source map
 // that no longer exists, and Wrangler refuses to upload that dangling path.
 // The Vercel build (vite.vercel.config.ts) only emits dist/client, so this

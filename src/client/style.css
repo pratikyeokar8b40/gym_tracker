@@ -4438,7 +4438,15 @@ textarea.input {
  * it makes the viewport a clipped box instead of a scroll container. `hidden`
  * keeps the same look and lets the page scroll up and down.
  */
-html,
+/*
+ * Only the body clips sideways overflow. The same rule on `html` turns the
+ * viewport into a clipped box, and a wide child then stops the page from
+ * scrolling at all on Android.
+ */
+html {
+  max-width: 100%;
+}
+
 body {
   overflow-x: hidden;
   max-width: 100%;
