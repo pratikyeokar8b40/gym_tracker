@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import './refinements.css'
 import {
   Apple,
   ArrowUpRight,
@@ -22,6 +23,7 @@ import {
 import type { AppVersionInfo } from '../shared/appVersion'
 import type { Me, ProgressEntry, Session } from '../shared/types'
 import { GYM } from '../shared/config'
+import { CommandMenu } from './components/CommandMenu'
 import { checkForAppUpdate, subscribeAppUpdate } from './appUpdate'
 import {
   AppContext,
@@ -497,6 +499,7 @@ function App() {
 
   return (
     <AppContext.Provider value={state}>
+      <CommandMenu />
       <header className="nav">
         <Link href="/" className="wordmark">
           <Dumbbell size={18} strokeWidth={1.5} aria-hidden="true" />
@@ -524,6 +527,19 @@ function App() {
           )}
         </nav>
         <div className="account">
+          <button
+            type="button"
+            className="btn ghost small kbd-hint"
+            onClick={() =>
+              window.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'k', metaKey: true }),
+              )
+            }
+            aria-label="Open the command menu"
+            title="Search pages and actions (Ctrl or Cmd + K)"
+          >
+            <span aria-hidden="true">⌘K</span>
+          </button>
           <InstallButton />
           {isAdmin && (
             <Link

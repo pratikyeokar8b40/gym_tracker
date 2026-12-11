@@ -389,7 +389,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
     if (!body || typeof body !== 'object' || Array.isArray(body))
       return bad(c, 'Send your name and details.')
     const raw = body as Record<string, unknown>
-    const allowed = ['name', 'gender', 'age', 'phone', 'goal']
+    const allowed = ['name', 'gender', 'age', 'phone', 'goal', 'weightKg', 'heightCm']
     if (Object.keys(raw).some((key) => !allowed.includes(key)))
       return bad(c, 'Unexpected field in the request.')
     const name = text(raw.name, 80)
@@ -412,12 +412,28 @@ export function createApp(authenticate: Authenticate = currentUser) {
     const goal = text(raw.goal, 10).toLowerCase()
     if (!['cut', 'bulk', 'maintain'].includes(goal))
       return bad(c, 'Choose a goal: cut, bulk or maintain.')
+    // Weight and height are optional, but a value that is sent must be sane.
+    const readMeasure = (value: unknown, min: number, max: number, label: string) => {
+      if (value === undefined || value === null || value === '') return { value: null }
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max)
+        return { error: `${label} must be between ${min} and ${max}.` }
+      return { value: Math.round(value * 10) / 10 }
+    }
+    const weight = readMeasure(raw.weightKg, 25, 300, 'Weight')
+    if ('error' in weight) return bad(c, weight.error!)
+    const height = readMeasure(raw.heightCm, 100, 250, 'Height')
+    if ('error' in height) return bad(c, height.error!)
+    // A field left out of the body keeps its stored value.
+    const nextWeight =
+      raw.weightKg === undefined ? (base.member.weight_kg ?? null) : weight.value
+    const nextHeight =
+      raw.heightCm === undefined ? (base.member.height_cm ?? null) : height.value
     await base.db
       .prepare(
         `UPDATE members SET name = ?, phone = ?, gender = ?, age = ?, goal = ?,
-          profile_skipped = 0 WHERE id = ?`,
+          weight_kg = ?, height_cm = ?, profile_skipped = 0 WHERE id = ?`,
       )
-      .bind(name, phone, gender, age, goal, base.member.id)
+      .bind(name, phone, gender, age, goal, nextWeight, nextHeight, base.member.id)
       .run()
     const updated = await loadMember(base.db, base.user.sub)
     return c.json({ me: await toMe(base.db, updated ?? base.member) })

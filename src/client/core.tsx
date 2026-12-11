@@ -119,14 +119,36 @@ export function navigate(to: string) {
   if (KEEPALIVE_PATHS.has(from)) {
     scrollMemory.set(from, window.scrollY)
   }
-  window.history.pushState(null, '', to)
-  window.dispatchEvent(new PopStateEvent('popstate'))
-  if (KEEPALIVE_PATHS.has(to)) {
-    const saved = scrollMemory.get(to) ?? 0
-    window.requestAnimationFrame(() => window.scrollTo({ top: saved, behavior: 'instant' as ScrollBehavior }))
-  } else {
-    window.scrollTo({ top: 0 })
+  const commit = () => {
+    window.history.pushState(null, '', to)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    if (KEEPALIVE_PATHS.has(to)) {
+      const saved = scrollMemory.get(to) ?? 0
+      window.requestAnimationFrame(() =>
+        window.scrollTo({ top: saved, behavior: 'instant' as ScrollBehavior }),
+      )
+    } else {
+      window.scrollTo({ top: 0 })
+    }
   }
+  // Cross-fade the old page into the new one where the browser supports it.
+  // The double frame lets React paint the new screen before the snapshot ends.
+  const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  const transition = (
+    document as Document & {
+      startViewTransition?: (update: () => Promise<void> | void) => unknown
+    }
+  ).startViewTransition
+  if (transition && !reduceMotion) {
+    transition.call(document, () => {
+      commit()
+      return new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      )
+    })
+    return
+  }
+  commit()
 }
 
 export function usePath(): string {

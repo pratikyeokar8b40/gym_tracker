@@ -109,9 +109,11 @@ export function ExerciseGifPreview({
 
   return (
     <span
-      className={`ex-thumb ex-gif-preview ${size}${paused ? ' paused' : ''}${className ? ` ${className}` : ''}`}
+      className={`ex-thumb ex-gif-preview ${size}${paused ? ' paused' : ''}${ready ? ' ready' : ''}${className ? ` ${className}` : ''}`}
       aria-hidden={alt === '' ? true : undefined}
     >
+      {/* A soft blurred wash fills the box until the movement image decodes. */}
+      <span className="ex-gif-wash" aria-hidden="true" />
       {displaySrc ? (
         <img
           ref={paused ? undefined : imgRef}

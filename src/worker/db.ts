@@ -311,15 +311,55 @@ async function streakDays(db: D1Database, id: string): Promise<number> {
 const GENDERS: Gender[] = ['male', 'female', 'other', 'unspecified']
 const GOALS: DietGoal[] = ['cut', 'bulk', 'maintain']
 
+/**
+ * Rank without building the whole board: one aggregate query counts how many
+ * active members are above this score and how many are ranked at all. It uses
+ * the same window and points as `leaderboard()`, so the two numbers agree.
+ */
+export async function gymStanding(
+  db: D1Database,
+  points: number,
+): Promise<{ rank: number | null; total: number }> {
+  const since = Date.now() - WINDOW_MS
+  const row = await db
+    .prepare(
+      `WITH scored AS (
+         SELECT
+           (SELECT COUNT(*) FROM visits v
+             WHERE v.member_id = m.id AND v.checked_in_at >= ?1) * ${POINTS.visit} +
+           ((SELECT COUNT(*) FROM progress p
+              WHERE p.member_id = m.id AND p.logged_at >= ?1) +
+            (SELECT COUNT(DISTINCT w.id) FROM workout_sessions w
+              JOIN workout_sets s ON s.session_id = w.id
+              WHERE m.user_sub IS NOT NULL AND w.user_id = m.user_sub
+                AND w.started_at >= ?1)) * ${POINTS.log} +
+           (SELECT COUNT(*) FROM diet_bonus b
+             WHERE b.member_id = m.id AND b.day >= ?2) * ${POINTS.diet}
+           AS points
+         FROM members m WHERE m.active = 1
+       )
+       SELECT
+         (SELECT COUNT(*) FROM scored WHERE points > ?3) AS above,
+         (SELECT COUNT(*) FROM scored WHERE points > 0) AS total`,
+    )
+    .bind(since, istDay(since), points)
+    .first<{ above: number; total: number }>()
+  return {
+    rank: points > 0 ? (row?.above ?? 0) + 1 : null,
+    total: row?.total ?? 0,
+  }
+}
+
 const round1 = (value: number) => Math.round(value * 10) / 10
 
 export async function toMe(db: D1Database, row: MemberRow): Promise<Me> {
   const stats = await memberStats(db, row.id)
   const gender = (row.gender || '') as Gender
-  // Rank comes from the same public board the roster shows, so the number a
-  // member sees on their own page matches what everyone else sees.
-  const board = await leaderboard(db, 1000)
-  const rank = board.find((entry) => entry.nickname === row.nickname) ?? null
+  const points =
+    stats.visits * POINTS.visit +
+    stats.logs * POINTS.log +
+    stats.diet_days * POINTS.diet
+  const standing = await gymStanding(db, points)
   return {
     id: row.id,
     name: row.name,
@@ -338,16 +378,13 @@ export async function toMe(db: D1Database, row: MemberRow): Promise<Me> {
     role: row.role,
     plan: row.plan,
     active: row.active === 1,
-    points:
-      stats.visits * POINTS.visit +
-      stats.logs * POINTS.log +
-      stats.diet_days * POINTS.diet,
+    points,
     visits30: stats.visits,
     logs30: stats.logs,
     dietDays30: stats.diet_days,
     streak: await streakDays(db, row.id),
-    gymRank: rank?.rank ?? null,
-    totalRankedMembers: board.length,
+    gymRank: standing.rank,
+    totalRankedMembers: standing.total,
     inside: stats.open_since !== null,
     since: stats.open_since,
   }

@@ -8,6 +8,9 @@ export type ProfileDetails = {
   age: number
   phone: string
   goal: DietGoal
+  /** Optional body data; null means the member did not give it. */
+  weightKg?: number | null
+  heightCm?: number | null
 }
 
 export const GENDERS: { id: Gender; label: string }[] = [

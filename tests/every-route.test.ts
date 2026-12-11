@@ -451,3 +451,40 @@ test('staff can remove a member and their history goes with it', async () => {
   expect(list.members.some((row) => row.id === guestId)).toBe(false)
   expect(memberOfTheDay).toBe('')
 })
+
+test('weight and height save on the profile, and the rank stays cheap', async () => {
+  const saved = await call('/api/me/profile', 'owner-routes', 'POST', {
+    name: 'Route Owner',
+    gender: 'male',
+    age: 31,
+    phone: '+91 90000 11111',
+    goal: 'cut',
+    weightKg: 78.4,
+    heightCm: 178,
+  })
+  expect(saved.status).toBe(200)
+  const { me } = await json<{
+    me: { weightKg: number; heightCm: number; gymRank: number | null; totalRankedMembers: number }
+  }>(saved)
+  expect(me).toMatchObject({ weightKg: 78.4, heightCm: 178 })
+  expect(typeof me.totalRankedMembers).toBe('number')
+  expect(me.gymRank === null || me.gymRank >= 1).toBe(true)
+
+  // Leaving the body fields out keeps the stored values.
+  const again = await call('/api/me/profile', 'owner-routes', 'POST', {
+    name: 'Route Owner',
+    gender: 'male',
+    age: 31,
+    phone: '+91 90000 11111',
+    goal: 'cut',
+  })
+  expect((await json<{ me: { weightKg: number } }>(again)).me.weightKg).toBe(78.4)
+
+  for (const body of [
+    { name: 'Route Owner', gender: 'male', age: 31, phone: '+91 90000 11111', goal: 'cut', weightKg: 500 },
+    { name: 'Route Owner', gender: 'male', age: 31, phone: '+91 90000 11111', goal: 'cut', heightCm: 20 },
+    { name: 'Route Owner', gender: 'male', age: 31, phone: '+91 90000 11111', goal: 'cut', weightKg: 'seventy' },
+  ]) {
+    expect((await call('/api/me/profile', 'owner-routes', 'POST', body)).status).toBe(400)
+  }
+})
