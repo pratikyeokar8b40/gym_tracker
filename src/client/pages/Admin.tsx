@@ -6,6 +6,7 @@ import {
   Pause,
   Play,
   RefreshCw,
+  Shield,
   Trash2,
   UserPlus,
   X,
@@ -80,13 +81,18 @@ export function AdminPage() {
     }
   }
 
-  async function add(event: FormEvent) {
-    event.preventDefault()
-    if (!form.name.trim()) return setError('Enter the member name.')
+  async function addWithRole(role: Role) {
+    const label = form.name.trim()
+    if (!label) return setError('Enter the member name.')
     await act(async () => {
-      await send('/api/admin/members', 'POST', form)
+      await send('/api/admin/members', 'POST', { ...form, role })
       setForm({ name: '', nickname: '', phone: '', email: '', plan: 'monthly' })
-    }, 'Member added.')
+    }, `Added ${label} as ${role === 'admin' ? 'Admin' : 'Member'}.`)
+  }
+
+  function add(event: FormEvent) {
+    event.preventDefault()
+    void addWithRole('member')
   }
 
   if (me?.role !== 'admin')
@@ -221,12 +227,29 @@ export function AdminPage() {
               <option value="quarterly">Quarterly</option>
               <option value="annual">Annual</option>
               <option value="day pass">Day pass</option>
+              <option value="staff">Staff</option>
             </select>
           </label>
-          <button className="btn" disabled={busy}>
-            <UserPlus size={16} strokeWidth={1.5} aria-hidden="true" />
-            Add member
-          </button>
+          <div className="admin-add-actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={busy}
+              onClick={() => void addWithRole('member')}
+            >
+              <UserPlus size={16} strokeWidth={1.5} aria-hidden="true" />
+              Add as Member
+            </button>
+            <button
+              type="button"
+              className="btn ghost"
+              disabled={busy}
+              onClick={() => void addWithRole('admin')}
+            >
+              <Shield size={16} strokeWidth={1.5} aria-hidden="true" />
+              Add as Admin
+            </button>
+          </div>
         </form>
       </section>
 

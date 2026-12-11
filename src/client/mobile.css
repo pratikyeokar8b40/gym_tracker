@@ -502,6 +502,13 @@
     width: 38px;
     padding: 0;
   }
+  .mobile-admin-btn {
+    display: inline-flex;
+  }
+  .mobile-admin-btn.on {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
   .install-btn {
     width: 32px;
     padding: 0;

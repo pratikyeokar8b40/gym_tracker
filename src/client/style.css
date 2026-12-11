@@ -4776,6 +4776,17 @@ body {
   pointer-events: none;
 }
 
+.mobile-admin-btn {
+  display: none;
+}
+
+.admin-add-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  grid-column: 1 / -1;
+}
+
 /* 4-second Undo Bar inside FloatingFloorBar */
 .floating-undo-pill {
   position: relative;

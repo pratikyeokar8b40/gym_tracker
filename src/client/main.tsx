@@ -13,6 +13,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Shield,
   Timer,
   Trophy,
   UserRound,
@@ -524,6 +525,16 @@ function App() {
         </nav>
         <div className="account">
           <InstallButton />
+          {isAdmin && (
+            <Link
+              href="/admin"
+              className={`btn ghost small mobile-admin-btn${path === '/admin' ? ' on' : ''}`}
+              onPrefetch={() => preloadRoute('/admin')}
+            >
+              <Shield size={14} strokeWidth={1.6} aria-hidden="true" />
+              <span>Admin</span>
+            </Link>
+          )}
           {session?.mode === 'local' ? (
             <span className="badge">Local preview</span>
           ) : session?.user ? (

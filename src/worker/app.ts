@@ -1708,6 +1708,9 @@ export function createApp(authenticate: Authenticate = currentUser) {
     const name = text(raw.name, 80)
     if (name.length < 2) return bad(c, 'Enter the member name.')
     const nickname = text(raw.nickname, 24) || name.split(/\s+/)[0]!
+    if (raw.role !== undefined && raw.role !== 'member' && raw.role !== 'admin')
+      return bad(c, 'Choose member or admin.')
+    const role = raw.role === 'admin' ? 'admin' : 'member'
     const row = {
       id: crypto.randomUUID(),
       name,
@@ -1715,13 +1718,14 @@ export function createApp(authenticate: Authenticate = currentUser) {
       phone: text(raw.phone, 20),
       email: text(raw.email, 120).toLowerCase(),
       plan: text(raw.plan, 20) || 'monthly',
+      role,
     }
     if (row.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(row.email))
       return bad(c, 'That email address does not look right.')
     try {
       await base.db
         .prepare(
-          "INSERT INTO members (id, user_sub, name, nickname, phone, email, plan, role, active, joined_at) VALUES (?, NULL, ?, ?, ?, ?, ?, 'member', 1, ?)",
+          'INSERT INTO members (id, user_sub, name, nickname, phone, email, plan, role, active, joined_at) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, 1, ?)',
         )
         .bind(
           row.id,
@@ -1730,6 +1734,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
           row.phone,
           row.email,
           row.plan,
+          row.role,
           Date.now(),
         )
         .run()
