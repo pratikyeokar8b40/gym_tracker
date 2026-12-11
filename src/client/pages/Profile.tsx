@@ -128,11 +128,20 @@ export function ProfilePage() {
     setError('')
     setSaved('')
     try {
-      const updated = await saveDetails(checked.details)
+      const { me: updated, targets: recalculated } = await saveDetails(
+        checked.details,
+      )
       // The maintenance numbers read from this record, so show the saved
-      // values at once instead of waiting for the next page load.
+      // values at once instead of waiting for the next page load. The goal
+      // targets come back with the reply when the body data changed.
       setOverview((previous) =>
-        previous ? { ...previous, me: updated } : previous,
+        previous
+          ? {
+              ...previous,
+              me: updated,
+              targets: recalculated ?? previous.targets,
+            }
+          : previous,
       )
       await reload()
       setSaved('Saved. Your targets below use the new numbers.')
@@ -252,7 +261,7 @@ export function ProfilePage() {
             </div>
             <div>
               <span className="muted small">
-                {GOALS[current.goal].label} target
+                {GOALS[targets?.goal ?? current.goal].label} target
               </span>
               <strong>
                 {targets?.calories ?? body.target.calories}

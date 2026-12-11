@@ -226,6 +226,65 @@ test('a workout set starts the workout streak but not the diet streak', async ()
   expect(overview.me.totalRankedMembers).toBeGreaterThanOrEqual(1)
 })
 
+test('the cut and bulk targets follow the saved body numbers', async () => {
+  const saved = await call('/api/me/profile', 'POST', {
+    ...details,
+    goal: 'cut',
+    weightKg: 80,
+    heightCm: 180,
+  })
+  expect(saved.status).toBe(200)
+  const cut = await json<{ targets: { goal: string; calories: number; protein: number } }>(
+    saved,
+  )
+  const expectedCut = calculateBodyTargets({
+    ...details,
+    goal: 'cut',
+    weightKg: 80,
+    heightCm: 180,
+  })
+  expect(cut.targets).toMatchObject({
+    goal: 'cut',
+    calories: expectedCut.target.calories,
+    protein: expectedCut.target.protein,
+  })
+  // A cut sits below maintenance; the overview reads the same row back.
+  expect(cut.targets.calories).toBeLessThan(expectedCut.maintenanceCalories)
+  expect(
+    (await json<MemberOverview>(await call('/api/me/overview'))).targets,
+  ).toMatchObject({ goal: 'cut', calories: expectedCut.target.calories })
+
+  // The same weight with a bulk goal goes the other way.
+  const bulk = await json<{ targets: { goal: string; calories: number } }>(
+    await call('/api/me/profile', 'POST', {
+      ...details,
+      goal: 'bulk',
+      weightKg: 80,
+      heightCm: 180,
+    }),
+  )
+  expect(bulk.targets.goal).toBe('bulk')
+  expect(bulk.targets.calories).toBeGreaterThan(cut.targets.calories)
+  expect(bulk.targets.calories).toBeGreaterThan(expectedCut.maintenanceCalories)
+
+  // Numbers the member set by hand survive a save that leaves the body alone.
+  expect(
+    (
+      await call('/api/diet/targets', 'PUT', {
+        goal: 'bulk',
+        calories: 3100,
+        protein: 200,
+        carbs: 300,
+        fat: 90,
+      })
+    ).status,
+  ).toBe(200)
+  await call('/api/me/profile', 'POST', { ...details, goal: 'bulk' })
+  expect(
+    (await json<MemberOverview>(await call('/api/me/overview'))).targets,
+  ).toMatchObject({ goal: 'bulk', calories: 3100, protein: 200 })
+})
+
 test('the overview rejects a bad body, an unknown field and a signed-out call', async () => {
   const heavy = await call('/api/me/profile', 'POST', {
     ...details,

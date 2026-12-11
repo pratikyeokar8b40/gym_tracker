@@ -1,4 +1,4 @@
-import type { DietGoal, Gender, Me } from '../shared/types'
+import type { DietGoal, DietTargets, Gender, Me } from '../shared/types'
 import { send } from './core'
 
 /** The personal details a member gives when creating their account. */
@@ -26,10 +26,15 @@ export function isGoalId(value: unknown): value is DietGoal {
   return typeof value === 'string' && (GOAL_IDS as string[]).includes(value)
 }
 
-/** Saves the details onto the member record the API already linked to the account. */
-export async function saveDetails(details: ProfileDetails): Promise<Me> {
-  const body = await send<{ me: Me }>('/api/me/profile', 'POST', details)
-  return body.me
+/**
+ * Saves the details onto the member record the API already linked to the
+ * account. The reply also carries the recalculated goal targets, so the Me page
+ * shows the new calories and protein at once.
+ */
+export async function saveDetails(
+  details: ProfileDetails,
+): Promise<{ me: Me; targets?: DietTargets }> {
+  return send<{ me: Me; targets?: DietTargets }>('/api/me/profile', 'POST', details)
 }
 
 /** "Not now": records the decline so the account is not asked again. */

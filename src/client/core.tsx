@@ -68,7 +68,14 @@ export const useApp = () => useContext(AppContext)
 
 const CACHE_PREFIX = 'ih:v1:'
 const memoryCache = new Map<string, { value: unknown; savedAt: number }>()
-const KEEPALIVE_PATHS = new Set(['/', '/library', '/leaderboard', '/diet', '/me'])
+const KEEPALIVE_PATHS = new Set([
+  '/',
+  '/library',
+  '/leaderboard',
+  '/diet',
+  '/me',
+  '/profile',
+])
 const scrollMemory = new Map<string, number>()
 
 // Clear any legacy persistent profile/role caches on startup so user data and
@@ -131,9 +138,13 @@ export function navigate(to: string) {
       window.scrollTo({ top: 0 })
     }
   }
-  // Cross-fade the old page into the new one where the browser supports it.
-  // The double frame lets React paint the new screen before the snapshot ends.
-  const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  // A move between two tabs that are both kept alive is a cheap swap of
+  // already-built pages. A cross-fade snapshots the whole (long) document,
+  // which is what made a phone pause for a moment on every tab tap, so the
+  // swap is instant. Other pages still get the fade.
+  const bothTabs = KEEPALIVE_PATHS.has(from) && KEEPALIVE_PATHS.has(to)
+  const reduceMotion =
+    bothTabs || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
   const transition = (
     document as Document & {
       startViewTransition?: (update: () => Promise<void> | void) => unknown

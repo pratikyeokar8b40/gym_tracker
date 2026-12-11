@@ -1,5 +1,6 @@
 import { isSameOriginRequest } from '@freebuff/auth'
 import { readProfile } from '../shared/profile'
+import { calculateBodyTargets } from '../shared/nutritionCalc'
 import type { FreebuffUser } from '@freebuff/auth'
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
@@ -38,6 +39,7 @@ import {
   dietDay,
   ensureFoods,
   evaluateProteinBonus,
+  getTargets,
   isDay,
   isGoal,
   isMeal,
@@ -424,7 +426,26 @@ export function createApp(authenticate: Authenticate = currentUser) {
       )
       .run()
     const updated = await loadMember(base.db, base.user.sub)
-    return c.json({ me: await toMe(base.db, updated ?? base.member) })
+    const next = updated ?? base.member
+    // A new weight, height or goal moves the maintenance numbers, so the goal
+    // targets are recalculated with the same formula the Me page shows. Targets
+    // the member set by hand stay put when the body data did not change.
+    let targets = await getTargets(base.db, base.member.id)
+    const bodyMoved =
+      raw.weightKg !== undefined ||
+      raw.heightCm !== undefined ||
+      details.goal !== base.member.goal
+    if (bodyMoved && nextWeight && nextHeight) {
+      targets = calculateBodyTargets({
+        weightKg: nextWeight,
+        heightCm: nextHeight,
+        age: details.age,
+        gender: details.gender,
+        goal: details.goal,
+      }).target
+      await saveTargets(base.db, base.member.id, targets)
+    }
+    return c.json({ me: await toMe(base.db, next), targets })
   })
 
   /** "Not now" on the details form: this account is not asked again. */

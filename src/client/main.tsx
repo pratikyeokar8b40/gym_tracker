@@ -375,6 +375,9 @@ function App() {
   }, [])
 
   useEffect(() => {
+    // Warm the other tab bundles after the first screen has settled. Doing
+    // this at 250 ms competed with the session call on a phone. The 1.3 MB
+    // exercise catalog is left to the library page, which caches it itself.
     const timer = window.setTimeout(() => {
       void Promise.allSettled([
         loadHome(),
@@ -382,9 +385,8 @@ function App() {
         loadLeaderboard(),
         loadDiet(),
         loadMe(),
-        fetch('/exercises.json').catch(() => undefined),
       ])
-    }, 250)
+    }, 1500)
     return () => window.clearTimeout(timer)
   }, [])
 
