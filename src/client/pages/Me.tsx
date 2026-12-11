@@ -214,25 +214,6 @@ export function MePage() {
       {flash && <p className="notice">{flash}</p>}
       {error && <p className="error">{error}</p>}
 
-      <div className="stat-row">
-        <div className="stat">
-          <span>Points</span>
-          <strong>{me.points}</strong>
-        </div>
-        <div className="stat">
-          <span>Visits / 30d</span>
-          <strong>{me.visits30}</strong>
-        </div>
-        <div className="stat">
-          <span>Day streak</span>
-          <strong>{me.streak}</strong>
-        </div>
-        <div className="stat">
-          <span>Logged sessions</span>
-          <strong>{me.logs30}</strong>
-        </div>
-      </div>
-
       <WorkoutLog />
 
       <div className="two-col">

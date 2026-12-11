@@ -210,6 +210,31 @@ export function ProfilePage() {
         </section>
       </div>
 
+      <section className="panel" aria-label="Your activity">
+        <div className="me-rank-head">
+          <Activity size={16} strokeWidth={1.6} aria-hidden="true" />
+          <span className="eyebrow">Your activity</span>
+        </div>
+        <dl className="me-stats">
+          <div>
+            <dt>Points</dt>
+            <dd>{current.points}</dd>
+          </div>
+          <div>
+            <dt>Visits / 30d</dt>
+            <dd>{current.visits30}</dd>
+          </div>
+          <div>
+            <dt>Day streak</dt>
+            <dd>{overview?.streaks.checkIn.current ?? current.streak}</dd>
+          </div>
+          <div>
+            <dt>Sessions / 30d</dt>
+            <dd>{current.logs30}</dd>
+          </div>
+        </dl>
+      </section>
+
       <section className="panel" aria-label="Calories and protein">
         <div className="me-rank-head">
           <Flame size={16} strokeWidth={1.6} aria-hidden="true" />
