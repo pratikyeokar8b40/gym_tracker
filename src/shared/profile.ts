@@ -9,6 +9,8 @@ export type ProfileInput = {
   goal?: unknown
   weightKg?: unknown
   heightCm?: unknown
+  /** Other keys are ignored, so a client from another version still saves. */
+  [key: string]: unknown
 }
 
 export type ProfileFields = {
@@ -47,11 +49,8 @@ const round1 = (value: number) => Math.round(value * 10) / 10
  * form accepts is never rejected by the server (and the other way round).
  */
 export function readProfile(input: ProfileInput): ProfileResult {
-  const extra = Object.keys(input).filter(
-    (key) => !(PROFILE_FIELDS as readonly string[]).includes(key),
-  )
-  if (extra.length) return { ok: false, error: 'Unexpected field in the request.' }
-
+  // Only the known fields are read, so an extra field from an older or newer
+  // app can never block a save.
   const name =
     typeof input.name === 'string' ? input.name.trim().replace(/\s+/g, ' ') : ''
   if (name.length < 2) return { ok: false, error: 'Enter your full name.' }

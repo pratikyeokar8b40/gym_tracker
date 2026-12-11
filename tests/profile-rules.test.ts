@@ -33,6 +33,14 @@ test('body data is optional and null clears it', () => {
   expect(cleared.ok && cleared.details.heightCm).toBe(null)
 })
 
+test('an unknown field is ignored, not a reason to refuse a save', () => {
+  const result = readProfile({ ...good, role: 'admin', id: 'x' })
+  expect(result.ok).toBe(true)
+  if (!result.ok) return
+  expect(result.details.name).toBe('Pratik Yeokar')
+  expect('role' in result.details).toBe(false)
+})
+
 test('every rule gives one clear message', () => {
   const cases: [Record<string, unknown>, string][] = [
     [{ ...good, name: 'A' }, 'Enter your full name.'],
@@ -44,7 +52,6 @@ test('every rule gives one clear message', () => {
     [{ ...good, goal: 'shred' }, 'Choose a goal: cut, bulk or maintain.'],
     [{ ...good, weightKg: 400 }, 'Weight must be between 25 and 300.'],
     [{ ...good, heightCm: 90 }, 'Height must be between 100 and 250.'],
-    [{ ...good, role: 'admin' }, 'Unexpected field in the request.'],
   ]
   for (const [input, message] of cases) {
     expect(readProfile(input)).toEqual({ ok: false, error: message })

@@ -236,14 +236,16 @@ test('the overview rejects a bad body, an unknown field and a signed-out call', 
     error: 'Weight must be between 25 and 300.',
   })
 
-  const sneaky = await call('/api/me/profile', 'POST', {
+  // An extra key from another app version must not block the save.
+  const extra = await call('/api/me/profile', 'POST', {
     ...details,
     role: 'admin',
+    id: 'x',
   })
-  expect(sneaky.status).toBe(400)
-  expect(await json<{ error: string }>(sneaky)).toEqual({
-    error: 'Unexpected field in the request.',
-  })
+  expect(extra.status).toBe(200)
+  expect((await json<{ me: { name: string } }>(extra)).me.name).toBe(
+    'Circle Member',
+  )
 
   expect((await call('/api/me/overview', 'GET', undefined, null as never)).status).toBe(
     401,

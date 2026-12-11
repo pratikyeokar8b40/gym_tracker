@@ -91,11 +91,21 @@ export function ExerciseGifPreview({
     return () => observer.disconnect()
   }, [])
 
-  // A safety net: if the observer never reports (a hidden webview, a phone
-  // that does not fire it on a scroll container), start the download anyway.
+  // A safety net for a webview that never reports an intersection. It only
+  // starts a download for a tile that is on screen right now, so a long
+  // library list does not fetch every GIF in one go.
   useEffect(() => {
     if (inView) return
-    const timer = setTimeout(() => setInView(true), 1500)
+    const timer = setTimeout(() => {
+      const rect = boxRef.current?.getBoundingClientRect()
+      if (!rect) return
+      const onScreen =
+        rect.bottom > -200 &&
+        rect.top < window.innerHeight + 200 &&
+        rect.right > 0 &&
+        rect.left < window.innerWidth
+      if (onScreen) setInView(true)
+    }, 2000)
     return () => clearTimeout(timer)
   }, [inView])
 

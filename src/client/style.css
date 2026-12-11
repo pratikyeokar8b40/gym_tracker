@@ -4429,9 +4429,14 @@ textarea.input {
 
 /* ==================== Cross-Device Compatibility & Floor UX ==================== */
 
+/*
+ * `overflow-x: clip` on the root stops the page from scrolling at all, because
+ * it makes the viewport a clipped box instead of a scroll container. `hidden`
+ * keeps the same look and lets the page scroll up and down.
+ */
 html,
 body {
-  overflow-x: clip;
+  overflow-x: hidden;
   max-width: 100%;
 }
 
