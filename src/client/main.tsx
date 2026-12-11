@@ -385,6 +385,7 @@ function App() {
         loadLeaderboard(),
         loadDiet(),
         loadMe(),
+        loadProfile(),
       ])
     }, 1500)
     return () => window.clearTimeout(timer)

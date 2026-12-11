@@ -221,7 +221,7 @@ export function LibraryPage() {
   const [equipment, setEquipment] = useState('all')
   const [muscle, setMuscle] = useState('all')
   const [level, setLevel] = useState('all')
-  const [visible, setVisible] = useState(48)
+  const [visible, setVisible] = useState(24)
   const [mapOpen, setMapOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 760 : true,
   )
@@ -283,7 +283,7 @@ export function LibraryPage() {
 
   const filtered = search.items
 
-  useEffect(() => setVisible(48), [query, equipment, muscle, level])
+  useEffect(() => setVisible(24), [query, equipment, muscle, level])
 
   const pick = (name: string) =>
     setMuscle((current) => (current === name ? 'all' : name))
@@ -522,7 +522,7 @@ export function LibraryPage() {
           </div>
           {filtered.length > visible && (
             <div className="more">
-              <button className="btn ghost" onClick={() => setVisible((n) => n + 48)}>
+              <button className="btn ghost" onClick={() => setVisible((n) => n + 24)}>
                 <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" />
                 Show more ({filtered.length - visible} left)
               </button>

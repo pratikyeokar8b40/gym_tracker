@@ -2109,6 +2109,10 @@ textarea.input {
   border-radius: var(--radius);
   background: var(--panel);
   transition: border-color 120ms ease;
+  /* A card is about 800px tall at phone width. Skipping the layout and paint
+     of the cards below the screen keeps a tab switch to this page cheap. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 800px;
 }
 
 .lib-card:hover {

@@ -1346,8 +1346,10 @@ export function WorkoutLog() {
 
   // The streak and heatmap follow the day being viewed, so a logged set is
   // reflected as soon as the server returns the updated day.
+  // Wait for the day to load. Without this the streak was fetched once on
+  // mount and again when the day arrived, two calls on every first Me tap.
   useEffect(() => {
-    if (!me?.active) return
+    if (!me?.active || !day) return
     let live = true
     const tz = -new Date().getTimezoneOffset()
     api<WorkoutStreak>(`/api/workout/streak?tz_offset=${tz}`)
