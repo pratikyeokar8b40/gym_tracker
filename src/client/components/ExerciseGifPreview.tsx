@@ -91,6 +91,14 @@ export function ExerciseGifPreview({
     return () => observer.disconnect()
   }, [])
 
+  // A safety net: if the observer never reports (a hidden webview, a phone
+  // that does not fire it on a scroll container), start the download anyway.
+  useEffect(() => {
+    if (inView) return
+    const timer = setTimeout(() => setInView(true), 1500)
+    return () => clearTimeout(timer)
+  }, [inView])
+
   const candidatesKey = candidates.join('|')
   useEffect(() => {
     setIdx(0)
@@ -137,8 +145,11 @@ export function ExerciseGifPreview({
       className={`ex-thumb ex-gif-preview ${size}${paused ? ' paused' : ''}${ready ? ' ready' : ''}${className ? ` ${className}` : ''}`}
       aria-hidden={alt === '' ? true : undefined}
     >
-      {/* A soft blurred wash fills the box until the movement image decodes. */}
-      <span className="ex-gif-wash" aria-hidden="true" />
+      {/* Initials sit under the image, so the box is never empty. */}
+      <span className="ex-thumb-fallback" aria-hidden="true">
+        <strong>{initials(name)}</strong>
+        {muscle && <em>{muscle}</em>}
+      </span>
       {displaySrc ? (
         <img
           ref={paused ? undefined : imgRef}
@@ -156,19 +167,21 @@ export function ExerciseGifPreview({
             setIdx((prev) => prev + 1)
           }}
         />
-      ) : activeSrc ? (
-        <img
-          src={activeSrc}
-          alt={alt}
-          loading={loading}
-          decoding="async"
-          className="ex-gif-img ready"
-        />
       ) : (
-        <span className="ex-thumb-fallback">
-          <strong>{initials(name)}</strong>
-          {muscle && <em>{muscle}</em>}
-        </span>
+        activeSrc && (
+          <img
+            src={activeSrc}
+            alt={alt}
+            loading={loading}
+            decoding="async"
+            className="ex-gif-img ready"
+          />
+        )
+      )}
+      {activeSrc && !ready && !paused && (
+        /* A soft blurred wash covers the tile until the movement image decodes.
+           It leaves the DOM on load, so a slow fade can never hide the GIF. */
+        <span className="ex-gif-wash" aria-hidden="true" />
       )}
     </span>
   )

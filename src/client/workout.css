@@ -270,7 +270,18 @@
 
 .ex-actions {
   display: flex;
+  flex: none;
+  align-items: flex-start;
   gap: 6px;
+}
+
+/* The card header is tight on a phone, so the icon buttons keep their tap box
+   and never shrink to a sliver. */
+.ex-actions .btn {
+  flex: none;
+  min-width: 34px;
+  padding-inline: 0;
+  justify-content: center;
 }
 
 .last-time {

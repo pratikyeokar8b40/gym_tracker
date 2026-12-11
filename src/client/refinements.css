@@ -57,6 +57,7 @@ label,
 button svg,
 a svg {
   pointer-events: none;
+  flex: none;
 }
 .btn.small,
 .btn.ghost.small {
@@ -84,10 +85,19 @@ a svg {
 .ex-gif-preview.ready .ex-gif-wash {
   opacity: 0;
 }
-.ex-gif-preview .ex-gif-img,
+/* The initials sit at the bottom of the stack, so a box is never empty while a
+   movement GIF is still downloading. */
 .ex-gif-preview .ex-thumb-fallback {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+.ex-gif-preview .ex-gif-img {
   position: relative;
   z-index: 1;
+}
+.ex-gif-wash {
+  z-index: 2;
 }
 
 /* ---------- My Log exercise cards: arrow that opens the sets table ---------- */

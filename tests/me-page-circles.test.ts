@@ -71,10 +71,10 @@ const json = async <T>(response: Response) => (await response.json()) as T
 const TODAY = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10)
 const details = {
   name: 'Circle Member',
-  gender: 'male',
+  gender: 'male' as const,
   age: 30,
   phone: '+91 90000 22222',
-  goal: 'cut',
+  goal: 'cut' as const,
 }
 
 test('the unit helpers convert both ways and the body maths follows the weight', () => {
