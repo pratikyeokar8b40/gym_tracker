@@ -173,8 +173,10 @@ export function ensureFoods(db: D1Database): Promise<void> {
   let pending = ready.get(db)
   if (!pending) {
     pending = seed(db).catch((error) => {
+      // A seed problem must never block logging a meal. The marker is cleared,
+      // so the next request tries again with whatever is still missing.
       ready.delete(db)
-      throw error
+      console.error('food seed skipped', String(error).slice(0, 120))
     })
     ready.set(db, pending)
   }
@@ -249,8 +251,13 @@ async function applyFoodPatch(db: D1Database) {
       )
     })
   }
-  for (let index = 0; index < statements.length; index += 64) {
-    await db.batch(statements.slice(index, index + 64))
+  try {
+    await runBatches(db, statements)
+  } catch (error) {
+    // A cold D1 can close the socket on a long seed. The rows already written
+    // stay, the patch version is not marked, and the next request retries.
+    console.error('food patch skipped', String(error).slice(0, 120))
+    return
   }
   await db
     .prepare(
@@ -295,6 +302,17 @@ async function applyFoodPatch(db: D1Database) {
     .run()
 }
 
+/**
+ * A fresh database gets the whole food table on its first request. Batches keep
+ * that quick; the caller treats a failed seed as best effort so logging a meal
+ * never fails because of it.
+ */
+async function runBatches(db: D1Database, statements: D1PreparedStatement[]): Promise<void> {
+  for (let index = 0; index < statements.length; index += 64) {
+    await db.batch(statements.slice(index, index + 64))
+  }
+}
+
 async function seed(db: D1Database) {
   const done = await db
     .prepare("SELECT value FROM app_meta WHERE key = 'foods_seed'")
@@ -334,9 +352,7 @@ async function seed(db: D1Database) {
           .bind(...values),
       )
     }
-    for (let index = 0; index < statements.length; index += 64) {
-      await db.batch(statements.slice(index, index + 64))
-    }
+    await runBatches(db, statements)
     await db
       .prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('foods_seed', ?)")
       .bind(String(FOOD_COUNT))
@@ -547,6 +563,13 @@ function buildFtsPrefixQuery(term: string): string {
  *   3. Curated `seed` / Indian staples before cached external foods
  * Falls back to tokenized LIKE if FTS5 returns < 6 matches (e.g. compact brand spellings).
  */
+/**
+ * A local answer this size is good enough to skip the internet lookup. The
+ * FTS index tops up with a token LIKE scan whenever it lands below this, so a
+ * common word like "rice" still fills the list from D1.
+ */
+export const MIN_LOCAL_MATCHES = 8
+
 export async function searchD1Foods(
   db: D1Database,
   term: string,
@@ -632,7 +655,7 @@ export async function searchD1Foods(
     }
   }
 
-  if (results.length < 6 && tokens.length) {
+  if (results.length < MIN_LOCAL_MATCHES && tokens.length) {
     const clauses = tokens.map(
       (_, index) =>
         `(LOWER(name) LIKE ?${index + 1} OR LOWER(local_name) LIKE ?${index + 1}` +

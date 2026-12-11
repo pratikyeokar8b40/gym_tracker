@@ -44,6 +44,14 @@ function aliasMatchRank(exercise: Exercise, phrase: string, isBroadSingle: boole
  * the right movements immediately. Exact alias hits rank #1, while broad and
  * general searches place animated GIF movements first.
  */
+
+/** Prefers a hand-written title over a machine id such as foo_bar_1234. */
+function naturalNameScore(name: string): number {
+  const words = name.trim().split(/\s+/)
+  const looksMachine = /[_\d]/.test(name)
+  return (looksMachine ? 0 : 10) - words.length
+}
+
 export function searchExercises(
   items: Exercise[],
   query: string,
@@ -112,6 +120,13 @@ export function searchExercises(
       exactTitleIds.add(item.id)
     }
   }
+  // Several catalog rows can share one title (the GIF import adds long,
+  // machine-named duplicates). The shortest, cleanest name is the real one.
+  exactTitle.sort(
+    (left, right) =>
+      naturalNameScore(right.name) - naturalNameScore(left.name) ||
+      left.name.length - right.name.length,
+  )
 
   const filteredAliases = aliasScored.filter(
     (entry) => !exactTitleIds.has(entry.item.id),

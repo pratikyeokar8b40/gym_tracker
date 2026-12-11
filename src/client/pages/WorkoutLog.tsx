@@ -277,6 +277,8 @@ function ExerciseCard({
     seedSet ? String(seedSet.reps) : String(exercise.targetReps),
   )
   const [gifPaused, setGifPaused] = useState(false)
+  // The sets table stays folded away until the card's arrow is tapped.
+  const [setsOpen, setSetsOpen] = useState(false)
 
   useEffect(() => {
     const curLast = exercise.sets[exercise.sets.length - 1]
@@ -704,6 +706,21 @@ function ExerciseCard({
         <div className="ex-actions">
           <button
             type="button"
+            className={`btn ghost small ex-toggle${setsOpen ? ' open' : ''}`}
+            onClick={() => setSetsOpen((value) => !value)}
+            aria-expanded={setsOpen}
+            aria-controls={`sets-${exercise.exerciseId}`}
+            aria-label={`${setsOpen ? 'Hide' : 'Show'} sets for ${
+              catalogItem?.name ?? exercise.exerciseId
+            }`}
+          >
+            <span className="ex-arrow" aria-hidden="true">
+              {setsOpen ? '▾' : '▸'}
+            </span>
+            <span className="ex-set-count">{exercise.sets.length}</span>
+          </button>
+          <button
+            type="button"
             className="btn ghost small"
             onClick={onChart}
             aria-label={`Progress for ${catalogItem?.name ?? exercise.exerciseId}`}
@@ -776,7 +793,8 @@ function ExerciseCard({
         </div>
       )}
 
-      <div className="table-wrap">
+      {setsOpen && (
+      <div className="table-wrap" id={`sets-${exercise.exerciseId}`}>
         <table className="set-table">
           <thead>
             <tr>
@@ -1000,6 +1018,7 @@ function ExerciseCard({
           </tbody>
         </table>
       </div>
+      )}
       {error && <p className="error small">{error}</p>}
     </article>
   )

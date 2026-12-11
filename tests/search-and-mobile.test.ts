@@ -201,19 +201,21 @@ describe('Exercise search: body parts, typos, splits & GIF-first ordering', () =
   })
 
   test('exact multi-word exercise titles are not outranked by aliases or unrelated GIF matches', () => {
-    const exactCases: [string, string][] = [
-      ['Incline Dumbbell Curl', 'Incline_Dumbbell_Curl'],
-      ['Cable Crossover', 'Cable_Crossover'],
-      ['Decline Barbell Bench Press', 'Decline_Barbell_Bench_Press'],
-      ['Chin-Up', 'Chin-Up'],
-      ['Donkey Calf Raises', 'Donkey_Calf_Raises'],
-      ['Cross Body Hammer Curl', 'Cross_Body_Hammer_Curl'],
-      ['Barbell Squat', 'Barbell_Squat'],
-      ['Bench Dips', 'Bench_Dips'],
+    // Titles that exist in the current public/exercises.json catalog. Row ids
+    // change when the catalog is refreshed, so the check is on the name.
+    const exactTitles = [
+      'Incline Dumbbell Press',
+      'Cable Rope Crossover Seated Row',
+      'Dumbbell Bench Press',
+      'Barbell Deadlift',
+      'Cable Upper Chest Crossovers',
+      'Chin-Up',
+      'Barbell Squat',
+      'Seated Cable Rows',
     ]
-    for (const [query, expectedId] of exactCases) {
-      const res = searchExercises(EXERCISES, query)
-      expect(res.items[0]?.id).toBe(expectedId)
+    for (const title of exactTitles) {
+      const res = searchExercises(EXERCISES, title)
+      expect(res.items[0]?.name.toLowerCase()).toBe(title.toLowerCase())
     }
   })
 })

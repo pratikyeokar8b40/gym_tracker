@@ -65,7 +65,31 @@ export function ExerciseGifPreview({
   const [idx, setIdx] = useState(0)
   const [ready, setReady] = useState(false)
   const [frozenFrame, setFrozenFrame] = useState<string | null>(null)
+  const [inView, setInView] = useState(false)
   const imgRef = useRef<HTMLImageElement | null>(null)
+  const boxRef = useRef<HTMLSpanElement | null>(null)
+
+  // A movement GIF only downloads and plays once it is near the screen. The
+  // 120px margin starts the load just before the card scrolls into view, and
+  // it then plays on its own, with no tap needed.
+  useEffect(() => {
+    const box = boxRef.current
+    if (!box || typeof IntersectionObserver === 'undefined') {
+      setInView(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setInView(true)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: '120px 0px' },
+    )
+    observer.observe(box)
+    return () => observer.disconnect()
+  }, [])
 
   const candidatesKey = candidates.join('|')
   useEffect(() => {
@@ -74,12 +98,12 @@ export function ExerciseGifPreview({
     setFrozenFrame(null)
   }, [candidatesKey])
 
-  const activeSrc = idx < candidates.length ? candidates[idx] : null
+  const activeSrc = inView && idx < candidates.length ? candidates[idx] : null
 
   // Freeze the live animated GIF frame onto canvas when paused; if paused on
   // initial mount before decode finishes, capture frame 0 from the GIF URL.
   useEffect(() => {
-    if (!paused) {
+    if (!paused || !inView) {
       setFrozenFrame(null)
       return
     }
@@ -103,12 +127,13 @@ export function ExerciseGifPreview({
     return () => {
       live = false
     }
-  }, [paused, activeSrc])
+  }, [paused, inView, activeSrc])
 
   const displaySrc = paused ? frozenFrame : activeSrc
 
   return (
     <span
+      ref={boxRef}
       className={`ex-thumb ex-gif-preview ${size}${paused ? ' paused' : ''}${ready ? ' ready' : ''}${className ? ` ${className}` : ''}`}
       aria-hidden={alt === '' ? true : undefined}
     >

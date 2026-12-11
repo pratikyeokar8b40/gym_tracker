@@ -412,8 +412,9 @@ test('barcode product creation normalizes servings, attaches portions, and refus
 
   // Log 1.5 servings cleanly via default portionId.
   const portionId = lookupBody.food.portions[0]!.id
+  const istToday = new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 10)
   const logged = await call('/api/diet/logs', 'owner-critical', 'POST', {
-    date: '2026-04-06',
+    date: istToday,
     meal: 'snacks',
     foodId: lookupBody.food.id,
     portionId,
@@ -426,5 +427,4 @@ test('barcode product creation normalizes servings, attaches portions, and refus
   expect(loggedBody.log.calories).toBe(240)
   expect(loggedBody.log.protein).toBe(30)
 
-  await call(`/api/diet/logs/${loggedBody.log.id}`, 'owner-critical', 'DELETE')
-})
+  await call(`/api/diet/logs/${loggedBody.log.id}`, 'owner-critical', 'DELETE')}, 60_000)

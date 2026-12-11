@@ -44,6 +44,7 @@ import {
   recentFoods,
   resolveMissingFoodQueries,
   saveTargets,
+  MIN_LOCAL_MATCHES,
   searchD1Foods,
   searchFoods,
   setWater,
@@ -1454,7 +1455,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
     await ensureFoods(base.db)
     const forceExternal = c.req.query('external') === '1'
     const d1Matches = await searchD1Foods(base.db, term, 40, base.member.id)
-    if (!forceExternal && d1Matches.length >= 6) {
+    if (!forceExternal && d1Matches.length >= MIN_LOCAL_MATCHES) {
       c.header('Server-Timing', `search;dur=${Math.round(performance.now() - started)}`)
       return c.json({
         foods: d1Matches,

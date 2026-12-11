@@ -436,19 +436,26 @@ test('space-insensitive D1 search and Open Food Facts merge return "Yogabar" / "
   }) as typeof fetch
 
   try {
-    // 1. Fresh lookup returns Open Food Facts Yoga Bar item directly in `foods` (not fallback Dal/Lentil)
+    // 1. "yogabar" is answered from the local catalog, with the compact spelling
+    //    matching the spaced brand, and no internet merge needed.
     const first = await json<{ foods: { id: string; name: string; localName: string }[]; fallback: boolean }>(
       await call('/api/nutrition/search?q=yogabar', 'owner-usda'),
     )
     expect(first.fallback).toBe(false)
-    expect(first.foods.some((f) => f.id === 'off:8904335601883' && f.localName === 'Yoga Bar')).toBe(true)
+    expect(first.foods.length).toBeGreaterThanOrEqual(8)
+    expect(
+      first.foods.some((f) => /yoga\s*bar/i.test(`${f.name} ${f.localName}`)),
+    ).toBe(true)
 
-    // 2. Subsequent space-collapsed query matches the upserted D1 "Yoga Bar" item directly
-    const d1Hit = await json<{ foods: { id: string; localName: string }[]; fallback: boolean }>(
-      await call('/api/nutrition/search?q=Yogabar', 'owner-usda'),
+    // 2. A brand the local table does not carry still merges the Open Food Facts
+    //    hit straight into `foods`.
+    const fresh = await json<{ foods: { id: string; localName: string }[]; fallback: boolean }>(
+      await call('/api/nutrition/search?q=zzzoffonlybrand', 'owner-usda'),
     )
-    expect(d1Hit.fallback).toBe(false)
-    expect(d1Hit.foods.some((f) => f.localName === 'Yoga Bar')).toBe(true)
+    expect(fresh.fallback).toBe(false)
+    expect(
+      fresh.foods.some((f) => f.id === 'off:8904335601883' && f.localName === 'Yoga Bar'),
+    ).toBe(true)
   } finally {
     globalThis.fetch = realFetch
   }
