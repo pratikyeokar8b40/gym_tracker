@@ -95,6 +95,7 @@ Copy the names from `.env.example`; never commit values.
 | `SUPABASE_URL`, `SUPABASE_ANON_KEY` | Worker secrets | verify bearer tokens in the Worker |
 | `USDA_API_KEY` | Worker secret, optional | USDA fallback when a food search misses |
 | `MIN_ANDROID_BUILD`, `APK_DOWNLOAD_URL` | Worker, optional | force an old APK to update |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Worker secrets | free Web Push (VAPID). Generate with `npx web-push generate-vapid-keys`, then `wrangler secret put VAPID_PUBLIC_KEY`, `wrangler secret put VAPID_PRIVATE_KEY`, and set `VAPID_SUBJECT` to `mailto:you@example.com` (or an https URL). Push is skipped when these are unset. |
 | `FREEBUFF_CLIENT_ID`, `FREEBUFF_ISSUER`, `APP_ORIGIN` | Cloudflare Sites, optional | Freebuff sign-in |
 
 The app builds and runs without Supabase configured: the login screen explains
