@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { send } from './core'
+import { isNative } from './native'
 
 export const OFFLINE_QUEUE_KEY = 'ih:offline-queue-v1'
 export const REST_TIMER_KEY = 'ih:rest-timer-v1'
@@ -34,6 +35,80 @@ export function chimeRestDone(): void {
     osc.stop(ctx.currentTime + 0.36)
   } catch {
     // Audio playback is optional.
+  }
+}
+
+export function showRestDoneNotification(): void {
+  try {
+    if (isNative()) {
+      const plugins = (window as unknown as { Capacitor?: { Plugins?: { LocalNotifications?: any } } }).Capacitor?.Plugins
+      const ln = plugins?.LocalNotifications
+      if (ln) {
+        void ln.schedule({
+          notifications: [
+            {
+              id: 1001,
+              title: 'Rest done',
+              body: 'Your rest timer finished.',
+              schedule: { at: new Date() },
+            },
+          ],
+        }).catch(() => undefined)
+      }
+      return
+    }
+    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+      new Notification('Rest done', {
+        body: 'Your rest timer finished.',
+        icon: '/icons/icon-192.png',
+      })
+    }
+  } catch {
+    // Notifications are optional.
+  }
+}
+
+export async function cancelRestNotification(): Promise<void> {
+  try {
+    if (isNative()) {
+      const plugins = (window as unknown as { Capacitor?: { Plugins?: { LocalNotifications?: any } } }).Capacitor?.Plugins
+      const ln = plugins?.LocalNotifications
+      if (ln) await ln.cancel({ notifications: [{ id: 1001 }] }).catch(() => undefined)
+    }
+  } catch {
+    // Ignore.
+  }
+}
+
+function scheduleRestNotification(endsAt: number): void {
+  try {
+    if (isNative()) {
+      const plugins = (window as unknown as { Capacitor?: { Plugins?: { LocalNotifications?: any } } }).Capacitor?.Plugins
+      const ln = plugins?.LocalNotifications
+      if (ln) {
+        void ln.schedule({
+          notifications: [
+            {
+              id: 1001,
+              title: 'Rest done',
+              body: 'Your rest timer finished.',
+              schedule: { at: new Date(endsAt) },
+            },
+          ],
+        }).catch(() => undefined)
+      }
+      return
+    }
+    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+      const delay = Math.max(0, endsAt - Date.now())
+      window.setTimeout(() => {
+        if (currentRest && currentRest.endsAt <= Date.now() + 1000) {
+          showRestDoneNotification()
+        }
+      }, delay)
+    }
+  } catch {
+    // Ignore.
   }
 }
 
@@ -96,6 +171,7 @@ function ensureTicker() {
       if (left === 0 && chimedEndsAt !== currentRest.endsAt) {
         chimedEndsAt = currentRest.endsAt
         chimeRestDone()
+        showRestDoneNotification()
       }
       // Auto-dismiss "Rest done" banner 12s after finishing so UI stays tidy.
       if (Date.now() - currentRest.endsAt > 12000) {
@@ -124,6 +200,7 @@ export function startRestTimer(seconds: number, label = 'Rest timer'): void {
   persistTimer(currentRest)
   ensureTicker()
   notifyTimer()
+  scheduleRestNotification(currentRest.endsAt)
 }
 
 export function adjustRestTimer(deltaSeconds: number): void {
@@ -144,6 +221,7 @@ export function stopRestTimer(): void {
   persistTimer(null)
   ensureTicker()
   notifyTimer()
+  void cancelRestNotification()
 }
 
 export function useRestTimer() {

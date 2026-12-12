@@ -19,6 +19,7 @@
     "@capacitor/android": "^9.0.0",
     "@capacitor/app": "^9.0.2",
     "@capacitor/core": "^9.0.0",
+    "@capacitor/local-notifications": "^9.0.0",
     "@freebuff/auth": "0.1.0",
     "@supabase/supabase-js": "^2.120.0",
     "@zxing/browser": "^0.2.1",

@@ -76,6 +76,17 @@ const schema = [
   )`,
   `CREATE INDEX IF NOT EXISTS suggestions_member ON suggestions(member_id, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS suggestions_status ON suggestions(status, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    endpoint TEXT NOT NULL UNIQUE,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    user_agent TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS push_subscriptions_user ON push_subscriptions(user_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS push_subscriptions_endpoint ON push_subscriptions(endpoint)`,
   // Mandatory IN/OUT biometric punches. `device_log_id` is the device's own
   // log id and is unique, so a retried webhook never double-counts.
   `CREATE TABLE IF NOT EXISTS essl_punches (
@@ -150,6 +161,16 @@ const upgrades = [
     count INTEGER NOT NULL,
     reset_at INTEGER NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    endpoint TEXT NOT NULL UNIQUE,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    user_agent TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+  )`,
+  'CREATE INDEX IF NOT EXISTS push_subscriptions_user ON push_subscriptions(user_id, created_at DESC)',
 ]
 
 /**
@@ -194,7 +215,7 @@ export function ensureSchema(db: D1Database): Promise<void> {
   if (!pending) {
     pending = (async () => {
       const done = await db
-        .prepare("SELECT value FROM app_meta WHERE key = 'schema_v10' LIMIT 1")
+        .prepare("SELECT value FROM app_meta WHERE key = 'schema_v11' LIMIT 1")
         .first<{ value: string }>()
         .catch(() => null)
       if (done?.value !== '1') {
@@ -202,7 +223,7 @@ export function ensureSchema(db: D1Database): Promise<void> {
         for (const sql of upgrades)
           await db.prepare(sql).run().catch(() => undefined)
         await db
-          .prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('schema_v10', '1')")
+          .prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('schema_v11', '1')")
           .run()
           .catch(() => undefined)
       }

@@ -80,6 +80,12 @@ import {
   toFood,
 } from './nutrition'
 import { workoutStreak } from './streak'
+import {
+  isAllowedPushEndpoint,
+  sendPush,
+  type Subscription,
+  type Vapid,
+} from './webpush'
 import { verifyTurnstileRequest } from './turnstile'
 import { GYM } from '../shared/config'
 import { APP_RELEASE, type AppVersionInfo } from '../shared/appVersion'
@@ -944,6 +950,46 @@ export function createApp(authenticate: Authenticate = currentUser) {
       .first<SuggestionRow>()
     if (!row) return c.json({ error: 'Could not save your suggestion.' }, 500)
     return c.json({ suggestion: toSuggestion(row) }, 201)
+  })
+
+  /** Web Push (VAPID). Public key is open so the browser can subscribe. */
+  app.get('/api/push/vapid-public-key', (c) => {
+    const key = c.env.VAPID_PUBLIC_KEY?.trim()
+    if (!key) return c.json({ error: 'Push is not configured.' }, 503)
+    return c.json({ publicKey: key })
+  })
+
+  app.post('/api/push/subscribe', async (c) => {
+    const base = await resolve(c, authenticate)
+    if ('error' in base) return base.error
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return bad(c, 'Send a push subscription.')
+    const raw = body as Record<string, unknown>
+    const endpoint = typeof raw.endpoint === 'string' ? raw.endpoint.trim() : ''
+    const keys = raw.keys as Record<string, unknown> | undefined
+    const p256dh = typeof keys?.p256dh === 'string' ? keys.p256dh.trim() : ''
+    const auth = typeof keys?.auth === 'string' ? keys.auth.trim() : ''
+    if (!endpoint || !p256dh || !auth)
+      return bad(c, 'A complete push subscription is required.')
+    if (!isAllowedPushEndpoint(endpoint))
+      return bad(c, 'That push endpoint is not allowed.')
+    const now = Date.now()
+    const id = crypto.randomUUID()
+    const userAgent = c.req.header('User-Agent')?.slice(0, 200) ?? ''
+    await base.db
+      .prepare(
+        `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, user_agent, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(endpoint) DO UPDATE SET
+           user_id = excluded.user_id,
+           p256dh = excluded.p256dh,
+           auth = excluded.auth,
+           user_agent = excluded.user_agent`,
+      )
+      .bind(id, base.member.id, endpoint, p256dh, auth, userAgent, now)
+      .run()
+    return c.json({ ok: true }, 201)
   })
 
   /** Diet features are for signed-in members whose membership is active. */
@@ -2542,6 +2588,69 @@ export function createApp(authenticate: Authenticate = currentUser) {
       .first()
     if (!deleted) return c.json({ error: 'Suggestion not found.' }, 404)
     return c.json({ ok: true })
+  })
+
+  /** Staff sends a Web Push notification to all subscribed members. */
+  app.post('/api/admin/push/broadcast', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    const vapidPublicKey = c.env.VAPID_PUBLIC_KEY?.trim()
+    const vapidPrivateKey = c.env.VAPID_PRIVATE_KEY?.trim()
+    const vapidSubject = c.env.VAPID_SUBJECT?.trim()
+    if (!vapidPublicKey || !vapidPrivateKey || !vapidSubject)
+      return c.json({ error: 'Push is not configured on the server.' }, 503)
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return bad(c, 'Send a title and message.')
+    const raw = body as Record<string, unknown>
+    const title = text(raw.title, 80)
+    if (!title) return bad(c, 'A title is required.')
+    const message = text(raw.body, 240)
+    const url = typeof raw.url === 'string' ? raw.url.trim().slice(0, 200) : '/profile'
+    const payload = JSON.stringify({ title, body: message, url })
+    const vapid: Vapid = {
+      publicKey: vapidPublicKey,
+      privateKey: vapidPrivateKey,
+      subject: vapidSubject,
+    }
+    const rows = await base.db
+      .prepare(
+        'SELECT id, user_id, endpoint, p256dh, auth FROM push_subscriptions',
+      )
+      .all<{
+        id: string
+        user_id: string
+        endpoint: string
+        p256dh: string
+        auth: string
+      }>()
+    let sent = 0
+    let failed = 0
+    let removed = 0
+    for (const row of rows.results) {
+      const sub: Subscription = {
+        endpoint: row.endpoint,
+        keys: { p256dh: row.p256dh, auth: row.auth },
+      }
+      try {
+        const res = await sendPush(sub, payload, vapid)
+        await res.body?.cancel()
+        if (res.status === 404 || res.status === 410) {
+          await base.db
+            .prepare('DELETE FROM push_subscriptions WHERE id = ?')
+            .bind(row.id)
+            .run()
+          removed += 1
+        } else if (res.ok || res.status === 201) {
+          sent += 1
+        } else {
+          failed += 1
+        }
+      } catch {
+        failed += 1
+      }
+    }
+    return c.json({ sent, failed, removed, total: rows.results.length })
   })
 
   app.notFound(async (c) => {

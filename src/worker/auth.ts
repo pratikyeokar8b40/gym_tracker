@@ -16,6 +16,9 @@ export type Env = {
   ESSL_WEBHOOK_SECRET?: string
   MIN_ANDROID_BUILD?: string
   APK_DOWNLOAD_URL?: string
+  VAPID_PUBLIC_KEY?: string
+  VAPID_PRIVATE_KEY?: string
+  VAPID_SUBJECT?: string
 }
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]'])

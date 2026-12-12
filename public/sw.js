@@ -1,5 +1,5 @@
 /* IRONHOUSE service worker: offline shell for the installed app. */
-const CACHE = 'ironhouse-shell-v2'
+const CACHE = 'ironhouse-shell-v3'
 
 self.addEventListener('install', () => {
   self.skipWaiting()
@@ -19,6 +19,43 @@ self.addEventListener('activate', (event) => {
         ),
       )
       .then(() => self.clients.claim()),
+  )
+})
+
+self.addEventListener('push', (event) => {
+  let msg = {}
+  try {
+    const text = event.data ? event.data.text() : ''
+    msg = text ? JSON.parse(text) : {}
+  } catch {
+    msg = { body: event.data ? event.data.text() : '' }
+  }
+  const title = (msg && msg.title) || 'IRONHOUSE'
+  const body = (msg && msg.body) || 'You have a new update.'
+  const url = (msg && msg.url) || '/profile'
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: '/icons/icon-192.png',
+      badge: '/icons/icon-192.png',
+      data: { url },
+    }),
+  )
+})
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  const url = (event.notification.data && event.notification.data.url) || '/'
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if ('focus' in client) {
+          client.navigate(url)
+          return client.focus()
+        }
+      }
+      if (self.clients.openWindow) return self.clients.openWindow(url)
+    }),
   )
 })
 

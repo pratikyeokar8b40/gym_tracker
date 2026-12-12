@@ -16,6 +16,7 @@ import { api, elapsed, send, useApp } from '../core'
 import { AdminDiet } from './AdminDiet'
 import { AdminFoodReview } from './AdminFoodReview'
 import { AdminSuggestions } from './AdminSuggestions'
+import { AdminPushBroadcast } from './AdminPushBroadcast'
 
 type Inside = {
   visitId: string
@@ -419,6 +420,7 @@ export function AdminPage() {
       </section>
 
       <AdminSuggestions />
+      <AdminPushBroadcast />
       <AdminDiet />
       <AdminFoodReview />
 
