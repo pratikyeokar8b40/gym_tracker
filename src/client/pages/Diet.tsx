@@ -238,16 +238,6 @@ export function DietPage() {
     carbs: '250',
     fat: '75',
   })
-  const [custom, setCustom] = useState({
-    name: '',
-    servingUnit: 'katori',
-    servingGrams: '150',
-    calories: '',
-    protein: '',
-    carbs: '',
-    fat: '',
-    fiber: '',
-  })
 
   const load = useCallback(async (dayString: string) => {
     const cachedDay = readCached<DietDay>(`diet:${dayString}`)
@@ -375,7 +365,6 @@ export function DietPage() {
             : `Found ${data.foods.length} matching item${data.foods.length === 1 ? '' : 's'} and updated the database.`,
         )
       } else {
-        setCustom((c) => ({ ...c, name: term }))
         setFinderTab('saved')
         setWebNote(`No online nutrition match found for "${term}". Add its quick macros below to save & share it immediately.`)
       }
@@ -939,57 +928,6 @@ export function DietPage() {
     })
   }
 
-  async function saveCustom(event: FormEvent) {
-    event.preventDefault()
-    if (busy) return
-    setBusy(true)
-    setError('')
-    setFlash('')
-    try {
-      const data = await send<{ customFood: CustomFood }>(
-        '/api/diet/custom-foods',
-        'POST',
-        {
-          name: custom.name,
-          servingUnit: custom.servingUnit,
-          servingGrams: Number(custom.servingGrams),
-          calories: Number(custom.calories || 0),
-          protein: Number(custom.protein || 0),
-          carbs: Number(custom.carbs || 0),
-          fat: Number(custom.fat || 0),
-          fiber: Number(custom.fiber || 0),
-        },
-      )
-      setCustom({
-        name: '',
-        servingUnit: 'katori',
-        servingGrams: '150',
-        calories: '',
-        protein: '',
-        carbs: '',
-        fat: '',
-        fiber: '',
-      })
-      await load(date)
-      pick({
-        kind: 'custom',
-        id: data.customFood.id,
-        name: data.customFood.name,
-        unit: data.customFood.servingUnit,
-        grams: data.customFood.servingGrams,
-        calories: data.customFood.calories,
-        protein: data.customFood.protein,
-        carbs: data.customFood.carbs,
-        fat: data.customFood.fat,
-        fiber: data.customFood.fiber,
-      })
-      setFlash('Custom dish saved. Add it to your meal below.')
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not save that dish.')
-    } finally {
-      setBusy(false)
-    }
-  }
 
   if (!session?.user)
     return (

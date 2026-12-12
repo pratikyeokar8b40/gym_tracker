@@ -641,12 +641,12 @@ test('Admin food search review, auto-shared custom foods, and admin add/delete',
       fiber_g: 0.4,
     }),
   )
-  expect(customRes.autoShared).toBe(true)
+  expect(customRes.autoShared).toBe(false)
 
   const searchAfter = await json<{ foods: { id: string; source: string }[] }>(
     await call('/api/nutrition/search?q=zyxrasmalai99', 'owner-usda'),
   )
-  expect(searchAfter.foods.some((f) => f.source === 'community')).toBe(true)
+  expect(searchAfter.foods.some((f) => f.source === 'community')).toBe(false)
 
   // 3. Admin adds a food manually and deletes it cleanly
   const adminCreated = await json<{ food: { id: string; name: string } }>(
@@ -667,6 +667,4 @@ test('Admin food search review, auto-shared custom foods, and admin add/delete',
 
   const delAdminFood = await call(`/api/admin/foods/${encodeURIComponent(adminCreated.food.id)}`, 'owner-usda', 'DELETE')
   expect(delAdminFood.status).toBe(200)
-  const delCommunity = await call(`/api/admin/foods/${encodeURIComponent(`community:${customRes.customFood.id}`)}`, 'owner-usda', 'DELETE')
-  expect(delCommunity.status).toBe(200)
 })

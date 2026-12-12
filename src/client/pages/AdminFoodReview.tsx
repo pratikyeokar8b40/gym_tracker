@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Download, Plus, RefreshCw, Sparkles, Trash2, X } from 'lucide-react'
+import { Download, Pencil, Plus, RefreshCw, Sparkles, Trash2, X } from 'lucide-react'
 import type {
   AdminFoodItem,
   AdminFoodReviewResponse,
@@ -44,6 +44,8 @@ export function AdminFoodReview() {
   const [fetchedPreview, setFetchedPreview] = useState<Food[]>([])
   const [showManual, setShowManual] = useState(false)
   const [deleteFoodTarget, setDeleteFoodTarget] = useState<AdminFoodItem | null>(null)
+  const [editingFood, setEditingFood] = useState<AdminFoodItem | null>(null)
+  const [editForm, setEditForm] = useState<ManualFoodForm>(() => emptyManualForm())
   const [manual, setManual] = useState<ManualFoodForm>(() => emptyManualForm())
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -172,6 +174,58 @@ export function AdminFoodReview() {
       setFlash(`Removed "${food.name}" from D1.`)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not remove that food.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function startEditFood(food: AdminFoodItem) {
+    setEditingFood(food)
+    setEditForm({
+      name: food.name,
+      localName: food.localName,
+      aliases: food.name.toLowerCase(),
+      category: food.category,
+      servingUnit: food.servingUnit,
+      servingGrams: String(food.servingGrams),
+      portionLabel: '',
+      calories: String(food.calories),
+      protein: String(food.protein),
+      carbs: String(food.carbs),
+      fat: String(food.fat),
+      fiber: String(food.fiber),
+    })
+    setError('')
+    setFlash('')
+  }
+
+  async function submitEditFood(event: FormEvent) {
+    if (!editingFood || busy) return
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    setFlash('')
+    try {
+      await send(`/api/admin/foods/${encodeURIComponent(editingFood.id)}`, 'PUT', {
+        name: editForm.name,
+        localName: editForm.localName,
+        aliases: editForm.aliases,
+        category: editForm.category,
+        servingUnit: editForm.servingUnit,
+        servingGrams: Number(editForm.servingGrams || 100),
+        portionLabel: editForm.portionLabel,
+        calories: Number(editForm.calories || 0),
+        protein: Number(editForm.protein || 0),
+        carbs: Number(editForm.carbs || 0),
+        fat: Number(editForm.fat || 0),
+        fiber: Number(editForm.fiber || 0),
+      })
+      const name = editForm.name
+      setEditingFood(null)
+      await load()
+      setFlash(`Updated "${name}".`)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not update that food.')
     } finally {
       setBusy(false)
     }
@@ -502,6 +556,16 @@ export function AdminFoodReview() {
                 <td className="actions">
                   <button
                     type="button"
+                    className="btn ghost small icon"
+                    disabled={busy}
+                    onClick={() => startEditFood(food)}
+                    title="Edit food"
+                    aria-label={`Edit ${food.name}`}
+                  >
+                    <Pencil size={14} strokeWidth={1.5} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
                     className="btn ghost small icon danger"
                     disabled={busy}
                     onClick={() => setDeleteFoodTarget(food)}
@@ -572,6 +636,154 @@ export function AdminFoodReview() {
                 Remove food
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {editingFood && (
+        <div
+          className="picker-scrim confirm-scrim"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Edit food"
+          onClick={() => {
+            if (!busy) setEditingFood(null)
+          }}
+        >
+          <div className="picker confirm-sheet" onClick={(e) => e.stopPropagation()}>
+            <header className="picker-head">
+              <div>
+                <span className="eyebrow">Database</span>
+                <h2>Edit food</h2>
+              </div>
+              <button
+                type="button"
+                className="btn ghost small"
+                disabled={busy}
+                onClick={() => setEditingFood(null)}
+              >
+                <X size={14} strokeWidth={1.5} aria-hidden="true" />
+                Close
+              </button>
+            </header>
+            <form className="form inline" onSubmit={(event) => void submitEditFood(event)}>
+              <label className="field">
+                <span>Food name</span>
+                <input
+                  className="input"
+                  required
+                  value={editForm.name}
+                  onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                />
+              </label>
+              <label className="field">
+                <span>Local / Hindi name</span>
+                <input
+                  className="input"
+                  value={editForm.localName}
+                  onChange={(e) => setEditForm({ ...editForm, localName: e.target.value })}
+                />
+              </label>
+              <label className="field">
+                <span>Search aliases</span>
+                <input
+                  className="input"
+                  value={editForm.aliases}
+                  onChange={(e) => setEditForm({ ...editForm, aliases: e.target.value })}
+                />
+              </label>
+              <label className="field">
+                <span>Category</span>
+                <input
+                  className="input"
+                  value={editForm.category}
+                  onChange={(e) => setEditForm({ ...editForm, category: e.target.value })}
+                />
+              </label>
+              <label className="field">
+                <span>Unit</span>
+                <select
+                  className="input"
+                  value={editForm.servingUnit}
+                  onChange={(e) => setEditForm({ ...editForm, servingUnit: e.target.value })}
+                >
+                  <option value="g">g (solid/dry)</option>
+                  <option value="ml">ml (liquid)</option>
+                  <option value="serving">serving (dish)</option>
+                  <option value="piece">piece</option>
+                  <option value="katori">katori</option>
+                  <option value="plate">plate</option>
+                  <option value="bowl">bowl</option>
+                  <option value="cup">cup</option>
+                </select>
+              </label>
+              <label className="field">
+                <span>Default portion (g/ml)</span>
+                <input
+                  className="input"
+                  inputMode="decimal"
+                  value={editForm.servingGrams}
+                  onChange={(e) => setEditForm({ ...editForm, servingGrams: e.target.value })}
+                />
+              </label>
+              <label className="field">
+                <span>kcal / 100g</span>
+                <input
+                  className="input"
+                  required
+                  inputMode="decimal"
+                  value={editForm.calories}
+                  onChange={(e) => setEditForm({ ...editForm, calories: e.target.value })}
+                />
+              </label>
+              <label className="field">
+                <span>Protein / 100g</span>
+                <input
+                  className="input"
+                  inputMode="decimal"
+                  value={editForm.protein}
+                  onChange={(e) => setEditForm({ ...editForm, protein: e.target.value })}
+                />
+              </label>
+              <label className="field">
+                <span>Carbs / 100g</span>
+                <input
+                  className="input"
+                  inputMode="decimal"
+                  value={editForm.carbs}
+                  onChange={(e) => setEditForm({ ...editForm, carbs: e.target.value })}
+                />
+              </label>
+              <label className="field">
+                <span>Fat / 100g</span>
+                <input
+                  className="input"
+                  inputMode="decimal"
+                  value={editForm.fat}
+                  onChange={(e) => setEditForm({ ...editForm, fat: e.target.value })}
+                />
+              </label>
+              <label className="field">
+                <span>Fiber / 100g</span>
+                <input
+                  className="input"
+                  inputMode="decimal"
+                  value={editForm.fiber}
+                  onChange={(e) => setEditForm({ ...editForm, fiber: e.target.value })}
+                />
+              </label>
+              <button className="btn" type="submit" disabled={busy}>
+                <Pencil size={15} strokeWidth={1.5} aria-hidden="true" />
+                Save changes
+              </button>
+              <button
+                type="button"
+                className="btn ghost small"
+                onClick={() => setEditingFood(null)}
+              >
+                Cancel
+              </button>
+            </form>
           </div>
         </div>
       )}

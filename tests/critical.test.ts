@@ -135,6 +135,7 @@ const PRIVATE: [string, string][] = [
   ['/api/admin/foods/fetch', 'POST'],
   ['/api/admin/foods', 'POST'],
   ['/api/admin/foods/some-id', 'DELETE'],
+  ['/api/admin/foods/some-id', 'PUT'],
   ['/api/admin/food-review/some-query', 'DELETE'],
 ]
 
