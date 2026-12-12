@@ -1,0 +1,74 @@
+name: Security Audit
+
+# Free checks only: dependency audit (npm), production build with
+# sourcemap: false, and the repo's own secret/ownership/injection audit
+# (scripts/security-audit.mjs). No paid scanners, no tokens required.
+# Live endpoint probes are opt-in (repo variable SECURITY_AUDIT_BASE_URL);
+# the static ownership/bind/source-map checks always run.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  security:
+    name: npm audit, production build, security-audit.mjs
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node (for npm audit)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      # High/critical dependency vulnerabilities fail the check.
+      # Note (2026-12-12): npm audit currently reports 5 highs in
+      # dev-only transitive deps (miniflare/wrangler/ws/tar via
+      # @cloudflare/vite-plugin); production deps are clean
+      # (`npm audit --omit=dev` → 0). Bump the Cloudflare tooling
+      # devDependencies to turn this step green.
+      - name: npm audit (high and above)
+        run: npm audit --audit-level=high
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck (browser + worker)
+        run: bun run typecheck
+
+      - name: Run test suite (Miniflare D1 integration + unit)
+        run: bun test
+
+      # Production bundles must ship with sourcemap: false
+      # (vite.config.ts / vite.vercel.config.ts) — the audit below
+      # fails if any .map file lands in dist/.
+      - name: Build production bundles
+        run: |
+          bun run build
+          bun run build:vercel
+
+      - name: Run security audit (secrets, ownership, injection, tamper-resistance)
+        run: node scripts/security-audit.mjs
+        env:
+          # Optional read-only live probes against the deployed Worker.
+          # Set the repo variable SECURITY_AUDIT_BASE_URL to enable;
+          # IDOR/tamper write probes additionally need --live-write and
+          # real test-account tokens, so they stay off in CI by design.
+          SECURITY_AUDIT_BASE_URL: ${{ vars.SECURITY_AUDIT_BASE_URL }}

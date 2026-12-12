@@ -80,10 +80,13 @@ import {
   toFood,
 } from './nutrition'
 import { workoutStreak } from './streak'
+import { verifyTurnstileRequest } from './turnstile'
+import { GYM } from '../shared/config'
 import { APP_RELEASE, type AppVersionInfo } from '../shared/appVersion'
 import type {
   DietGoal,
   Food,
+  LeaderRow,
   SetType,
   Suggestion,
   SuggestionCategory,
@@ -242,6 +245,71 @@ async function checkRateLimit(
 const CSP_POLICY =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://web-app.pratikyeokar8b40.workers.dev; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
 
+type SummaryBody = {
+  occupancy: number
+  members: number
+  sessionsWeek: number
+  leaderboard: LeaderRow[]
+}
+
+/**
+ * Every open tab and the phone app read the public floor summary, so the same
+ * four D1 queries used to run once per concurrent request. This short
+ * isolate-level memo (10s) collapses that fan-out into a single round trip.
+ * Any non-GET `/api/*` request drops the entry, so a check-in or a punch shows
+ * up on the very next read. The WeakMap keys the memo to the D1 binding, which
+ * is the same object for every request in an isolate (the same pattern
+ * `ensureSchema` uses) and keeps unrelated databases — tests, previews — from
+ * ever sharing an entry.
+ */
+const summaryMemo = new WeakMap<D1Database, { at: number; body: SummaryBody }>()
+const SUMMARY_TTL_MS = 10_000
+
+function summaryCached(db: D1Database): SummaryBody | null {
+  const hit = summaryMemo.get(db)
+  if (!hit) return null
+  if (Date.now() - hit.at >= SUMMARY_TTL_MS) {
+    summaryMemo.delete(db)
+    return null
+  }
+  return hit.body
+}
+
+function rememberSummary(db: D1Database, body: SummaryBody): void {
+  try {
+    summaryMemo.set(db, { at: Date.now(), body })
+  } catch {
+    // A memo is best-effort; it must never fail the response.
+  }
+}
+
+/** Constant-time compare, so the shared device secret leaks no timing signal. */
+function secretMatches(provided: string, expected: string): boolean {
+  if (!provided || provided.length !== expected.length) return false
+  let diff = 0
+  for (let i = 0; i < expected.length; i += 1)
+    diff |= provided.charCodeAt(i) ^ expected.charCodeAt(i)
+  return diff === 0
+}
+
+/**
+ * Turnstile gate for the anonymous entry points. With `TURNSTILE_SECRET_KEY`
+ * unset — local dev, previews — the helper skips gracefully and this returns
+ * null; with the secret set a missing or invalid token is refused with 403.
+ * Returns the error Response, or null to continue with the request.
+ */
+async function turnstileGate(c: Ctx): Promise<Response | null> {
+  const result = await verifyTurnstileRequest(
+    c.req.raw,
+    c.env.TURNSTILE_SECRET_KEY,
+  )
+  if (result.ok) return null
+  return c.json(
+    { error: 'Human verification failed. Please refresh and try again.' },
+    403,
+  )
+}
+
 export function createApp(authenticate: Authenticate = currentUser) {
   const app = new Hono<AppContext>()
   app.use('*', async (c, next) => {
@@ -265,6 +333,13 @@ export function createApp(authenticate: Authenticate = currentUser) {
   app.use('/api/*', async (c, next) => {
     c.header('Cache-Control', 'private, no-store')
     await next()
+  })
+  /** Any write must be visible on the very next public floor read. */
+  app.use('/api/*', async (c, next) => {
+    await next()
+    const db = c.env.DB
+    if (db && !['GET', 'HEAD', 'OPTIONS'].includes(c.req.method))
+      summaryMemo.delete(db)
   })
   /**
    * Only exact production and Capacitor origins may receive CORS headers, and
@@ -307,6 +382,9 @@ export function createApp(authenticate: Authenticate = currentUser) {
   }
   app.use('/api/*', async (c, next) => {
     if (['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) return next()
+    // The eSSL device is secret-authenticated and can punch well past the
+    // per-IP write budget at peak; its ingestion is not IP rate limited.
+    if (c.req.path === '/api/essl/punch') return next()
     if (!c.env.DB) return next()
     const user = c.get('verifiedUser')
     const ip = c.req.header('CF-Connecting-IP') ?? c.req.header('X-Forwarded-For') ?? 'unknown'
@@ -359,6 +437,8 @@ export function createApp(authenticate: Authenticate = currentUser) {
   )
 
   app.get('/api/session', async (c) => {
+    const gate = await turnstileGate(c)
+    if (gate) return gate
     const user = await authenticate(c.req.raw, c.env)
     const mode = sessionMode(c.req.raw, c.env)
     const database = Boolean(c.env.DB)
@@ -385,12 +465,19 @@ export function createApp(authenticate: Authenticate = currentUser) {
 
   /** Public floor status. No member identity beyond a nickname leaves this route. */
   app.get('/api/public/summary', async (c) => {
+    const gate = await turnstileGate(c)
+    if (gate) return gate
     const db = c.env.DB
     if (!db)
       return c.json(
         { error: 'This app is still being set up. Please try again later.' },
         503,
       )
+    c.header('Cache-Control', 'public, max-age=10, stale-while-revalidate=60')
+    // A write anywhere in the last 10s already dropped the memo, so this read
+    // is either fresh or at most one write behind.
+    const memo = summaryCached(db)
+    if (memo) return c.json(memo)
     await ensureSchema(db)
     const [inside, board, week, total] = await Promise.all([
       occupancy(db),
@@ -398,12 +485,164 @@ export function createApp(authenticate: Authenticate = currentUser) {
       sessionsThisWeek(db),
       db.prepare('SELECT COUNT(*) AS n FROM members WHERE active = 1').first<{ n: number }>(),
     ])
-    c.header('Cache-Control', 'public, max-age=15, stale-while-revalidate=60')
-    return c.json({
+    const body: SummaryBody = {
       occupancy: inside,
       members: total?.n ?? 0,
       sessionsWeek: week,
       leaderboard: board,
+    }
+    rememberSummary(db, body)
+    return c.json(body)
+  })
+
+  /**
+   * Live floor count derived from the biometric punch stream. Aggregate only:
+   * no member id, name, badge number or any other PII leaves this route.
+   */
+  app.get('/api/floor/live-count', async (c) => {
+    const db = c.env.DB
+    if (!db)
+      return c.json(
+        { error: 'This app is still being set up. Please try again later.' },
+        503,
+      )
+    await ensureSchema(db)
+    const row = await db
+      .prepare(
+        'SELECT COUNT(*) AS n, MAX(updated_at) AS last FROM gym_presence WHERE is_inside = 1',
+      )
+      .first<{ n: number; last: number | null }>()
+    const live = row?.n ?? 0
+    const capacity = GYM.capacity
+    const fill = capacity > 0 ? live / capacity : 0
+    const status = fill >= 0.85 ? 'peak' : fill >= 0.45 ? 'moderate' : 'calm'
+    c.header('Cache-Control', 'public, max-age=5, stale-while-revalidate=15')
+    return c.json({
+      live_count: live,
+      capacity,
+      status,
+      last_updated: row?.last ?? Date.now(),
+    })
+  })
+
+  /**
+   * Mandatory IN/OUT punch ingestion from the eSSL biometric device. The device
+   * authenticates with the shared `ESSL_WEBHOOK_SECRET`. `device_log_id` makes
+   * a retried webhook idempotent, and a repeat tap inside 20s for the same
+   * badge is ignored so a turnstile double-read cannot flip the count.
+   */
+  app.post('/api/essl/punch', async (c) => {
+    const db = c.env.DB
+    if (!db)
+      return c.json(
+        { error: 'This app is still being set up. Please try again later.' },
+        503,
+      )
+    const secret = c.env.ESSL_WEBHOOK_SECRET?.trim()
+    if (!secret)
+      return c.json({ error: 'eSSL punch ingestion is not configured.' }, 503)
+    const header = c.req.header('Authorization')
+    const provided =
+      c.req.header('x-essl-secret')?.trim() ??
+      (header?.startsWith('Bearer ') ? header.slice(7).trim() : '')
+    if (!secretMatches(provided, secret))
+      return c.json({ error: 'Unauthorized.' }, 401)
+
+    const payload: unknown = await c.req.json().catch(() => null)
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload))
+      return bad(c, 'Send a punch payload.')
+    const raw = payload as Record<string, unknown>
+    const deviceLogId = text(raw.device_log_id, 120)
+    const biometricUserId = text(raw.biometric_user_id, 120)
+    if (!deviceLogId || !biometricUserId)
+      return bad(c, 'device_log_id and biometric_user_id are required.')
+    const deviceId = text(raw.device_id, 120)
+    const directionInput = text(raw.direction, 8).toLowerCase()
+    if (directionInput && directionInput !== 'in' && directionInput !== 'out')
+      return bad(c, "direction must be 'in' or 'out'.")
+    const punchedAtInput = raw.punched_at
+    const punchedAt =
+      typeof punchedAtInput === 'number' &&
+      Number.isFinite(punchedAtInput) &&
+      punchedAtInput > 0
+        ? Math.round(punchedAtInput)
+        : Date.now()
+
+    await ensureSchema(db)
+
+    const inserted = await db
+      .prepare(
+        `INSERT OR IGNORE INTO essl_punches
+           (id, device_log_id, device_id, biometric_user_id, direction, punched_at, source, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'essl', ?)`,
+      )
+      .bind(
+        crypto.randomUUID(),
+        deviceLogId,
+        deviceId,
+        biometricUserId,
+        directionInput,
+        punchedAt,
+        Date.now(),
+      )
+      .run()
+    if (!inserted.meta.changes)
+      return c.json({
+        ok: true,
+        duplicate: true,
+        ignored: true,
+        reason: 'device_log_id already ingested.',
+      })
+
+    const presence = await db
+      .prepare(
+        'SELECT is_inside, last_punch_at, last_direction FROM gym_presence WHERE biometric_user_id = ?',
+      )
+      .bind(biometricUserId)
+      .first<{
+        is_inside: number
+        last_punch_at: number
+        last_direction: string
+      }>()
+
+    // Duplicate-tap guard: a second read inside 20s is one tap.
+    if (presence && punchedAt - presence.last_punch_at < 20_000)
+      return c.json({
+        ok: true,
+        duplicate: true,
+        ignored: true,
+        reason: 'Repeat tap within 20s ignored.',
+        direction: presence.last_direction,
+        inside: presence.is_inside === 1,
+      })
+
+    // Explicit IN/OUT wins; otherwise the badge toggles from its last state.
+    const direction =
+      directionInput || (presence?.is_inside === 1 ? 'out' : 'in')
+    const isInside = direction === 'in' ? 1 : 0
+    await db
+      .prepare(
+        `INSERT INTO gym_presence
+           (biometric_user_id, is_inside, last_punch_at, last_direction, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(biometric_user_id) DO UPDATE SET
+           is_inside = excluded.is_inside,
+           last_punch_at = excluded.last_punch_at,
+           last_direction = excluded.last_direction,
+           updated_at = excluded.updated_at`,
+      )
+      .bind(biometricUserId, isInside, punchedAt, direction, Date.now())
+      .run()
+
+    const count = await db
+      .prepare('SELECT COUNT(*) AS n FROM gym_presence WHERE is_inside = 1')
+      .first<{ n: number }>()
+    return c.json({
+      ok: true,
+      duplicate: false,
+      direction,
+      inside: isInside === 1,
+      live_count: count?.n ?? 0,
     })
   })
 

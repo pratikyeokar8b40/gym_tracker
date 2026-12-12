@@ -16,3 +16,5 @@ android/app/release.keystore
 .freebuff/
 .mcp.json
 preview-card.png
+lighthouse-report.html
+lighthouse-report.json

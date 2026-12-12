@@ -8,6 +8,7 @@
     "build": "bun x vite build && bun scripts/postbuild.mjs",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.worker.json",
     "test": "bun test",
+    "security:audit": "node scripts/security-audit.mjs",
     "check:api-origin": "bun scripts/check-api-origin.mjs",
     "cap:sync": "bun scripts/check-api-origin.mjs && bun run build && bun x cap sync android",
     "cap:open": "bun x cap open android",

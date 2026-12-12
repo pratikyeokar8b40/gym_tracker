@@ -40,6 +40,7 @@ const schema = [
   )`,
   `CREATE UNIQUE INDEX IF NOT EXISTS members_nickname ON members(nickname COLLATE NOCASE)`,
   `CREATE INDEX IF NOT EXISTS members_email ON members(email)`,
+  `CREATE INDEX IF NOT EXISTS members_active ON members(active)`,
   `CREATE TABLE IF NOT EXISTS visits (
     id TEXT PRIMARY KEY,
     member_id TEXT NOT NULL,
@@ -48,6 +49,8 @@ const schema = [
   )`,
   `CREATE INDEX IF NOT EXISTS visits_member ON visits(member_id, checked_in_at DESC)`,
   `CREATE INDEX IF NOT EXISTS visits_open ON visits(member_id, checked_out_at)`,
+  `CREATE INDEX IF NOT EXISTS visits_recent ON visits(checked_in_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS visits_open_recent ON visits(checked_out_at, checked_in_at DESC)`,
   `CREATE TABLE IF NOT EXISTS progress (
     id TEXT PRIMARY KEY,
     member_id TEXT NOT NULL,
@@ -73,6 +76,29 @@ const schema = [
   )`,
   `CREATE INDEX IF NOT EXISTS suggestions_member ON suggestions(member_id, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS suggestions_status ON suggestions(status, created_at DESC)`,
+  // Mandatory IN/OUT biometric punches. `device_log_id` is the device's own
+  // log id and is unique, so a retried webhook never double-counts.
+  `CREATE TABLE IF NOT EXISTS essl_punches (
+    id TEXT PRIMARY KEY,
+    device_log_id TEXT NOT NULL,
+    device_id TEXT NOT NULL DEFAULT '',
+    biometric_user_id TEXT NOT NULL,
+    direction TEXT NOT NULL DEFAULT '',
+    punched_at INTEGER NOT NULL,
+    source TEXT NOT NULL DEFAULT 'essl',
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS essl_punches_device_log ON essl_punches(device_log_id)`,
+  `CREATE INDEX IF NOT EXISTS essl_punches_user_time ON essl_punches(biometric_user_id, punched_at DESC)`,
+  // One row per badge: the live floor state derived from the punch stream.
+  `CREATE TABLE IF NOT EXISTS gym_presence (
+    biometric_user_id TEXT PRIMARY KEY,
+    is_inside INTEGER NOT NULL DEFAULT 0,
+    last_punch_at INTEGER NOT NULL,
+    last_direction TEXT NOT NULL DEFAULT '',
+    updated_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS gym_presence_inside ON gym_presence(is_inside)`,
   ...dietSchema,
   ...workoutSchema,
 ]
@@ -168,7 +194,7 @@ export function ensureSchema(db: D1Database): Promise<void> {
   if (!pending) {
     pending = (async () => {
       const done = await db
-        .prepare("SELECT value FROM app_meta WHERE key = 'schema_v9' LIMIT 1")
+        .prepare("SELECT value FROM app_meta WHERE key = 'schema_v10' LIMIT 1")
         .first<{ value: string }>()
         .catch(() => null)
       if (done?.value !== '1') {
@@ -176,7 +202,7 @@ export function ensureSchema(db: D1Database): Promise<void> {
         for (const sql of upgrades)
           await db.prepare(sql).run().catch(() => undefined)
         await db
-          .prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('schema_v9', '1')")
+          .prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('schema_v10', '1')")
           .run()
           .catch(() => undefined)
       }
