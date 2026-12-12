@@ -1184,37 +1184,8 @@ export async function promoteCustomFoodToCatalog(
   db: D1Database,
   food: CustomFood,
 ): Promise<boolean> {
-  if (food.calories <= 0 && food.protein + food.carbs + food.fat <= 0) return false
-  const existing = await db
-    .prepare('SELECT id FROM foods WHERE LOWER(name) = LOWER(?) AND calories > 0 LIMIT 1')
-    .bind(food.name.trim())
-    .first<{ id: string }>()
-    .catch(() => null)
-  if (existing) {
-    await resolveMissingFoodQueries(db, food.name, '', 'resolved', 1)
-    return false
-  }
-  const shared: Food = {
-    id: `community:${food.id}`,
-    name: food.name.trim(),
-    localName: '',
-    brand: '',
-    aliases: normalizeText(food.name),
-    category: 'community',
-    servingUnit: food.servingUnit,
-    servingGrams: food.servingGrams,
-    calories: food.calories,
-    protein: food.protein,
-    carbs: food.carbs,
-    fat: food.fat,
-    fiber: food.fiber,
-    source: 'community',
-  }
-  const inserted = await upsertFoodsToD1(db, [shared])
-  if (inserted > 0) {
-    await resolveMissingFoodQueries(db, shared.name, shared.aliases ?? '', 'resolved', 1)
-  }
-  return inserted > 0
+  // Manual dish creation is admin-only now; member custom foods stay private.
+  return false
 }
 
 export async function adminAddFood(

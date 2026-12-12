@@ -2369,94 +2369,9 @@ export function DietPage() {
                     )}
 
                     {webNote && finderTab === 'saved' && <p className="fs-web-note">{webNote}</p>}
-                    <form className="form custom-form" onSubmit={saveCustom}>
-                      <label className="field wide">
-                        <span>Create custom food (per 100 g)</span>
-                        <input
-                          className="input"
-                          maxLength={80}
-                          placeholder="Mum's rajma, homemade shake…"
-                          value={custom.name}
-                          onChange={(event) => setCustom({ ...custom, name: event.target.value })}
-                        />
-                      </label>
-                      <label className="field">
-                        <span>Serving unit</span>
-                        <select
-                          className="input"
-                          value={custom.servingUnit}
-                          onChange={(event) =>
-                            setCustom({ ...custom, servingUnit: event.target.value })
-                          }
-                        >
-                          <option value="katori">katori</option>
-                          <option value="piece">piece</option>
-                          <option value="serving">serving</option>
-                          <option value="g">g</option>
-                          <option value="ml">ml</option>
-                        </select>
-                      </label>
-                      <label className="field">
-                        <span>Serving grams</span>
-                        <input
-                          className="input"
-                          inputMode="decimal"
-                          value={custom.servingGrams}
-                          onChange={(event) =>
-                            setCustom({ ...custom, servingGrams: event.target.value })
-                          }
-                        />
-                      </label>
-                      <label className="field">
-                        <span>Calories / 100 g</span>
-                        <input
-                          className="input"
-                          inputMode="decimal"
-                          value={custom.calories}
-                          onChange={(event) => setCustom({ ...custom, calories: event.target.value })}
-                        />
-                      </label>
-                      <label className="field">
-                        <span>Protein / 100 g</span>
-                        <input
-                          className="input"
-                          inputMode="decimal"
-                          value={custom.protein}
-                          onChange={(event) => setCustom({ ...custom, protein: event.target.value })}
-                        />
-                      </label>
-                      <label className="field">
-                        <span>Carbs / 100 g</span>
-                        <input
-                          className="input"
-                          inputMode="decimal"
-                          value={custom.carbs}
-                          onChange={(event) => setCustom({ ...custom, carbs: event.target.value })}
-                        />
-                      </label>
-                      <label className="field">
-                        <span>Fat / 100 g</span>
-                        <input
-                          className="input"
-                          inputMode="decimal"
-                          value={custom.fat}
-                          onChange={(event) => setCustom({ ...custom, fat: event.target.value })}
-                        />
-                      </label>
-                      <label className="field">
-                        <span>Fiber / 100 g</span>
-                        <input
-                          className="input"
-                          inputMode="decimal"
-                          value={custom.fiber}
-                          onChange={(event) => setCustom({ ...custom, fiber: event.target.value })}
-                        />
-                      </label>
-                      <button className="btn" disabled={busy}>
-                        <Check size={16} strokeWidth={1.5} aria-hidden="true" />
-                        Save dish
-                      </button>
-                    </form>
+                    <p className="muted small">
+                      Dish creation is managed by gym staff. Search the verified catalog above.
+                    </p>
                   </div>
                 )}
 

@@ -2472,6 +2472,61 @@ export function createApp(authenticate: Authenticate = currentUser) {
     return c.json({ food }, 201)
   })
 
+  app.put('/api/admin/foods/:id', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    await ensureFoods(base.db)
+    const id = decodeURIComponent(c.req.param('id')).slice(0, 120)
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return bad(c, 'Send the food details.')
+    const raw = body as Record<string, unknown>
+    const name = text(raw.name, 90)
+    if (name.length < 2) return bad(c, 'Food name must be at least 2 characters.')
+    const servingUnit = text(raw.servingUnit ?? 'g', 16).toLowerCase() || 'g'
+    if (!['g', 'ml', 'serving', 'piece', 'katori', 'plate', 'bowl', 'cup'].includes(servingUnit))
+      return bad(c, 'Choose g, ml, serving, piece, katori, plate, bowl, or cup.')
+    const servingGrams = numberOf(raw.servingGrams ?? 100, 1, 2000)
+    const calories = numberOf(raw.calories, 0, 900)
+    const protein = numberOf(raw.protein ?? 0, 0, 100)
+    const carbs = numberOf(raw.carbs ?? 0, 0, 100)
+    const fat = numberOf(raw.fat ?? 0, 0, 100)
+    const fiber = numberOf(raw.fiber ?? 0, 0, 100)
+    if (
+      servingGrams === null ||
+      calories === null ||
+      protein === null ||
+      carbs === null ||
+      fat === null ||
+      fiber === null
+    )
+      return bad(c, 'Macros must be per 100 g/ml.')
+    const updated = await base.db
+      .prepare(
+        `UPDATE foods SET name = ?, local_name = ?, brand = ?, aliases = ?, category = ?,
+          serving_unit = ?, serving_grams = ?, calories = ?, protein_g = ?, carbs_g = ?,
+          fat_g = ?, fiber_g = ? WHERE id = ? RETURNING id`,
+      )
+      .bind(
+        name,
+        text(raw.localName, 80),
+        text(raw.brand, 60),
+        text(raw.aliases, 200) || name.toLowerCase(),
+        text(raw.category, 50) || 'Indian Staples',
+        servingUnit,
+        servingGrams,
+        calories,
+        protein,
+        carbs,
+        fat,
+        fiber,
+        id,
+      )
+      .first<{ id: string }>()
+    if (!updated) return c.json({ error: 'Food not found.' }, 404)
+    return c.json({ ok: true })
+  })
+
   app.delete('/api/admin/foods/:id', async (c) => {
     const base = await adminOnly(c)
     if ('error' in base) return base.error
