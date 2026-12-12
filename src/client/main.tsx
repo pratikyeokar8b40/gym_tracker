@@ -25,7 +25,7 @@ import {
   Shield,
   Timer,
   Trophy,
-  UserRound,
+  ClipboardList,
   CircleUser,
   X,
 } from 'lucide-react'
@@ -152,7 +152,7 @@ const NAV = [
   { href: '/library', label: 'Exercise Library', short: 'Movements', icon: Dumbbell },
   { href: '/leaderboard', label: 'Ranking', short: 'Ranking', icon: Trophy },
   { href: '/diet', label: 'My Diet', short: 'Diet', icon: Apple },
-  { href: '/me', label: 'Workout Plan', short: 'Plan', icon: UserRound },
+  { href: '/me', label: 'Workout Plan', short: 'Plan', icon: ClipboardList },
   { href: '/profile', label: 'Me', short: 'Me', icon: CircleUser },
 ]
 

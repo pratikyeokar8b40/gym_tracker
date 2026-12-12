@@ -113,22 +113,63 @@ const upgrades = [
   )`,
 ]
 
+/**
+ * Columns the running app reads and writes. A database that already has the
+ * version marker can still miss one after a new feature shipped, and a save
+ * then fails with a plain 500. So the columns are checked by name on every cold
+ * start (one light pragma query) and added when they are missing.
+ */
+const requiredColumns: [table: string, column: string, type: string][] = [
+  ['members', 'gender', "TEXT NOT NULL DEFAULT ''"],
+  ['members', 'age', 'INTEGER'],
+  ['members', 'goal', "TEXT NOT NULL DEFAULT 'maintain'"],
+  ['members', 'profile_skipped', 'INTEGER NOT NULL DEFAULT 0'],
+  ['members', 'weight_kg', 'REAL'],
+  ['members', 'height_cm', 'REAL'],
+  ['progress', 'weight_kg', 'REAL'],
+  ['progress', 'reps', 'INTEGER'],
+  ['progress', 'exercise_id', 'TEXT'],
+]
+
+async function ensureColumns(db: D1Database): Promise<void> {
+  for (const table of [...new Set(requiredColumns.map((item) => item[0]))]) {
+    const info = await db
+      .prepare(`SELECT name FROM pragma_table_info('${table}')`)
+      .all<{ name: string }>()
+      .catch(() => null)
+    // A failed read means the table is not there yet; the schema batch adds it.
+    if (!info) continue
+    const have = new Set(info.results.map((row) => row.name))
+    for (const [name, column, type] of requiredColumns) {
+      if (name !== table || have.has(column)) continue
+      await db
+        .prepare(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
+        .run()
+        .catch(() => undefined)
+    }
+  }
+}
+
 export function ensureSchema(db: D1Database): Promise<void> {
   let pending = ready.get(db)
   if (!pending) {
     pending = (async () => {
       const done = await db
-        .prepare("SELECT value FROM app_meta WHERE key = 'schema_v7' LIMIT 1")
+        .prepare("SELECT value FROM app_meta WHERE key = 'schema_v8' LIMIT 1")
         .first<{ value: string }>()
         .catch(() => null)
-      if (done?.value === '1') return
-      await db.batch(schema.map((sql) => db.prepare(sql)))
-      for (const sql of upgrades)
-        await db.prepare(sql).run().catch(() => undefined)
-      await db
-        .prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('schema_v7', '1')")
-        .run()
-        .catch(() => undefined)
+      if (done?.value !== '1') {
+        await db.batch(schema.map((sql) => db.prepare(sql)))
+        for (const sql of upgrades)
+          await db.prepare(sql).run().catch(() => undefined)
+        await db
+          .prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('schema_v8', '1')")
+          .run()
+          .catch(() => undefined)
+      }
+      // This runs even when the marker is present: a row written by an older
+      // release must not block the columns a newer release needs.
+      await ensureColumns(db)
     })().catch((error) => {
       ready.delete(db)
       throw error

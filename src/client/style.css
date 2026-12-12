@@ -4112,7 +4112,8 @@ textarea.input {
 
 .jf-top-tabs {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr auto;
+  /* Four equal tabs: every one carries a word, so the row stays readable on a phone. */
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   align-items: center;
   gap: 6px;
   margin-bottom: 14px;
@@ -4123,14 +4124,16 @@ textarea.input {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  padding: 10px 8px;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 4px;
   border: 0;
   border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--muted);
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
 }
 

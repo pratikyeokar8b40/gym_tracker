@@ -1787,9 +1787,9 @@ export function WorkoutLog() {
           aria-selected={tab === 'progress'}
           className={tab === 'progress' ? 'on' : undefined}
           onClick={() => setTab('progress')}
-          aria-label="Progress charts"
         >
-          <BarChart3 size={16} strokeWidth={1.7} aria-hidden="true" />
+          <BarChart3 size={15} strokeWidth={1.7} aria-hidden="true" />
+          Progress
         </button>
       </div>
 
