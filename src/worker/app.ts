@@ -463,10 +463,13 @@ export function createApp(authenticate: Authenticate = currentUser) {
     })
   })
 
-  /** Public floor status. No member identity beyond a nickname leaves this route. */
+  /**
+   * Public floor status. Deliberately NOT Turnstile-gated: it is a public,
+   * cacheable read that the landing page renders before any sign-in, so a
+   * browser or a curl check must reach it without a token. Turnstile guards the
+   * anonymous entry point (`/api/session`) instead.
+   */
   app.get('/api/public/summary', async (c) => {
-    const gate = await turnstileGate(c)
-    if (gate) return gate
     const db = c.env.DB
     if (!db)
       return c.json(
