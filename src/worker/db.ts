@@ -60,6 +60,19 @@ const schema = [
     exercise_id TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS progress_member ON progress(member_id, logged_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS suggestions (
+    id TEXT PRIMARY KEY,
+    member_id TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'app',
+    message TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open',
+    reply TEXT NOT NULL DEFAULT '',
+    replied_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS suggestions_member ON suggestions(member_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS suggestions_status ON suggestions(status, created_at DESC)`,
   ...dietSchema,
   ...workoutSchema,
 ]
@@ -155,7 +168,7 @@ export function ensureSchema(db: D1Database): Promise<void> {
   if (!pending) {
     pending = (async () => {
       const done = await db
-        .prepare("SELECT value FROM app_meta WHERE key = 'schema_v8' LIMIT 1")
+        .prepare("SELECT value FROM app_meta WHERE key = 'schema_v9' LIMIT 1")
         .first<{ value: string }>()
         .catch(() => null)
       if (done?.value !== '1') {
@@ -163,7 +176,7 @@ export function ensureSchema(db: D1Database): Promise<void> {
         for (const sql of upgrades)
           await db.prepare(sql).run().catch(() => undefined)
         await db
-          .prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('schema_v8', '1')")
+          .prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('schema_v9', '1')")
           .run()
           .catch(() => undefined)
       }

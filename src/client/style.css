@@ -4895,3 +4895,69 @@ body {
     transform: scaleX(0);
   }
 }
+
+/* ---------- Suggestions ---------- */
+
+.suggestion-head {
+  margin: 18px 0 8px;
+  font-size: 13px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.suggestion-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.suggestion-item {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: #0e120f;
+}
+
+.suggestion-item > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.suggestion-item > div:first-child strong {
+  font-size: 14px;
+}
+
+.suggestion-item p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.suggestion-reply {
+  margin-top: 4px;
+  padding-left: 10px;
+  border-left: 2px solid var(--accent);
+}
+
+.suggestion-reply span {
+  display: block;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.date-nav .btn.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}

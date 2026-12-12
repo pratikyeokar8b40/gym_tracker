@@ -438,6 +438,36 @@ export type AdminFoodItem = {
   portions: FoodPortion[]
 }
 
+/* ---------- Suggestions ---------- */
+
+export type SuggestionCategory = 'app' | 'feature' | 'gym' | 'other'
+export type SuggestionStatus = 'open' | 'replied' | 'resolved'
+
+/** A note a member sends to the staff: a flaw or a feature they want. */
+export type Suggestion = {
+  id: string
+  category: SuggestionCategory
+  message: string
+  status: SuggestionStatus
+  reply: string
+  repliedAt: number | null
+  createdAt: number
+  updatedAt: number
+}
+
+/** The staff view of a suggestion, with the member who raised it. */
+export type AdminSuggestion = Suggestion & {
+  member: {
+    id: string
+    name: string
+    nickname: string
+    phone: string
+    email: string
+    role: Role
+    plan: string
+  }
+}
+
 export type AdminFoodReviewResponse = {
   stats: {
     totalFoods: number

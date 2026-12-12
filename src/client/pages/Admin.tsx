@@ -15,6 +15,7 @@ import type { AdminMember, Role } from '../../shared/types'
 import { api, elapsed, send, useApp } from '../core'
 import { AdminDiet } from './AdminDiet'
 import { AdminFoodReview } from './AdminFoodReview'
+import { AdminSuggestions } from './AdminSuggestions'
 
 type Inside = {
   visitId: string
@@ -417,6 +418,7 @@ export function AdminPage() {
         </div>
       </section>
 
+      <AdminSuggestions />
       <AdminDiet />
       <AdminFoodReview />
 

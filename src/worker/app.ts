@@ -81,7 +81,14 @@ import {
 } from './nutrition'
 import { workoutStreak } from './streak'
 import { APP_RELEASE, type AppVersionInfo } from '../shared/appVersion'
-import type { DietGoal, Food, SetType } from '../shared/types'
+import type {
+  DietGoal,
+  Food,
+  SetType,
+  Suggestion,
+  SuggestionCategory,
+  SuggestionStatus,
+} from '../shared/types'
 
 type AppVariables = { verifiedUser?: FreebuffUser }
 type AppContext = { Bindings: Env; Variables: AppVariables }
@@ -92,6 +99,39 @@ type Resolved = { error: Response } | { user: FreebuffUser; db: D1Database; memb
 
 function bad(c: Ctx, message: string) {
   return c.json({ error: message }, 400)
+}
+
+type SuggestionRow = {
+  id: string
+  category: string
+  message: string
+  status: string
+  reply: string
+  replied_at: number | null
+  created_at: number
+  updated_at: number
+}
+
+const SUGGESTION_CATEGORIES: SuggestionCategory[] = ['app', 'feature', 'gym', 'other']
+const SUGGESTION_STATUSES: SuggestionStatus[] = ['open', 'replied', 'resolved']
+
+const isSuggestionCategory = (value: unknown): value is SuggestionCategory =>
+  typeof value === 'string' && (SUGGESTION_CATEGORIES as string[]).includes(value)
+
+const isSuggestionStatus = (value: unknown): value is SuggestionStatus =>
+  typeof value === 'string' && (SUGGESTION_STATUSES as string[]).includes(value)
+
+function toSuggestion(row: SuggestionRow): Suggestion {
+  return {
+    id: row.id,
+    category: isSuggestionCategory(row.category) ? row.category : 'other',
+    message: row.message,
+    status: isSuggestionStatus(row.status) ? row.status : 'open',
+    reply: row.reply,
+    repliedAt: row.replied_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }
 }
 
 async function resolve(c: Ctx, authenticate: Authenticate): Promise<Resolved> {
@@ -615,6 +655,53 @@ export function createApp(authenticate: Authenticate = currentUser) {
     return deleted
       ? c.json({ ok: true })
       : c.json({ error: 'That progress entry was not found.' }, 404)
+  })
+
+  /**
+   * The suggestion box. A member tells the staff about a flaw or a feature they
+   * want; the staff answers on the same note.
+   */
+  app.get('/api/me/suggestions', async (c) => {
+    const base = await resolve(c, authenticate)
+    if ('error' in base) return base.error
+    const rows = await base.db
+      .prepare(
+        `SELECT id, category, message, status, reply, replied_at, created_at, updated_at
+         FROM suggestions WHERE member_id = ? ORDER BY created_at DESC LIMIT 50`,
+      )
+      .bind(base.member.id)
+      .all<SuggestionRow>()
+    return c.json({ suggestions: rows.results.map(toSuggestion) })
+  })
+
+  app.post('/api/me/suggestions', async (c) => {
+    const base = await resolve(c, authenticate)
+    if ('error' in base) return base.error
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return bad(c, 'Write your suggestion first.')
+    const raw = body as Record<string, unknown>
+    const message = text(raw.message, 1000)
+    if (message.length < 5) return bad(c, 'Write at least 5 characters.')
+    const category = isSuggestionCategory(raw.category) ? raw.category : 'other'
+    const now = Date.now()
+    const id = crypto.randomUUID()
+    await base.db
+      .prepare(
+        `INSERT INTO suggestions (id, member_id, category, message, status, reply, replied_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'open', '', NULL, ?, ?)`,
+      )
+      .bind(id, base.member.id, category, message, now, now)
+      .run()
+    const row = await base.db
+      .prepare(
+        `SELECT id, category, message, status, reply, replied_at, created_at, updated_at
+         FROM suggestions WHERE id = ?`,
+      )
+      .bind(id)
+      .first<SuggestionRow>()
+    if (!row) return c.json({ error: 'Could not save your suggestion.' }, 500)
+    return c.json({ suggestion: toSuggestion(row) }, 201)
   })
 
   /** Diet features are for signed-in members whose membership is active. */
@@ -2114,6 +2201,104 @@ export function createApp(authenticate: Authenticate = currentUser) {
     if ('error' in base) return base.error
     const q = decodeURIComponent(c.req.param('query')).trim().toLowerCase().slice(0, 80)
     await base.db.prepare('DELETE FROM food_search_logs WHERE query = ?').bind(q).run()
+    return c.json({ ok: true })
+  })
+
+  /** Staff side of the suggestion box: who raised it, and the reply. */
+  app.get('/api/admin/suggestions', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    const wanted = c.req.query('status')
+    const select = `SELECT s.id, s.category, s.message, s.status, s.reply, s.replied_at,
+        s.created_at, s.updated_at, m.id AS member_id, m.name, m.nickname, m.phone,
+        m.email, m.role, m.plan
+      FROM suggestions s LEFT JOIN members m ON m.id = s.member_id`
+    const rows = isSuggestionStatus(wanted)
+      ? await base.db
+          .prepare(`${select} WHERE s.status = ? ORDER BY s.created_at DESC LIMIT 300`)
+          .bind(wanted)
+          .all<SuggestionRow & {
+            member_id: string | null
+            name: string | null
+            nickname: string | null
+            phone: string | null
+            email: string | null
+            role: string | null
+            plan: string | null
+          }>()
+      : await base.db
+          .prepare(`${select} ORDER BY s.created_at DESC LIMIT 300`)
+          .all<SuggestionRow & {
+            member_id: string | null
+            name: string | null
+            nickname: string | null
+            phone: string | null
+            email: string | null
+            role: string | null
+            plan: string | null
+          }>()
+    return c.json({
+      suggestions: rows.results.map((row) => ({
+        ...toSuggestion(row),
+        member: {
+          id: row.member_id ?? '',
+          name: row.name ?? 'Deleted member',
+          nickname: row.nickname ?? '',
+          phone: row.phone ?? '',
+          email: row.email ?? '',
+          role: row.role === 'admin' ? 'admin' : 'member',
+          plan: row.plan ?? '',
+        },
+        memberId: row.member_id ?? '',
+      })),
+    })
+  })
+
+  app.post('/api/admin/suggestions/:id/reply', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return bad(c, 'Write a reply first.')
+    const reply = text((body as Record<string, unknown>).reply, 1000)
+    if (reply.length < 2) return bad(c, 'Write a reply first.')
+    const now = Date.now()
+    const updated = await base.db
+      .prepare(
+        `UPDATE suggestions SET reply = ?, status = 'replied', replied_at = ?, updated_at = ?
+         WHERE id = ? RETURNING id`,
+      )
+      .bind(reply, now, now, c.req.param('id'))
+      .first()
+    if (!updated) return c.json({ error: 'Suggestion not found.' }, 404)
+    return c.json({ ok: true })
+  })
+
+  app.patch('/api/admin/suggestions/:id', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return bad(c, 'Nothing to update.')
+    const raw = body as Record<string, unknown>
+    if (!isSuggestionStatus(raw.status))
+      return bad(c, 'Status must be open, replied or resolved.')
+    const updated = await base.db
+      .prepare('UPDATE suggestions SET status = ?, updated_at = ? WHERE id = ? RETURNING id')
+      .bind(raw.status, Date.now(), c.req.param('id'))
+      .first()
+    if (!updated) return c.json({ error: 'Suggestion not found.' }, 404)
+    return c.json({ ok: true })
+  })
+
+  app.delete('/api/admin/suggestions/:id', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    const deleted = await base.db
+      .prepare('DELETE FROM suggestions WHERE id = ? RETURNING id')
+      .bind(c.req.param('id'))
+      .first()
+    if (!deleted) return c.json({ error: 'Suggestion not found.' }, 404)
     return c.json({ ok: true })
   })
 

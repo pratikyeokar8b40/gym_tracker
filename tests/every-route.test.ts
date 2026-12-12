@@ -489,6 +489,67 @@ test('weight and height save on the profile, and the rank stays cheap', async ()
   }
 })
 
+test('a member sends a suggestion, and staff sees who raised it and replies', async () => {
+  expect((await call('/api/me/suggestions', 'owner-routes')).status).toBe(200)
+  expect(
+    (await call('/api/me/suggestions', 'owner-routes', 'POST', { category: 'app', message: 'no' }))
+      .status,
+  ).toBe(400)
+
+  const created = await call('/api/me/suggestions', 'owner-routes', 'POST', {
+    category: 'feature',
+    message: 'Please add a plate calculator to the workout screen.',
+  })
+  expect(created.status).toBe(201)
+  const { suggestion } = await json<{
+    suggestion: { id: string; category: string; status: string; reply: string }
+  }>(created)
+  expect(suggestion).toMatchObject({ category: 'feature', status: 'open', reply: '' })
+
+  // Another account does not see it.
+  const other = await json<{ suggestions: unknown[] }>(
+    await call('/api/me/suggestions', 'guest-suggestions'),
+  )
+  expect(other.suggestions).toEqual([])
+
+  const staff = await json<{
+    suggestions: { id: string; message: string; member: { name: string } }[]
+  }>(await call('/api/admin/suggestions?status=open', 'owner-routes'))
+  expect(staff.suggestions.some((row) => row.id === suggestion.id)).toBe(true)
+  expect(staff.suggestions[0]!.member.name).toBeTruthy()
+
+  expect(
+    (
+      await call(`/api/admin/suggestions/${suggestion.id}/reply`, 'owner-routes', 'POST', {
+        reply: 'Good idea. The plate maths is on the list.',
+      })
+    ).status,
+  ).toBe(200)
+
+  const mine = await json<{ suggestions: { id: string; status: string; reply: string }[] }>(
+    await call('/api/me/suggestions', 'owner-routes'),
+  )
+  expect(mine.suggestions[0]).toMatchObject({
+    id: suggestion.id,
+    status: 'replied',
+    reply: 'Good idea. The plate maths is on the list.',
+  })
+
+  expect(
+    (
+      await call(`/api/admin/suggestions/${suggestion.id}`, 'owner-routes', 'PATCH', {
+        status: 'resolved',
+      })
+    ).status,
+  ).toBe(200)
+  expect(
+    (await call(`/api/admin/suggestions/${suggestion.id}`, 'owner-routes', 'DELETE')).status,
+  ).toBe(200)
+  expect(
+    (await call(`/api/admin/suggestions/${suggestion.id}`, 'owner-routes', 'DELETE')).status,
+  ).toBe(404)
+})
+
 test('the Me overview returns identity, targets, 30 days and streaks', async () => {
   await call('/api/diet/targets', 'owner-routes', 'PUT', {
     goal: 'cut',
