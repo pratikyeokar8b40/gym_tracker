@@ -6,6 +6,7 @@ import {
   ArrowUpLeft,
   BarChart2,
   Barcode,
+  BookmarkPlus,
   Calendar,
   Check,
   ChevronDown,
@@ -43,6 +44,7 @@ import type {
   Food,
   FoodPortion,
   Meal,
+  SavedMeal,
 } from '../../shared/types'
 import { BarcodeScanner } from '../components/BarcodeScanner'
 import { Link, api, navigate, readCached, send, useApp, writeCached } from '../core'
@@ -104,6 +106,22 @@ const MEAL_ORDER: { id: Meal; label: string }[] = [
   { id: 'dinner', label: 'Dinner' },
   { id: 'pre_post', label: 'Snacks' },
 ]
+
+/** One row in the from-scratch "new meal" builder. Macros are per 100 g. */
+type BuilderItem = {
+  key: string
+  kind: 'food' | 'custom'
+  id: string
+  name: string
+  unit: string
+  unitGrams: number
+  quantity: number
+  calories: number
+  protein: number
+  carbs: number
+  fat: number
+  fiber: number
+}
 
 function MealIcon({ meal }: { meal: Meal }) {
   if (meal === 'breakfast')
@@ -231,6 +249,15 @@ export function DietPage() {
   const [editingLogId, setEditingLogId] = useState<string | null>(null)
   const [editingQty, setEditingQty] = useState('')
 
+  const [savedBusy, setSavedBusy] = useState(false)
+  const [saveMealFor, setSaveMealFor] = useState<Meal | null>(null)
+  const [saveMealName, setSaveMealName] = useState('')
+  const [builderOpen, setBuilderOpen] = useState(false)
+  const [builderName, setBuilderName] = useState('')
+  const [builderQuery, setBuilderQuery] = useState('')
+  const [builderResults, setBuilderResults] = useState<Food[]>([])
+  const [builderItems, setBuilderItems] = useState<BuilderItem[]>([])
+
   const [form, setForm] = useState({
     goal: 'maintain' as DietTargets['goal'],
     calories: '2300',
@@ -336,6 +363,29 @@ export function DietPage() {
       window.clearTimeout(timer)
     }
   }, [query])
+
+  useEffect(() => {
+    if (!builderOpen) return
+    const term = builderQuery.trim()
+    if (term.length < 2) {
+      setBuilderResults([])
+      return
+    }
+    let live = true
+    const timer = window.setTimeout(() => {
+      api<{ foods: Food[] }>(`/api/nutrition/search?q=${encodeURIComponent(term)}`)
+        .then((data) => {
+          if (live) setBuilderResults(data.foods.slice(0, 12))
+        })
+        .catch(() => {
+          if (live) setBuilderResults([])
+        })
+    }, 150)
+    return () => {
+      live = false
+      window.clearTimeout(timer)
+    }
+  }, [builderQuery, builderOpen])
 
   async function searchGlobal() {
     const term = query.trim()
@@ -603,6 +653,181 @@ export function DietPage() {
       setError(e instanceof Error ? e.message : 'No previous meal found to copy.')
     } finally {
       setBusy(false)
+    }
+  }
+
+  function withSavedMeal(day: DietDay, savedMeal: SavedMeal): DietDay {
+    const rest = (day.savedMeals ?? []).filter((item) => item.id !== savedMeal.id)
+    return { ...day, savedMeals: [savedMeal, ...rest] }
+  }
+
+  async function saveMealFromLog(targetMeal: Meal, name: string) {
+    const clean = name.trim()
+    if (clean.length < 2) {
+      setError('Give this meal a name.')
+      return
+    }
+    if (busy || savedBusy) return
+    setSavedBusy(true)
+    setError('')
+    setFlash('')
+    try {
+      const data = await send<{ savedMeal: SavedMeal }>('/api/diet/saved-meals', 'POST', {
+        name: clean,
+        date,
+        meal: targetMeal,
+      })
+      setDay((prev) => {
+        if (!prev) return prev
+        const nextDay = withSavedMeal(prev, data.savedMeal)
+        writeCached(`diet:${date}`, nextDay)
+        return nextDay
+      })
+      setSaveMealFor(null)
+      setSaveMealName('')
+      haptic(25)
+      setFlash(
+        `Saved “${data.savedMeal.name}” · ${data.savedMeal.itemCount} item${
+          data.savedMeal.itemCount === 1 ? '' : 's'
+        }. Add it in one tap from Saved Meals.`,
+      )
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save that meal.')
+    } finally {
+      setSavedBusy(false)
+    }
+  }
+
+  async function logSavedMeal(saved: SavedMeal) {
+    if (busy || savedBusy || !canLogOnDate) return
+    setSavedBusy(true)
+    setError('')
+    setFlash('')
+    try {
+      const data = await send<{ added: number; day: DietDay; awarded: boolean }>(
+        `/api/diet/saved-meals/${encodeURIComponent(saved.id)}/log`,
+        'POST',
+        { date, meal },
+      )
+      haptic(25)
+      setDay(data.day)
+      writeCached(`diet:${date}`, data.day)
+      setExpandedMeals((prev) => ({ ...prev, [meal]: true }))
+      setFinderOpen(false)
+      const label = MEAL_ORDER.find((m) => m.id === meal)?.label ?? meal
+      setFlash(
+        data.awarded
+          ? `Added ${data.added} items to ${label}. Protein target hit — +10 ranking points today.`
+          : `Added ${data.added} ${data.added === 1 ? 'item' : 'items'} to ${label}.`,
+      )
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not add that saved meal.')
+    } finally {
+      setSavedBusy(false)
+    }
+  }
+
+  function removeSavedMeal(saved: SavedMeal) {
+    setError('')
+    setFlash('')
+    setDay((prev) => {
+      if (!prev) return prev
+      const nextDay = { ...prev, savedMeals: (prev.savedMeals ?? []).filter((item) => item.id !== saved.id) }
+      writeCached(`diet:${date}`, nextDay)
+      return nextDay
+    })
+    void send(`/api/diet/saved-meals/${saved.id}`, 'DELETE')
+      .then(() => setFlash(`Deleted “${saved.name}”.`))
+      .catch(() => {
+        setError('Could not delete that saved meal.')
+        void load(date)
+      })
+  }
+
+  function openBuilder() {
+    setBuilderOpen(true)
+    setBuilderName('')
+    setBuilderQuery('')
+    setBuilderResults([])
+    setBuilderItems([])
+    setError('')
+  }
+
+  function addBuilderItem(food: Food) {
+    setBuilderItems((prev) => [
+      ...prev,
+      {
+        key: `${food.id}-${Date.now()}-${prev.length}`,
+        kind: 'food',
+        id: food.id,
+        name: food.name,
+        unit: food.servingUnit || 'g',
+        unitGrams: food.servingGrams || 100,
+        quantity: 1,
+        calories: food.calories,
+        protein: food.protein,
+        carbs: food.carbs,
+        fat: food.fat,
+        fiber: food.fiber,
+      },
+    ])
+    setBuilderQuery('')
+    setBuilderResults([])
+  }
+
+  async function saveBuiltMeal() {
+    const clean = builderName.trim()
+    if (clean.length < 2) {
+      setError('Give this meal a name.')
+      return
+    }
+    if (!builderItems.length) {
+      setError('Add at least one item to this meal.')
+      return
+    }
+    if (busy || savedBusy) return
+    setSavedBusy(true)
+    setError('')
+    setFlash('')
+    try {
+      const items = builderItems.map((item) => {
+        const grams = Math.max(0.1, Math.round(item.quantity * item.unitGrams * 10) / 10)
+        const factor = grams / 100
+        return {
+          foodId: item.kind === 'food' ? item.id : null,
+          customFoodId: item.kind === 'custom' ? item.id : null,
+          name: item.name,
+          quantity: item.quantity,
+          unit: item.unit,
+          grams,
+          calories: Math.round(item.calories * factor),
+          protein: round1(item.protein * factor),
+          carbs: round1(item.carbs * factor),
+          fat: round1(item.fat * factor),
+          fiber: round1(item.fiber * factor),
+        }
+      })
+      const data = await send<{ savedMeal: SavedMeal }>('/api/diet/saved-meals', 'POST', {
+        name: clean,
+        items,
+      })
+      setDay((prev) => {
+        if (!prev) return prev
+        const nextDay = withSavedMeal(prev, data.savedMeal)
+        writeCached(`diet:${date}`, nextDay)
+        return nextDay
+      })
+      haptic(25)
+      setBuilderOpen(false)
+      setFlash(
+        `Saved “${data.savedMeal.name}” · ${data.savedMeal.itemCount} item${
+          data.savedMeal.itemCount === 1 ? '' : 's'
+        }.`,
+      )
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save that meal.')
+    } finally {
+      setSavedBusy(false)
     }
   }
 
@@ -1334,6 +1559,23 @@ export function DietPage() {
                     <span>Copy yesterday</span>
                   </button>
                 )}
+                {logs.length > 0 && canLogOnDate && (
+                  <button
+                    type="button"
+                    className="btn ghost small fs-save-meal-btn"
+                    disabled={busy || savedBusy}
+                    onClick={() => {
+                      setSaveMealFor((prev) => (prev === item.id ? null : item.id))
+                      setSaveMealName('')
+                      setError('')
+                    }}
+                    aria-label={`Save ${item.label} as a reusable meal`}
+                    title="Save this meal for one-tap reuse"
+                  >
+                    <BookmarkPlus size={13} strokeWidth={1.7} aria-hidden="true" />
+                    <span>Save meal</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   className="fs-plus-btn"
@@ -1345,6 +1587,44 @@ export function DietPage() {
                   <Plus size={20} strokeWidth={2.5} aria-hidden="true" />
                 </button>
               </div>
+
+              {saveMealFor === item.id && (
+                <form
+                  className="fs-save-meal-form"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    void saveMealFromLog(item.id, saveMealName)
+                  }}
+                >
+                  <input
+                    className="input"
+                    placeholder={`Name this ${item.label.toLowerCase()} meal`}
+                    autoFocus
+                    maxLength={60}
+                    value={saveMealName}
+                    onChange={(event) => setSaveMealName(event.target.value)}
+                  />
+                  <button type="submit" className="btn small" disabled={busy || savedBusy}>
+                    {savedBusy ? (
+                      <Loader2 size={14} strokeWidth={2} className="spin" aria-hidden="true" />
+                    ) : (
+                      <Check size={14} strokeWidth={1.9} aria-hidden="true" />
+                    )}
+                    <span>Save</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn ghost small"
+                    onClick={() => {
+                      setSaveMealFor(null)
+                      setSaveMealName('')
+                    }}
+                    aria-label="Cancel saving meal"
+                  >
+                    <X size={14} strokeWidth={1.6} aria-hidden="true" />
+                  </button>
+                </form>
+              )}
 
               {logs.length > 0 && (
                 <button
@@ -1475,9 +1755,15 @@ export function DietPage() {
           <div className="fs-extra-copy">
             <div className="fs-extra-title">
               <strong>Custom Meals</strong>
-              <span className="badge mono">{day?.customFoods.length ?? 0}</span>
+              <span className="badge mono">
+                {(day?.customFoods.length ?? 0) + (day?.savedMeals.length ?? 0)}
+              </span>
             </div>
-            <span className="muted small">Create dishes or pick saved meals</span>
+            <span className="muted small">
+              {day?.savedMeals.length
+                ? `${day.savedMeals.length} saved meal${day.savedMeals.length === 1 ? '' : 's'} · tap to add in one go`
+                : 'Create dishes or pick saved meals'}
+            </span>
           </div>
           <ChevronRight size={16} strokeWidth={1.6} className="muted" aria-hidden="true" />
         </button>
@@ -2049,7 +2335,7 @@ export function DietPage() {
                       setFinderTab('saved')
                     }}
                   >
-                    Saved ({day?.customFoods.length ?? 0})
+                    Saved ({(day?.customFoods.length ?? 0) + (day?.savedMeals.length ?? 0)})
                   </button>
                   <button
                     type="button"
@@ -2265,46 +2551,114 @@ export function DietPage() {
 
                 {finderTab === 'saved' && (
                   <div className="fs-finder-pane">
-                    {day?.customFoods.length ? (
-                      <div className="chips">
-                        {day.customFoods.map((food) => (
-                          <span className="chip-group" key={food.id}>
-                            <button
-                              type="button"
-                              className="chip-btn"
-                              onClick={() =>
-                                pick({
-                                  kind: 'custom',
-                                  id: food.id,
-                                  name: food.name,
-                                  unit: food.servingUnit,
-                                  grams: food.servingGrams,
-                                  calories: food.calories,
-                                  protein: food.protein,
-                                  carbs: food.carbs,
-                                  fat: food.fat,
-                                  fiber: food.fiber,
-                                })
-                              }
-                            >
-                              {food.name}
-                            </button>
-                            <button
-                              type="button"
-                              className="chip-del"
-                              disabled={busy}
-                              onClick={() => void removeCustomFood(food)}
-                              aria-label={`Delete ${food.name}`}
-                              title={`Delete ${food.name}`}
-                            >
-                              <X size={12} strokeWidth={1.7} aria-hidden="true" />
-                            </button>
-                          </span>
-                        ))}
+                    <div className="fs-saved-meals">
+                      <div className="fs-saved-meals-head">
+                        <span className="eyebrow">Saved Meals</span>
+                        <button
+                          type="button"
+                          className="btn ghost small"
+                          onClick={openBuilder}
+                          title="Build a reusable meal from scratch"
+                        >
+                          <BookmarkPlus size={14} strokeWidth={1.7} aria-hidden="true" />
+                          <span>Build a meal</span>
+                        </button>
                       </div>
-                    ) : (
-                      <p className="muted small">No saved dishes yet. Create one below.</p>
-                    )}
+
+                      {day?.savedMeals.length ? (
+                        <>
+                          <p className="muted small">
+                            Tap to add every item to{' '}
+                            <strong>{MEAL_ORDER.find((m) => m.id === meal)?.label ?? meal}</strong> in one go.
+                          </p>
+                          <ul className="fs-saved-list">
+                            {day.savedMeals.map((saved) => (
+                              <li key={saved.id}>
+                                <button
+                                  type="button"
+                                  className="fs-saved-row"
+                                  disabled={savedBusy || !canLogOnDate}
+                                  onClick={() => void logSavedMeal(saved)}
+                                >
+                                  <span className="fs-saved-icon">
+                                    <Utensils size={16} strokeWidth={1.8} aria-hidden="true" />
+                                  </span>
+                                  <span className="fs-saved-copy">
+                                    <strong>{saved.name}</strong>
+                                    <span className="muted small mono">
+                                      {saved.itemCount} {saved.itemCount === 1 ? 'item' : 'items'} ·{' '}
+                                      {kcal(saved.calories)} kcal · Protein {round1(saved.protein)}g
+                                    </span>
+                                  </span>
+                                  <span className="fs-saved-add">
+                                    <Plus size={16} strokeWidth={2.2} aria-hidden="true" />
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="chip-del"
+                                  disabled={busy || savedBusy}
+                                  onClick={() => removeSavedMeal(saved)}
+                                  aria-label={`Delete ${saved.name}`}
+                                  title={`Delete ${saved.name}`}
+                                >
+                                  <X size={12} strokeWidth={1.7} aria-hidden="true" />
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        </>
+                      ) : (
+                        <p className="muted small">
+                          No saved meals yet. Save a diary meal from its card, or tap “Build a meal” to
+                          create one from scratch.
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="fs-saved-dishes">
+                      <span className="eyebrow">Saved Dishes</span>
+                      {day?.customFoods.length ? (
+                        <div className="chips">
+                          {day.customFoods.map((food) => (
+                            <span className="chip-group" key={food.id}>
+                              <button
+                                type="button"
+                                className="chip-btn"
+                                onClick={() =>
+                                  pick({
+                                    kind: 'custom',
+                                    id: food.id,
+                                    name: food.name,
+                                    unit: food.servingUnit,
+                                    grams: food.servingGrams,
+                                    calories: food.calories,
+                                    protein: food.protein,
+                                    carbs: food.carbs,
+                                    fat: food.fat,
+                                    fiber: food.fiber,
+                                  })
+                                }
+                              >
+                                {food.name}
+                              </button>
+                              <button
+                                type="button"
+                                className="chip-del"
+                                disabled={busy}
+                                onClick={() => void removeCustomFood(food)}
+                                aria-label={`Delete ${food.name}`}
+                                title={`Delete ${food.name}`}
+                              >
+                                <X size={12} strokeWidth={1.7} aria-hidden="true" />
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="muted small">No saved dishes yet. Create one below.</p>
+                      )}
+                    </div>
 
                     {webNote && finderTab === 'saved' && <p className="fs-web-note">{webNote}</p>}
                     <p className="muted small">
@@ -2500,6 +2854,163 @@ export function DietPage() {
                 )}
               </>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Build-a-meal sheet: assemble a reusable multi-item meal from scratch */}
+      {builderOpen && (
+        <div
+          className="picker-scrim"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Build a saved meal"
+          onClick={() => {
+            if (!savedBusy) setBuilderOpen(false)
+          }}
+        >
+          <div className="picker fs-meal-builder" onClick={(event) => event.stopPropagation()}>
+            <div className="fs-modal-bar">
+              <button
+                type="button"
+                className="fs-icon-btn"
+                onClick={() => setBuilderOpen(false)}
+                aria-label="Close meal builder"
+              >
+                <X size={16} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+              <strong className="fs-builder-title">Build a meal</strong>
+              <span style={{ width: 34 }} aria-hidden="true" />
+            </div>
+
+            <label className="field">
+              <span>Meal name</span>
+              <input
+                className="input"
+                placeholder="e.g. Everyday breakfast"
+                maxLength={60}
+                value={builderName}
+                onChange={(event) => setBuilderName(event.target.value)}
+              />
+            </label>
+
+            <label className="fs-search-pill fs-builder-search">
+              <Search size={17} strokeWidth={1.8} aria-hidden="true" />
+              <input
+                type="text"
+                placeholder="Add an item — search foods"
+                value={builderQuery}
+                onChange={(event) => setBuilderQuery(event.target.value)}
+                aria-label="Search foods to add to this meal"
+              />
+              {builderQuery && (
+                <button
+                  type="button"
+                  className="fs-clear-btn"
+                  onClick={() => setBuilderQuery('')}
+                  aria-label="Clear search"
+                >
+                  <X size={13} strokeWidth={2} aria-hidden="true" />
+                </button>
+              )}
+            </label>
+
+            {builderResults.length > 0 && (
+              <ul className="food-results fs-builder-results">
+                {builderResults.map((food) => (
+                  <li key={food.id}>
+                    <button
+                      type="button"
+                      className="fs-result-pick"
+                      onClick={() => addBuilderItem(food)}
+                    >
+                      <div>
+                        <strong>{food.name}</strong>
+                        <span className="fs-result-sub">
+                          {food.servingGrams} {food.servingUnit === 'ml' ? 'ml' : 'g'} ·{' '}
+                          {kcal(food.calories)} kcal
+                        </span>
+                      </div>
+                      <Plus size={16} strokeWidth={2} aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <div className="fs-builder-items">
+              <span className="eyebrow">Items ({builderItems.length})</span>
+              {builderItems.length ? (
+                <ul className="fs-builder-list">
+                  {builderItems.map((item) => {
+                    const grams = item.quantity * item.unitGrams
+                    return (
+                      <li key={item.key}>
+                        <div className="fs-builder-row">
+                          <div className="fs-builder-copy">
+                            <strong>{item.name}</strong>
+                            <span className="muted small mono">
+                              {round1(grams)} g · {kcal((item.calories * grams) / 100)} kcal
+                            </span>
+                          </div>
+                          <div className="fs-builder-qty">
+                            <input
+                              className="input"
+                              type="number"
+                              step="any"
+                              min="0.1"
+                              max="100"
+                              value={item.quantity}
+                              onChange={(event) => {
+                                const next = Number(event.target.value)
+                                setBuilderItems((prev) =>
+                                  prev.map((row) =>
+                                    row.key === item.key
+                                      ? {
+                                          ...row,
+                                          quantity: Number.isFinite(next) && next > 0 ? next : 0.1,
+                                        }
+                                      : row,
+                                  ),
+                                )
+                              }}
+                              aria-label={`Quantity for ${item.name}`}
+                            />
+                            <span className="muted small">{item.unit}</span>
+                          </div>
+                          <button
+                            type="button"
+                            className="chip-del"
+                            onClick={() =>
+                              setBuilderItems((prev) => prev.filter((row) => row.key !== item.key))
+                            }
+                            aria-label={`Remove ${item.name}`}
+                          >
+                            <X size={12} strokeWidth={1.7} aria-hidden="true" />
+                          </button>
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+              ) : (
+                <p className="muted small">Search above and tap a result to add it here.</p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              className="btn fs-save-btn"
+              disabled={savedBusy || !builderItems.length || builderName.trim().length < 2}
+              onClick={() => void saveBuiltMeal()}
+            >
+              {savedBusy ? (
+                <Loader2 size={15} strokeWidth={2} className="spin" aria-hidden="true" />
+              ) : (
+                <BookmarkPlus size={15} strokeWidth={1.8} aria-hidden="true" />
+              )}
+              <span>Save this meal</span>
+            </button>
           </div>
         </div>
       )}

@@ -572,3 +572,109 @@ test('the Me overview returns identity, targets, 30 days and streaks', async () 
   expect(typeof overview.streaks.diet.current).toBe('number')
   expect(typeof overview.streaks.workout.current).toBe('number')
 })
+
+test('a saved meal snapshots a logged meal and re-adds every item in one tap', async () => {
+  // A fresh account keeps this test's writes out of the shared owner budget.
+  const user = 'saved-meal-routes'
+  const fresh = await json<{ me: { id: string } }>(await call('/api/me', user))
+  expect(
+    (await call(`/api/admin/members/${fresh.me.id}`, 'owner-routes', 'PATCH', { active: true }))
+      .status,
+  ).toBe(200)
+
+  // Seed a dish and log it into lunch so there is a meal worth saving.
+  const created = await call('/api/nutrition/foods/custom', user, 'POST', {
+    name: 'Route oats bowl',
+    serving_label: 'serving',
+    serving_grams: 100,
+    calories: 320,
+    protein_g: 22,
+    carbs_g: 40,
+    fat_g: 8,
+    fiber_g: 5,
+  })
+  expect(created.status).toBe(201)
+  const foodId = (await json<{ customFood: { id: string } }>(created)).customFood.id
+
+  const logged = await call('/api/nutrition/logs', user, 'POST', {
+    date: TODAY,
+    meal: 'lunch',
+    customFoodId: foodId,
+    quantity: 1,
+    unit: 'serving',
+  })
+  expect(logged.status).toBe(201)
+
+  // Save the whole logged lunch as a reusable meal (snapshot path).
+  const saved = await call('/api/nutrition/saved-meals', user, 'POST', {
+    name: 'My everyday lunch',
+    date: TODAY,
+    meal: 'lunch',
+  })
+  expect(saved.status).toBe(201)
+  const savedMeal = (
+    await json<{ savedMeal: { id: string; itemCount: number; calories: number } }>(saved)
+  ).savedMeal
+  expect(savedMeal.itemCount).toBe(1)
+  expect(savedMeal.calories).toBe(320)
+
+  // It is listed both on its own and on the day payload.
+  const list = await json<{ savedMeals: { id: string }[] }>(
+    await call('/api/diet/saved-meals', user),
+  )
+  expect(list.savedMeals.some((row) => row.id === savedMeal.id)).toBe(true)
+  const dayPayload = await json<{ savedMeals: { id: string }[] }>(
+    await call('/api/nutrition/day', user),
+  )
+  expect(dayPayload.savedMeals.some((row) => row.id === savedMeal.id)).toBe(true)
+
+  // One tap drops every item into the chosen slot.
+  const replayed = await call(
+    `/api/diet/saved-meals/${savedMeal.id}/log`,
+    user,
+    'POST',
+    { date: TODAY, meal: 'breakfast' },
+  )
+  expect(replayed.status).toBe(201)
+  const replay = await json<{
+    added: number
+    day: { logs: { meal: string; calories: number }[] }
+  }>(replayed)
+  expect(replay.added).toBe(1)
+  expect(replay.day.logs.filter((row) => row.meal === 'breakfast').length).toBe(1)
+
+  // A meal built from scratch also saves.
+  const built = await call('/api/diet/saved-meals', user, 'POST', {
+    name: 'Route shake',
+    items: [
+      {
+        name: 'Whey protein',
+        quantity: 1,
+        unit: 'scoop',
+        grams: 30,
+        calories: 120,
+        protein: 24,
+        carbs: 3,
+        fat: 1,
+        fiber: 0,
+      },
+    ],
+  })
+  expect(built.status).toBe(201)
+  expect(
+    (await json<{ savedMeal: { itemCount: number } }>(built)).savedMeal.itemCount,
+  ).toBe(1)
+
+  // Validation, an unknown id and delete both answer correctly.
+  expect((await call('/api/diet/saved-meals', user, 'POST', { name: 'x' })).status).toBe(400)
+  expect(
+    (
+      await call('/api/diet/saved-meals/missing-id/log', user, 'POST', {
+        date: TODAY,
+        meal: 'lunch',
+      })
+    ).status,
+  ).toBe(404)
+  expect((await call(`/api/diet/saved-meals/${savedMeal.id}`, user, 'DELETE')).status).toBe(200)
+  expect((await call(`/api/diet/saved-meals/${savedMeal.id}`, user, 'DELETE')).status).toBe(404)
+})

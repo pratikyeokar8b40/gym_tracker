@@ -38,7 +38,9 @@ import {
   adminDietRows,
   adminFoodReview,
   attachPortions,
+  createSavedMeal,
   customFoods,
+  deleteSavedMeal,
   dietDay,
   ensureFoods,
   evaluateProteinBonus,
@@ -51,12 +53,15 @@ import {
   recentFoods,
   resolveMissingFoodQueries,
   saveTargets,
+  savedMealItems,
+  savedMeals,
   MIN_LOCAL_MATCHES,
   searchD1Foods,
   searchFoods,
   setWater,
   syncProteinBonusAfterDelete,
   today,
+  type SavedMealItemInput,
 } from './diet'
 import {
   addExercises,
@@ -2027,6 +2032,180 @@ export function createApp(authenticate: Authenticate = currentUser) {
   }
   app.delete('/api/diet/custom-foods/:id', deleteCustomFoodRoute)
   app.delete('/api/nutrition/foods/custom/:id', deleteCustomFoodRoute)
+
+  app.get('/api/diet/saved-meals', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    return c.json({ savedMeals: await savedMeals(base.db, base.member.id) })
+  })
+  app.get('/api/nutrition/saved-meals', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    return c.json({ savedMeals: await savedMeals(base.db, base.member.id) })
+  })
+
+  const createSavedMealRoute = async (c: Ctx) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return bad(c, 'Send the meal name and its items.')
+    const raw = body as Record<string, unknown>
+    const name = text(raw.name, 60)
+    if (name.length < 2) return bad(c, 'Give this meal a name.')
+
+    const fromDay = raw.date ?? raw.fromDay
+    const rawFromMeal = raw.meal ?? raw.fromMeal
+    const round1 = (value: number) => Math.round(value * 10) / 10
+    let items: SavedMealItemInput[] = []
+
+    if (fromDay !== undefined || rawFromMeal !== undefined) {
+      // Snapshot a meal the member already logged that day.
+      const targetMeal = isMeal(rawFromMeal)
+        ? rawFromMeal
+        : rawFromMeal === 'snacks'
+          ? 'pre_post'
+          : null
+      if (!isDay(fromDay) || !targetMeal) return bad(c, 'Choose which logged meal to save.')
+      const rows = await base.db
+        .prepare(
+          `SELECT food_id, name, quantity, unit, grams, calories, protein_g, carbs_g, fat_g, fiber_g
+           FROM diet_logs
+           WHERE member_id = ? AND day = ? AND meal = ?
+           ORDER BY created_at`,
+        )
+        .bind(base.member.id, fromDay, targetMeal)
+        .all<Record<string, unknown>>()
+      if (!rows.results.length) return bad(c, 'That meal has no items to save yet.')
+      items = rows.results.map((row) => ({
+        foodId: row.food_id === null ? null : String(row.food_id),
+        customFoodId: null,
+        name: String(row.name),
+        quantity: Number(row.quantity),
+        unit: String(row.unit),
+        grams: Number(row.grams),
+        calories: Number(row.calories),
+        protein: Number(row.protein_g),
+        carbs: Number(row.carbs_g),
+        fat: Number(row.fat_g),
+        fiber: Number(row.fiber_g),
+      }))
+    } else if (Array.isArray(raw.items)) {
+      for (const entry of (raw.items as unknown[]).slice(0, 40)) {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+        const item = entry as Record<string, unknown>
+        const itemName = text(item.name, 80)
+        const quantity = numberOf(item.quantity, 0.1, 5000)
+        const grams = numberOf(item.grams, 0.1, 10000)
+        const calories = numberOf(item.calories, 0, 20000)
+        const protein = numberOf(item.protein, 0, 2000)
+        const carbs = numberOf(item.carbs, 0, 2000)
+        const fat = numberOf(item.fat, 0, 2000)
+        const fiber = numberOf(item.fiber, 0, 2000)
+        if (
+          itemName.length < 1 ||
+          quantity === null ||
+          grams === null ||
+          calories === null ||
+          protein === null ||
+          carbs === null ||
+          fat === null ||
+          fiber === null
+        )
+          continue
+        items.push({
+          foodId: typeof item.foodId === 'string' ? item.foodId : null,
+          customFoodId: typeof item.customFoodId === 'string' ? item.customFoodId : null,
+          name: itemName,
+          quantity,
+          unit: text(item.unit, 20) || 'g',
+          grams,
+          calories: Math.round(calories),
+          protein: round1(protein),
+          carbs: round1(carbs),
+          fat: round1(fat),
+          fiber: round1(fiber),
+        })
+      }
+    } else {
+      return bad(c, 'Add at least one item to this meal.')
+    }
+
+    if (!items.length) return bad(c, 'Add at least one item to this meal.')
+    const savedMeal = await createSavedMeal(base.db, base.member.id, name, items)
+    return c.json({ savedMeal }, 201)
+  }
+  app.post('/api/diet/saved-meals', createSavedMealRoute)
+  app.post('/api/nutrition/saved-meals', createSavedMealRoute)
+
+  const deleteSavedMealRoute = async (c: Ctx) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const ok = await deleteSavedMeal(base.db, base.member.id, c.req.param('id') ?? '')
+    return ok
+      ? c.json({ ok: true })
+      : c.json({ error: 'That saved meal was not found.' }, 404)
+  }
+  app.delete('/api/diet/saved-meals/:id', deleteSavedMealRoute)
+  app.delete('/api/nutrition/saved-meals/:id', deleteSavedMealRoute)
+
+  const logSavedMealRoute = async (c: Ctx) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return bad(c, 'Send the target date and meal slot.')
+    const raw = body as Record<string, unknown>
+    const meal = isMeal(raw.meal)
+      ? raw.meal
+      : raw.meal === 'snacks'
+        ? 'pre_post'
+        : null
+    if (!meal) return bad(c, 'Choose breakfast, lunch, pre/post-workout or dinner.')
+    const day = raw.date === undefined ? today() : raw.date
+    if (!isDay(day)) return bad(c, 'Use a calendar date (YYYY-MM-DD).')
+    const oldest = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+    if (day > today() || day < oldest)
+      return bad(c, 'Add a saved meal within the last seven days.')
+
+    const items = await savedMealItems(base.db, base.member.id, c.req.param('id') ?? '')
+    if (!items) return c.json({ error: 'That saved meal was not found.' }, 404)
+    if (!items.length) return bad(c, 'That saved meal has no items.')
+
+    const now = Date.now()
+    await base.db.batch(
+      items.map((item, idx) =>
+        base.db
+          .prepare(
+            `INSERT INTO diet_logs (id, member_id, day, meal, food_id, name, quantity, unit, grams,
+              calories, protein_g, carbs_g, fat_g, fiber_g, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .bind(
+            crypto.randomUUID(),
+            base.member.id,
+            day,
+            meal,
+            item.foodId ?? item.customFoodId ?? null,
+            item.name,
+            item.quantity,
+            item.unit,
+            item.grams,
+            item.calories,
+            item.protein,
+            item.carbs,
+            item.fat,
+            item.fiber,
+            now + idx,
+          ),
+      ),
+    )
+    const awarded = await evaluateProteinBonus(base.db, base.member.id, day)
+    const dayData = await dietDay(base.db, base.member.id, day)
+    return c.json({ added: items.length, day: dayData, awarded }, 201)
+  }
+  app.post('/api/diet/saved-meals/:id/log', logSavedMealRoute)
+  app.post('/api/nutrition/saved-meals/:id/log', logSavedMealRoute)
 
   const waterRoute = async (c: Ctx) => {
     const base = await activeMember(c)

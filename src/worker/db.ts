@@ -243,7 +243,7 @@ async function ensureColumns(db: D1Database): Promise<void> {
  * code ran every statement on each new request because the binding wrapper is
  * not stable, which made a cold summary take seconds.
  */
-const SCHEMA_VERSION = 'schema_v17'
+const SCHEMA_VERSION = 'schema_v18'
 
 export function ensureSchema(db: D1Database): Promise<void> {
   let pending = ready.get(db)

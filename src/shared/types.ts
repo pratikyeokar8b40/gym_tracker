@@ -152,6 +152,33 @@ export type CustomFood = {
   fiber: number
 }
 
+/** One line of a saved meal: what to drop into the diary when it is picked. */
+export type SavedMealItem = {
+  id: string
+  name: string
+  foodId: string | null
+  customFoodId: string | null
+  quantity: number
+  unit: string
+  grams: number
+  calories: number
+  protein: number
+  carbs: number
+  fat: number
+  fiber: number
+}
+
+/** A member's reusable multi-item meal, private to them. */
+export type SavedMeal = {
+  id: string
+  name: string
+  createdAt: number
+  itemCount: number
+  calories: number
+  protein: number
+  items: SavedMealItem[]
+}
+
 export type DietPlan = {
   goal: DietGoal
   calories: number
@@ -171,6 +198,7 @@ export type DietDay = {
   proteinPct: number
   bonus: boolean
   customFoods: CustomFood[]
+  savedMeals: SavedMeal[]
   waterMl?: number
   waterTargetMl?: number
   weekDaysLogged?: string[]

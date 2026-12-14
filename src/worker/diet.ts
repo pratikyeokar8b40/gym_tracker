@@ -22,6 +22,8 @@ import type {
   FoodPortion,
   Meal,
   MissingSearchRow,
+  SavedMeal,
+  SavedMealItem,
 } from '../shared/types'
 
 /** Indian staples, cooked dishes and general foods, shipped with the Worker. */
@@ -135,6 +137,31 @@ export const dietSchema = [
     created_at INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS custom_foods_member ON custom_foods(member_id, name)`,
+  // A reusable multi-item meal a member builds once and re-logs in one tap.
+  `CREATE TABLE IF NOT EXISTS saved_meals (
+    id TEXT PRIMARY KEY,
+    member_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS saved_meals_member ON saved_meals(member_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS saved_meal_items (
+    id TEXT PRIMARY KEY,
+    saved_meal_id TEXT NOT NULL,
+    food_id TEXT,
+    custom_food_id TEXT,
+    name TEXT NOT NULL,
+    quantity REAL NOT NULL,
+    unit TEXT NOT NULL,
+    grams REAL NOT NULL,
+    calories REAL NOT NULL,
+    protein_g REAL NOT NULL,
+    carbs_g REAL NOT NULL,
+    fat_g REAL NOT NULL,
+    fiber_g REAL NOT NULL,
+    position INTEGER NOT NULL DEFAULT 0
+  )`,
+  `CREATE INDEX IF NOT EXISTS saved_meal_items_meal ON saved_meal_items(saved_meal_id, position)`,
   `CREATE TABLE IF NOT EXISTS diet_plans (
     id TEXT PRIMARY KEY,
     member_id TEXT NOT NULL,
@@ -865,6 +892,187 @@ export async function customFoods(
   }))
 }
 
+/** What the client sends when saving a meal from scratch. */
+export type SavedMealItemInput = {
+  foodId?: string | null
+  customFoodId?: string | null
+  name: string
+  quantity: number
+  unit: string
+  grams: number
+  calories: number
+  protein: number
+  carbs: number
+  fat: number
+  fiber: number
+}
+
+function mapSavedMealItemRow(row: Record<string, unknown>): SavedMealItem {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    foodId: row.food_id === null || row.food_id === undefined ? null : String(row.food_id),
+    customFoodId:
+      row.custom_food_id === null || row.custom_food_id === undefined
+        ? null
+        : String(row.custom_food_id),
+    quantity: Number(row.quantity),
+    unit: String(row.unit),
+    grams: Number(row.grams),
+    calories: Number(row.calories),
+    protein: Number(row.protein_g),
+    carbs: Number(row.carbs_g),
+    fat: Number(row.fat_g),
+    fiber: Number(row.fiber_g),
+  }
+}
+
+/** Every saved meal the member owns, newest first, each with its items. */
+export async function savedMeals(
+  db: D1Database,
+  memberId: string,
+): Promise<SavedMeal[]> {
+  const meals = await db
+    .prepare(
+      'SELECT id, name, created_at FROM saved_meals WHERE member_id = ? ORDER BY created_at DESC LIMIT 60',
+    )
+    .bind(memberId)
+    .all<Record<string, unknown>>()
+    .catch(() => ({ results: [] as Record<string, unknown>[] }))
+  if (!meals.results.length) return []
+  const ids = meals.results.map((row) => String(row.id))
+  const placeholders = ids.map(() => '?').join(',')
+  const items = await db
+    .prepare(
+      `SELECT * FROM saved_meal_items WHERE saved_meal_id IN (${placeholders})
+       ORDER BY position, rowid`,
+    )
+    .bind(...ids)
+    .all<Record<string, unknown>>()
+    .catch(() => ({ results: [] as Record<string, unknown>[] }))
+  const byMeal = new Map<string, SavedMealItem[]>()
+  for (const row of items.results) {
+    const mealId = String(row.saved_meal_id)
+    const list = byMeal.get(mealId) ?? []
+    list.push(mapSavedMealItemRow(row))
+    byMeal.set(mealId, list)
+  }
+  return meals.results.map((row) => {
+    const list = byMeal.get(String(row.id)) ?? []
+    return {
+      id: String(row.id),
+      name: String(row.name),
+      createdAt: Number(row.created_at),
+      itemCount: list.length,
+      calories: Math.round(list.reduce((sum, item) => sum + item.calories, 0)),
+      protein: round(list.reduce((sum, item) => sum + item.protein, 0)),
+      items: list,
+    }
+  })
+}
+
+/** The items of one saved meal, or null when the member does not own that id. */
+export async function savedMealItems(
+  db: D1Database,
+  memberId: string,
+  id: string,
+): Promise<SavedMealItem[] | null> {
+  const owned = await db
+    .prepare('SELECT id FROM saved_meals WHERE id = ? AND member_id = ?')
+    .bind(id, memberId)
+    .first<{ id: string }>()
+  if (!owned) return null
+  const rows = await db
+    .prepare('SELECT * FROM saved_meal_items WHERE saved_meal_id = ? ORDER BY position, rowid')
+    .bind(id)
+    .all<Record<string, unknown>>()
+  return rows.results.map(mapSavedMealItemRow)
+}
+
+export async function createSavedMeal(
+  db: D1Database,
+  memberId: string,
+  name: string,
+  items: SavedMealItemInput[],
+): Promise<SavedMeal> {
+  const id = crypto.randomUUID()
+  const createdAt = Date.now()
+  const rows = items.map((item, index) => ({
+    id: crypto.randomUUID(),
+    item,
+    position: index,
+  }))
+  await db.batch([
+    db
+      .prepare('INSERT INTO saved_meals (id, member_id, name, created_at) VALUES (?, ?, ?, ?)')
+      .bind(id, memberId, name, createdAt),
+    ...rows.map((row) =>
+      db
+        .prepare(
+          `INSERT INTO saved_meal_items (id, saved_meal_id, food_id, custom_food_id, name, quantity,
+            unit, grams, calories, protein_g, carbs_g, fat_g, fiber_g, position)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          row.id,
+          id,
+          row.item.foodId ?? null,
+          row.item.customFoodId ?? null,
+          row.item.name,
+          row.item.quantity,
+          row.item.unit,
+          row.item.grams,
+          row.item.calories,
+          row.item.protein,
+          row.item.carbs,
+          row.item.fat,
+          row.item.fiber,
+          row.position,
+        ),
+    ),
+  ])
+  return {
+    id,
+    name,
+    createdAt,
+    itemCount: rows.length,
+    calories: Math.round(items.reduce((sum, item) => sum + item.calories, 0)),
+    protein: round(items.reduce((sum, item) => sum + item.protein, 0)),
+    items: rows.map((row) => ({
+      id: row.id,
+      name: row.item.name,
+      foodId: row.item.foodId ?? null,
+      customFoodId: row.item.customFoodId ?? null,
+      quantity: row.item.quantity,
+      unit: row.item.unit,
+      grams: row.item.grams,
+      calories: row.item.calories,
+      protein: row.item.protein,
+      carbs: row.item.carbs,
+      fat: row.item.fat,
+      fiber: row.item.fiber,
+    })),
+  }
+}
+
+/** Deletes a saved meal and its items. False when the id is not the member's. */
+export async function deleteSavedMeal(
+  db: D1Database,
+  memberId: string,
+  id: string,
+): Promise<boolean> {
+  const owned = await db
+    .prepare('SELECT id FROM saved_meals WHERE id = ? AND member_id = ?')
+    .bind(id, memberId)
+    .first<{ id: string }>()
+  if (!owned) return false
+  await db.batch([
+    db.prepare('DELETE FROM saved_meal_items WHERE saved_meal_id = ?').bind(id),
+    db.prepare('DELETE FROM saved_meals WHERE id = ? AND member_id = ?').bind(id, memberId),
+  ])
+  return true
+}
+
 export async function latestPlan(
   db: D1Database,
   memberId: string,
@@ -954,13 +1162,14 @@ export async function dietDay(
   memberId: string,
   day: string,
 ): Promise<DietDay> {
-  const [targets, plan, logs, bonus, custom, water, weekDaysLogged, recent] =
+  const [targets, plan, logs, bonus, custom, meals, water, weekDaysLogged, recent] =
     await Promise.all([
       getTargets(db, memberId),
       latestPlan(db, memberId),
       dietLogs(db, memberId, day),
       hasBonus(db, memberId, day),
       customFoods(db, memberId),
+      savedMeals(db, memberId),
       getWater(db, memberId, day),
       weekLoggedDays(db, memberId, day),
       recentFoods(db, memberId, 12),
@@ -977,6 +1186,7 @@ export async function dietDay(
       : 0,
     bonus,
     customFoods: custom,
+    savedMeals: meals,
     waterMl: water.ml,
     waterTargetMl: water.targetMl,
     weekDaysLogged,
