@@ -17,6 +17,7 @@ import { AdminDiet } from './AdminDiet'
 import { AdminFoodReview } from './AdminFoodReview'
 import { AdminSuggestions } from './AdminSuggestions'
 import { AdminPushBroadcast } from './AdminPushBroadcast'
+import { AdminAlerts } from './AdminAlerts'
 
 type Inside = {
   visitId: string
@@ -419,6 +420,7 @@ export function AdminPage() {
         </div>
       </section>
 
+      <AdminAlerts />
       <AdminSuggestions />
       <AdminPushBroadcast />
       <AdminDiet />

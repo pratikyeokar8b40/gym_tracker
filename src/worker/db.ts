@@ -156,11 +156,6 @@ const upgrades = [
   )`,
   'CREATE INDEX IF NOT EXISTS food_search_logs_status_time ON food_search_logs(status, created_at DESC)',
   'CREATE INDEX IF NOT EXISTS food_search_logs_query ON food_search_logs(query, created_at DESC)',
-  `CREATE TABLE IF NOT EXISTS rate_limits (
-    key TEXT PRIMARY KEY,
-    count INTEGER NOT NULL,
-    reset_at INTEGER NOT NULL
-  )`,
   `CREATE TABLE IF NOT EXISTS push_subscriptions (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL,
@@ -171,6 +166,35 @@ const upgrades = [
     created_at INTEGER NOT NULL
   )`,
   'CREATE INDEX IF NOT EXISTS push_subscriptions_user ON push_subscriptions(user_id, created_at DESC)',
+  // Native Android push tokens (FCM). The Capacitor WebView has no Web Push.
+  `CREATE TABLE IF NOT EXISTS native_push_tokens (
+    id TEXT PRIMARY KEY,
+    member_id TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'member',
+    platform TEXT NOT NULL DEFAULT 'android',
+    token TEXT NOT NULL UNIQUE,
+    device_label TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
+  'CREATE INDEX IF NOT EXISTS native_push_tokens_member ON native_push_tokens(member_id)',
+  'CREATE INDEX IF NOT EXISTS native_push_tokens_role ON native_push_tokens(role)',
+]
+
+/**
+ * Created on every cold start with IF NOT EXISTS, so a live database gets a new
+ * table even after its schema marker was set by an older release.
+ */
+const lateSchema = [
+  `CREATE TABLE IF NOT EXISTS member_notification_prefs (
+    user_id TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    preferred_slot TEXT NOT NULL DEFAULT 'none',
+    missed_slot_reminders INTEGER NOT NULL DEFAULT 1,
+    streak_reminders INTEGER NOT NULL DEFAULT 1,
+    last_reminded_date TEXT
+  )`,
+  'CREATE INDEX IF NOT EXISTS push_subscriptions_role ON push_subscriptions(role)',
 ]
 
 /**
@@ -189,6 +213,9 @@ const requiredColumns: [table: string, column: string, type: string][] = [
   ['progress', 'weight_kg', 'REAL'],
   ['progress', 'reps', 'INTEGER'],
   ['progress', 'exercise_id', 'TEXT'],
+  ['push_subscriptions', 'role', "TEXT NOT NULL DEFAULT 'member'"],
+  ['push_subscriptions', 'device_label', "TEXT NOT NULL DEFAULT ''"],
+  ['push_subscriptions', 'updated_at', 'INTEGER NOT NULL DEFAULT 0'],
 ]
 
 async function ensureColumns(db: D1Database): Promise<void> {
@@ -210,26 +237,35 @@ async function ensureColumns(db: D1Database): Promise<void> {
   }
 }
 
+/**
+ * Bump this when a table or column is added. A returning isolate then pays one
+ * indexed read, not the full create/upgrade batch on every request. The old
+ * code ran every statement on each new request because the binding wrapper is
+ * not stable, which made a cold summary take seconds.
+ */
+const SCHEMA_VERSION = 'schema_v17'
+
 export function ensureSchema(db: D1Database): Promise<void> {
   let pending = ready.get(db)
   if (!pending) {
     pending = (async () => {
       const done = await db
-        .prepare("SELECT value FROM app_meta WHERE key = 'schema_v11' LIMIT 1")
+        .prepare('SELECT value FROM app_meta WHERE key = ? LIMIT 1')
+        .bind(SCHEMA_VERSION)
         .first<{ value: string }>()
         .catch(() => null)
-      if (done?.value !== '1') {
-        await db.batch(schema.map((sql) => db.prepare(sql)))
-        for (const sql of upgrades)
-          await db.prepare(sql).run().catch(() => undefined)
-        await db
-          .prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('schema_v11', '1')")
-          .run()
-          .catch(() => undefined)
-      }
-      // This runs even when the marker is present: a row written by an older
-      // release must not block the columns a newer release needs.
+      if (done?.value === '1') return
+      await db.batch(schema.map((sql) => db.prepare(sql)))
+      for (const sql of upgrades)
+        await db.prepare(sql).run().catch(() => undefined)
       await ensureColumns(db)
+      for (const sql of lateSchema)
+        await db.prepare(sql).run().catch(() => undefined)
+      await db
+        .prepare('INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)')
+        .bind(SCHEMA_VERSION, '1')
+        .run()
+        .catch(() => undefined)
     })().catch((error) => {
       ready.delete(db)
       throw error
@@ -256,6 +292,8 @@ export type MemberRow = {
   role: Role
   active: number
   joined_at: number
+  /** True only on the call that inserted this row (first sign-in). */
+  created?: boolean
 }
 
 export async function loadMember(
@@ -272,19 +310,26 @@ export async function loadMember(
  * Resolves the signed-in account to a member row. The first account on a fresh
  * database becomes the admin; an admin-created row with a matching email is
  * claimed on first sign-in; anyone else joins pending approval.
+ *
+ * Claiming by email is an account takeover primitive if the address is not
+ * proven: an unverified signup using a pre-created email would inherit that
+ * row. So a row is claimed only when the identity provider says the address is
+ * confirmed, and never when that row is already an admin — an admin is promoted
+ * by another admin after they sign in.
  */
 export async function bootstrapMember(
   db: D1Database,
   user: { sub: string; name?: string; email?: string },
+  options: { emailVerified?: boolean } = {},
 ): Promise<MemberRow> {
   const existing = await loadMember(db, user.sub)
-  if (existing) return existing
+  if (existing) return { ...existing, created: false }
   const now = Date.now()
-  const email = (user.email || '').trim().toLowerCase()
+  const email = options.emailVerified === true ? (user.email || '').trim().toLowerCase() : ''
   if (email) {
     const pending = await db
       .prepare(
-        'SELECT * FROM members WHERE user_sub IS NULL AND email = ? AND email != ? LIMIT 1',
+        "SELECT * FROM members WHERE user_sub IS NULL AND email = ? AND email != ? AND role != 'admin' LIMIT 1",
       )
       .bind(email, '')
       .first<MemberRow>()
@@ -293,7 +338,7 @@ export async function bootstrapMember(
         .prepare('UPDATE members SET user_sub = ? WHERE id = ?')
         .bind(user.sub, pending.id)
         .run()
-      return { ...pending, user_sub: user.sub }
+      return { ...pending, user_sub: user.sub, created: false }
     }
   }
   const admins = await db
@@ -318,6 +363,7 @@ export async function bootstrapMember(
     role: isFirst ? 'admin' : 'member',
     active: isFirst ? 1 : 0,
     joined_at: now,
+    created: true,
   }
   try {
     await db
@@ -502,13 +548,13 @@ type LeaderRaw = {
   inside: number
 }
 
-export async function leaderboard(
-  db: D1Database,
-  limit = 50,
-): Promise<LeaderRow[]> {
+/** Prepared board query, so the public summary can batch it with its counts. */
+export function leaderboardStatement(db: {
+  prepare(query: string): D1PreparedStatement
+}): D1PreparedStatement {
   const since = Date.now() - WINDOW_MS
   const open = Date.now() - OPEN_MS
-  const rows = await db
+  return db
     .prepare(
       `SELECT m.nickname,
         (SELECT COUNT(*) FROM visits v WHERE v.member_id = m.id AND v.checked_in_at >= ?1) AS visits,
@@ -522,8 +568,10 @@ export async function leaderboard(
        FROM members m WHERE m.active = 1`,
     )
     .bind(since, open, istDay(since))
-    .all<LeaderRaw>()
-  return rows.results
+}
+
+export function rankLeaderboard(rows: LeaderRaw[], limit = 50): LeaderRow[] {
+  return rows
     .map((row) => ({
       nickname: row.nickname,
       points:
@@ -539,6 +587,14 @@ export async function leaderboard(
     .sort((a, b) => b.points - a.points || b.visits - a.visits)
     .slice(0, limit)
     .map((row, index) => ({ rank: index + 1, ...row }))
+}
+
+export async function leaderboard(
+  db: D1Database,
+  limit = 50,
+): Promise<LeaderRow[]> {
+  const rows = await leaderboardStatement(db).all<LeaderRaw>()
+  return rankLeaderboard(rows.results, limit)
 }
 
 export async function occupancy(db: D1Database): Promise<number> {

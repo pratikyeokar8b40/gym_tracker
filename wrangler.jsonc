@@ -8,6 +8,40 @@
     "run_worker_first": true,
     "not_found_handling": "single-page-application"
   },
+  // 10:00, 15:00 and 21:00 IST (UTC 04:30, 09:30, 15:30): one gentle
+  // missed-slot reminder per member per day.
+  "triggers": {
+    "crons": ["30 4 * * *", "30 9 * * *", "30 15 * * *"]
+  },
+  // Cloudflare edge rate limiting. The Worker also has an in-isolate limiter,
+  // so local dev and any isolate still refuse a single-client flood.
+  "ratelimits": [
+    {
+      "name": "RATE_LIMITER_PUBLIC",
+      "namespace_id": "1001",
+      "simple": { "limit": 90, "period": 60 }
+    },
+    {
+      "name": "RATE_LIMITER_SEARCH",
+      "namespace_id": "1002",
+      "simple": { "limit": 40, "period": 60 }
+    },
+    {
+      "name": "RATE_LIMITER_WRITE",
+      "namespace_id": "1003",
+      "simple": { "limit": 45, "period": 60 }
+    }
+  ],
+  // One shared counter per IP, so a flood that spreads over several Cloudflare
+  // locations still hits one limit.
+  "durable_objects": {
+    "bindings": [{ "name": "IP_LIMITER", "class_name": "IpLimiter" }]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["IpLimiter"] },
+    { "tag": "v2", "new_sqlite_classes": ["PublicCache"] },
+    { "tag": "v3", "deleted_classes": ["PublicCache"] }
+  ],
   // Only local data during development. Sites provisions its own database.
   "d1_databases": [
     { "binding": "DB", "database_name": "web-app", "database_id": "b7e5046e-8665-422e-bed1-e256183d4048" }

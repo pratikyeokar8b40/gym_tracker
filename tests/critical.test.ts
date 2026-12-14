@@ -46,7 +46,10 @@ afterAll(() => runtime.dispose())
 
 const app = createApp(async (request) => {
   const sub = request.headers.get('test-user')
-  return sub ? { sub } : null
+  if (!sub) return null
+  const email = request.headers.get('test-email')
+  const verified = request.headers.get('test-verified') === '1'
+  return { sub, ...(email ? { email } : {}), ...(verified ? { emailVerified: true } : {}) }
 })
 
 const call = (
@@ -70,6 +73,31 @@ const call = (
     env,
   )
 const json = async <T>(response: Response) => (await response.json()) as T
+
+/** Same app, but the identity can carry an email and a verified flag. */
+const identityCall = (
+  path: string,
+  who: { sub: string; email?: string; verified?: boolean },
+) =>
+  app.request(
+    `https://gym.example.test${path}`,
+    {
+      headers: {
+        Origin: env.APP_ORIGIN!,
+        'Content-Type': 'application/json',
+        'test-user': who.sub,
+        ...(who.email ? { 'test-email': who.email } : {}),
+        ...(who.verified ? { 'test-verified': '1' } : {}),
+      },
+    },
+    env,
+  )
+
+/** The Miniflare database is always bound in this file. */
+const db = () => env.DB as D1Database
+
+const MEMBER_INSERT =
+  'INSERT INTO members (id, user_sub, name, nickname, phone, email, plan, role, active, joined_at) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)'
 
 const PRIVATE: [string, string][] = [
   ['/api/me', 'GET'],
@@ -430,3 +458,111 @@ test('barcode product creation normalizes servings, attaches portions, and refus
   expect(loggedBody.log.protein).toBe(30)
 
   await call(`/api/diet/logs/${loggedBody.log.id}`, 'owner-critical', 'DELETE')}, 60_000)
+
+test('an unverified email never claims a pre-created member or admin row', async () => {
+  const now = Date.now()
+  await db().prepare(MEMBER_INSERT)
+    .bind('pre-admin', 'Gym Owner', 'PreOwner', '', 'boss@gym.example.test', 'monthly', 'admin', 1, now)
+    .run()
+  await db().prepare(MEMBER_INSERT)
+    .bind('pre-member', 'New Member', 'PreNewbie', '', 'newbie@gym.example.test', 'monthly', 'member', 1, now + 1)
+    .run()
+
+  // An unproven address that matches a pre-created admin row gets a plain
+  // member row of its own, and the admin row keeps its NULL link.
+  expect(
+    (await identityCall('/api/me', { sub: 'attacker-critical', email: 'boss@gym.example.test' })).status,
+  ).toBe(200)
+  const created = await db().prepare(
+    'SELECT id, role, email FROM members WHERE user_sub = ?',
+  )
+    .bind('attacker-critical')
+    .first<{ id: string; role: string; email: string }>()
+  expect(created?.role).toBe('member')
+  expect(created?.id).not.toBe('pre-admin')
+  expect(
+    await db().prepare('SELECT user_sub, role FROM members WHERE id = ?').bind('pre-admin').first(),
+  ).toEqual({ user_sub: null, role: 'admin' })
+
+  // The same applies to a pre-created member row while the address is unproven.
+  expect(
+    (await identityCall('/api/me', { sub: 'unverified-critical', email: 'newbie@gym.example.test' })).status,
+  ).toBe(200)
+  expect(
+    await db().prepare('SELECT user_sub FROM members WHERE id = ?').bind('pre-member').first(),
+  ).toEqual({ user_sub: null })
+  expect(
+    await db().prepare('SELECT role FROM members WHERE user_sub = ?').bind('unverified-critical').first(),
+  ).toEqual({ role: 'member' })
+
+  // A confirmed address still claims the pre-created member row.
+  expect(
+    (
+      await identityCall('/api/me', {
+        sub: 'verified-critical',
+        email: 'newbie@gym.example.test',
+        verified: true,
+      })
+    ).status,
+  ).toBe(200)
+  expect(
+    await db().prepare('SELECT user_sub FROM members WHERE id = ?').bind('pre-member').first(),
+  ).toEqual({ user_sub: 'verified-critical' })
+  expect(
+    await db().prepare('SELECT role FROM members WHERE user_sub = ?').bind('verified-critical').first(),
+  ).toEqual({ role: 'member' })
+})
+
+test('a malformed exerciseId is refused with 400 instead of reaching D1', async () => {
+  const opened = await json<{ sessionId: string }>(
+    await call('/api/logs/sessions', 'owner-critical', 'POST', {}),
+  )
+  for (const exerciseId of ["x' OR 1=1--", '<img onerror=alert(1)>', 'a'.repeat(121), 42]) {
+    const response = await call('/api/logs/sets', 'owner-critical', 'POST', {
+      sessionId: opened.sessionId,
+      exerciseId,
+      weightKg: 100,
+      reps: 5,
+    })
+    expect({ exerciseId, status: response.status }).toEqual({ exerciseId, status: 400 })
+    expect(await json<{ error: string }>(response)).toEqual({ error: 'Invalid exerciseId format.' })
+  }
+  expect(
+    (
+      await call('/api/logs/sets', 'owner-critical', 'POST', {
+        sessionId: opened.sessionId,
+        exerciseId: 'Squat',
+        weightKg: 100,
+        reps: 5,
+      })
+    ).status,
+  ).toBe(201)
+  expect(
+    (await call('/api/me/sets?exerciseId=' + encodeURIComponent("x' OR 1=1--"), 'owner-critical')).status,
+  ).toBe(400)
+  // Real catalog ids, including the long generated ones, still pass.
+  expect(
+    (
+      await call('/api/logs/sets', 'owner-critical', 'POST', {
+        sessionId: opened.sessionId,
+        exerciseId: 'dumbbell_seated_one_arm_bicep_curl_on_exercise_ball_with_leg_rai_1679',
+        weightKg: 10,
+        reps: 12,
+      })
+    ).status,
+  ).toBe(201)
+})
+
+test('suggestions store plain text, never raw HTML', async () => {
+  const created = await call('/api/suggestions', 'owner-critical', 'POST', {
+    category: 'app',
+    message: '<img src=x onerror=alert(1)> the timer is slow',
+  })
+  expect(created.status).toBe(201)
+  const stored = await db().prepare('SELECT message FROM suggestions WHERE id = ?')
+    .bind((await json<{ suggestion: { id: string } }>(created)).suggestion.id)
+    .first<{ message: string }>()
+  expect(stored?.message).not.toContain('<')
+  expect(stored?.message).not.toContain('>')
+  expect(stored?.message).toContain('the timer is slow')
+})

@@ -33,6 +33,7 @@ import type { AppVersionInfo } from '../shared/appVersion'
 import type { Me, ProgressEntry, Session } from '../shared/types'
 import { GYM } from '../shared/config'
 import { checkForAppUpdate, subscribeAppUpdate } from './appUpdate'
+import { refreshNativePush } from './nativePush'
 import {
   AppContext,
   Link,
@@ -53,6 +54,7 @@ import {
 } from './floorState'
 import { MEDIA_CREDITS } from '../utils/exerciseMedia'
 import { ForceUpdateModal } from './components/ForceUpdateModal'
+import { NotificationPrompt } from './components/NotificationPrompt'
 import { InstallButton } from './components/InstallButton'
 import {
   signOutNow,
@@ -452,6 +454,13 @@ function App() {
     return () => window.clearTimeout(timer)
   }, [])
 
+  // Android keeps its own push token. When the member already allowed alerts,
+  // save the token again so a reinstall or a token rotation still delivers.
+  useEffect(() => {
+    if (!ready || !session?.user) return
+    void refreshNativePush()
+  }, [ready, session?.user?.sub])
+
   // A dead network must not leave the app on a skeleton forever. After 8 s the
   // boot shows a retry panel, so a slow phone never flashes the signed-out page.
   useEffect(() => {
@@ -716,6 +725,8 @@ function App() {
 
       <FloatingFloorBar path={path} />
       <MobileNav path={path} />
+
+      <NotificationPrompt />
 
       <footer className="footer">
         <div className="wrap footer-inner">

@@ -42,8 +42,20 @@ export function AdminSuggestions() {
     }
   }, [])
 
+  // New suggestions arrive without a manual refresh.
   useEffect(() => {
     void load(filter)
+    const sync = () => {
+      if (document.visibilityState === 'visible') void load(filter)
+    }
+    const timer = window.setInterval(sync, 20_000)
+    window.addEventListener('focus', sync)
+    document.addEventListener('visibilitychange', sync)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', sync)
+      document.removeEventListener('visibilitychange', sync)
+    }
   }, [filter, load])
 
   async function run(task: () => Promise<unknown>, message: string) {

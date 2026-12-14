@@ -5,7 +5,6 @@ import type { DietGoal, Gender, MemberOverview } from '../../shared/types'
 import { GOALS, GYM } from '../../shared/config'
 import { Link, api, readCached, useApp, writeCached } from '../core'
 import { GENDERS, isGoalId, saveDetails } from '../profile'
-import { SuggestionBox } from '../components/SuggestionBox'
 import { NotificationsToggle } from '../components/NotificationsToggle'
 import { readProfile } from '../../shared/profile'
 import {
@@ -220,6 +219,8 @@ export function ProfilePage() {
           </dl>
         </section>
       </div>
+
+      <NotificationsToggle />
 
       <section className="panel" aria-label="Your activity">
         <div className="me-rank-head">
@@ -541,9 +542,9 @@ export function ProfilePage() {
         </form>
       </section>
 
-      <NotificationsToggle />
+      
 
-      <SuggestionBox />
+      
 
       <p className="muted small me-foot">
         <Trophy size={12} strokeWidth={1.6} aria-hidden="true" /> Rank and points

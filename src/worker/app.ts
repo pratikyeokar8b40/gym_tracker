@@ -1,7 +1,7 @@
 import { isSameOriginRequest } from '@freebuff/auth'
 import { readProfile } from '../shared/profile'
 import { calculateBodyTargets } from '../shared/nutritionCalc'
-import type { FreebuffUser } from '@freebuff/auth'
+import type { AppUser } from './auth'
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import {
@@ -20,12 +20,15 @@ import {
   ensureLocalDemo,
   ensureSchema,
   leaderboard,
+  leaderboardStatement,
+  rankLeaderboard,
   listMembers,
   loadMember,
   memberProgress,
   memberOverview,
   memberStats,
   occupancy,
+  OPEN_MS,
   sessionsThisWeek,
   toMe,
   type MemberRow,
@@ -86,6 +89,18 @@ import {
   type Subscription,
   type Vapid,
 } from './webpush'
+import {
+  isSlotChoice,
+  pushToMember,
+  pushToRole,
+  vapidFrom,
+  type SlotChoice,
+} from './notify'
+import {
+  deleteNativeToken,
+  nativeToAll,
+  saveNativeToken,
+} from './nativepush'
 import { verifyTurnstileRequest } from './turnstile'
 import { GYM } from '../shared/config'
 import { APP_RELEASE, type AppVersionInfo } from '../shared/appVersion'
@@ -99,12 +114,12 @@ import type {
   SuggestionStatus,
 } from '../shared/types'
 
-type AppVariables = { verifiedUser?: FreebuffUser }
+type AppVariables = { verifiedUser?: AppUser }
 type AppContext = { Bindings: Env; Variables: AppVariables }
-type Authenticate = (request: Request, env: Env) => Promise<FreebuffUser | null>
+type Authenticate = (request: Request, env: Env) => Promise<AppUser | null>
 type Ctx = Context<AppContext>
 
-type Resolved = { error: Response } | { user: FreebuffUser; db: D1Database; member: MemberRow }
+type Resolved = { error: Response } | { user: AppUser; db: D1Database; member: MemberRow }
 
 function bad(c: Ctx, message: string) {
   return c.json({ error: message }, 400)
@@ -168,12 +183,106 @@ async function resolve(c: Ctx, authenticate: Authenticate): Promise<Resolved> {
     }
   await ensureSchema(db)
   if (isLocalPreview(c.req.raw, c.env)) await ensureLocalDemo(db, user.sub)
-  const member = await bootstrapMember(db, user)
+  const member = await bootstrapMember(db, user, {
+    emailVerified: user.emailVerified === true,
+  })
+  notifyAdminsOfNewMember(c, member)
   return { user, db, member }
+}
+
+/** Runs a push after the response, so it never slows down the request. */
+function waitPush(c: Ctx, task: Promise<unknown>): void {
+  const done = task.catch(() => undefined)
+  try {
+    c.executionCtx.waitUntil(done)
+  } catch {
+    void done
+  }
+}
+
+type ExternalFoodResult = Awaited<ReturnType<typeof fetchAndAutoSaveFoods>>
+const externalFlights = new WeakMap<
+  D1Database,
+  Map<string, Promise<ExternalFoodResult>>
+>()
+
+/**
+ * 50 concurrent searches for the same food share one USDA/Open Food Facts
+ * lookup; every caller awaits the same promise.
+ */
+function coalescedExternalFoods(
+  ...args: Parameters<typeof fetchAndAutoSaveFoods>
+): Promise<ExternalFoodResult> {
+  const db = args[0]
+  let flights = externalFlights.get(db)
+  if (!flights) {
+    flights = new Map()
+    externalFlights.set(db, flights)
+  }
+  const options = args[3]
+  const key = `${String(args[2] ?? '').trim().toLowerCase()}|${
+    options ? JSON.stringify(options) : ''
+  }`
+  const existing = flights.get(key)
+  if (existing) return existing
+  const task = fetchAndAutoSaveFoods(...args)
+  flights.set(key, task)
+  const clear = () => {
+    if (flights && flights.get(key) === task) flights.delete(key)
+  }
+  task.then(clear, clear)
+  return task
+}
+
+/** First sign-in only: every subscribed admin device gets one alert. */
+function notifyAdminsOfNewMember(c: Ctx, member: MemberRow): void {
+  if (!member.created || member.role === 'admin' || !c.env.DB) return
+  waitPush(
+    c,
+    pushToRole(c.env.DB, c.env, 'admin', {
+      title: 'New member signed in',
+      body: `${member.name || member.nickname} just signed in to IRONHOUSE for the first time.`,
+      url: '/admin',
+    }),
+  )
 }
 
 const text = (value: unknown, max: number) =>
   typeof value === 'string' ? value.trim().slice(0, max) : ''
+
+/**
+ * Movement ids are catalog slugs: letters, digits, "_" and "-" only. The cap is
+ * 120 to match the column limit, because a few generated catalog ids run past
+ * 64 characters. Anything else is rejected before it can reach workout_sets.
+ */
+const EXERCISE_ID_MAX = 120
+const EXERCISE_ID_RE = new RegExp(`^[A-Za-z0-9_-]{1,${EXERCISE_ID_MAX}}$`)
+const isExerciseId = (value: unknown): value is string =>
+  typeof value === 'string' && EXERCISE_ID_RE.test(value)
+
+/** A path segment that is not valid percent-encoding decodes to "". */
+const decodeSegment = (value: string) => {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * Free text stored in D1 (suggestions and replies) is plain text only. Control
+ * characters and HTML tags are removed so a payload such as
+ * `<img onerror=...>` can never be saved, even if a future email, export or
+ * admin screen renders the value without escaping.
+ */
+const plainText = (value: unknown, max: number) =>
+  text(value, max * 2)
+    .replace(/<\/?[a-z][^>]*>/gi, ' ')
+    .replace(/[<>]/g, '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max)
 
 function androidReleaseConfig(env: Env, clientBuild?: number | null): AppVersionInfo {
   const configuredMin = Number.parseInt(String(env.MIN_ANDROID_BUILD ?? '').trim(), 10)
@@ -202,50 +311,151 @@ function androidReleaseConfig(env: Env, clientBuild?: number | null): AppVersion
 const RATE_WINDOW_MS = 60_000
 const RATE_SEARCH_MAX = 30
 const RATE_EXTERNAL_MAX = 15
-const RATE_WRITE_MAX = 60
-const rateBuckets = new Map<string, { count: number; resetAt: number }>()
+const RATE_WRITE_MAX = 45
+const RATE_PUBLIC_MAX = 90
+const RATE_READ_MAX = 300
+const RATE_AUTH_MAX = 20
+const HEAVY_MAX_CONCURRENT = 25
+type RateResult = { ok: boolean; remaining: number; retryAfter: number }
 
-async function checkRateLimit(
-  db: D1Database,
+type EdgeRateLimiter = {
+  limit(input: { key: string }): Promise<{ success: boolean }>
+}
+
+type EdgeRateName =
+  | 'RATE_LIMITER_PUBLIC'
+  | 'RATE_LIMITER_SEARCH'
+  | 'RATE_LIMITER_WRITE'
+
+/**
+ * Every limit is checked in isolate memory first, so a flood is refused before
+ * a D1 write or an external fetch. The optional Cloudflare rate-limiting
+ * binding adds the same key at the edge, across isolates.
+ */
+const memoryRateBuckets = new Map<string, { count: number; resetAt: number }>()
+
+function memoryRate(
   key: string,
   max: number,
-): Promise<{ ok: boolean; remaining: number; retryAfter: number }> {
+  windowMs = RATE_WINDOW_MS,
+): RateResult {
   const now = Date.now()
-  const nextReset = now + RATE_WINDOW_MS
-  try {
-    const row = await db
-      .prepare(
-        `INSERT INTO rate_limits (key, count, reset_at)
-         VALUES (?1, 1, ?2)
-         ON CONFLICT(key) DO UPDATE SET
-           count = CASE WHEN rate_limits.reset_at <= ?3 THEN 1 ELSE rate_limits.count + 1 END,
-           reset_at = CASE WHEN rate_limits.reset_at <= ?3 THEN ?2 ELSE rate_limits.reset_at END
-         RETURNING count, reset_at`,
-      )
-      .bind(key, nextReset, now)
-      .first<{ count: number; reset_at: number }>()
-    if (row) {
-      const remaining = Math.max(0, max - row.count)
-      const retryAfter = Math.max(1, Math.ceil((row.reset_at - now) / 1000))
-      return { ok: row.count <= max, remaining, retryAfter }
-    }
-  } catch {
-    // Fall back to isolate memory bucket if rate_limits table isn't ready yet.
+  if (memoryRateBuckets.size > 5000) {
+    for (const [k, v] of memoryRateBuckets)
+      if (v.resetAt <= now) memoryRateBuckets.delete(k)
   }
-  if (rateBuckets.size > 1000) {
-    for (const [k, v] of rateBuckets) {
-      if (v.resetAt <= now) rateBuckets.delete(k)
-    }
-  }
-  const current = rateBuckets.get(key)
+  const current = memoryRateBuckets.get(key)
   if (!current || current.resetAt <= now) {
-    rateBuckets.set(key, { count: 1, resetAt: nextReset })
+    memoryRateBuckets.set(key, { count: 1, resetAt: now + windowMs })
     return { ok: true, remaining: Math.max(0, max - 1), retryAfter: 60 }
   }
   current.count += 1
-  const remaining = Math.max(0, max - current.count)
-  const retryAfter = Math.max(1, Math.ceil((current.resetAt - now) / 1000))
-  return { ok: current.count <= max, remaining, retryAfter }
+  return {
+    ok: current.count <= max,
+    remaining: Math.max(0, max - current.count),
+    retryAfter: Math.max(1, Math.ceil((current.resetAt - now) / 1000)),
+  }
+}
+
+async function edgeRate(
+  env: Env,
+  name: EdgeRateName,
+  key: string,
+): Promise<boolean | null> {
+  const binding = (env as unknown as Record<string, unknown>)[name] as
+    | EdgeRateLimiter
+    | undefined
+  if (!binding || typeof binding.limit !== 'function') return null
+  try {
+    const out = await binding.limit({ key })
+    return out.success === true
+  } catch {
+    return null
+  }
+}
+
+async function takeRate(
+  env: Env,
+  name: EdgeRateName,
+  key: string,
+  max: number,
+): Promise<RateResult> {
+  const local = memoryRate(key, max)
+  if (!local.ok) return local
+  const edge = await edgeRate(env, name, key)
+  return edge === false ? { ...local, ok: false, remaining: 0 } : local
+}
+
+/** Shared counter through the Durable Object, exact across locations. */
+async function sharedPublicRate(
+  env: Env,
+  key: string,
+  max: number,
+): Promise<RateResult | null> {
+  const ns = env.IP_LIMITER
+  if (!ns) return null
+  try {
+    const res = await ns
+      .get(ns.idFromName(key))
+      .fetch(`https://limiter/?max=${max}&window=${RATE_WINDOW_MS}`)
+    if (!res.ok) return null
+    const body = (await res.json()) as RateResult
+    return typeof body?.ok === 'boolean' ? body : null
+  } catch {
+    return null
+  }
+}
+
+function runAfter(c: Ctx, task: Promise<unknown>): void {
+  const done = task.catch(() => undefined)
+  try {
+    c.executionCtx.waitUntil(done)
+  } catch {
+    void done
+  }
+}
+
+function clientIp(c: Ctx): string {
+  return (
+    c.req.header('CF-Connecting-IP') ??
+    c.req.header('X-Forwarded-For') ??
+    'unknown'
+  )
+}
+
+function rateLimited(
+  c: Ctx,
+  result: RateResult,
+  message = 'Too many requests, please slow down',
+) {
+  c.header('Retry-After', String(Math.max(1, result.retryAfter)))
+  return c.json({ error: message }, 429)
+}
+
+/** Active heavy D1/external requests in this isolate. */
+let activeHeavy = 0
+
+/**
+ * Sheds excess heavy work with a fast 503 instead of queueing until the D1
+ * timeout (524/1102). Cached reads never reach this guard.
+ */
+async function withHeavySlot(
+  c: Ctx,
+  task: () => Promise<Response>,
+): Promise<Response> {
+  if (activeHeavy >= HEAVY_MAX_CONCURRENT) {
+    c.header('Retry-After', '2')
+    return c.json(
+      { error: 'The floor is busy right now. Please try again in a moment.' },
+      503,
+    )
+  }
+  activeHeavy += 1
+  try {
+    return await task()
+  } finally {
+    activeHeavy -= 1
+  }
 }
 
 const CSP_POLICY =
@@ -268,25 +478,152 @@ type SummaryBody = {
  * `ensureSchema` uses) and keeps unrelated databases — tests, previews — from
  * ever sharing an entry.
  */
-const summaryMemo = new WeakMap<D1Database, { at: number; body: SummaryBody }>()
+// One production database per isolate, so a plain module memo is the right
+// shape: a WeakMap keyed by the binding object missed whenever the runtime
+// handed the handler a new binding wrapper.
+let summaryMemo: { at: number; body: SummaryBody } | null = null
 const SUMMARY_TTL_MS = 10_000
 
-function summaryCached(db: D1Database): SummaryBody | null {
-  const hit = summaryMemo.get(db)
-  if (!hit) return null
-  if (Date.now() - hit.at >= SUMMARY_TTL_MS) {
-    summaryMemo.delete(db)
-    return null
-  }
-  return hit.body
+const SUMMARY_STALE_MS = 5 * 60_000
+
+function summaryCached(): SummaryBody | null {
+  if (!summaryMemo) return null
+  if (Date.now() - summaryMemo.at >= SUMMARY_TTL_MS) return null
+  return summaryMemo.body
 }
 
-function rememberSummary(db: D1Database, body: SummaryBody): void {
+function summaryStale(): SummaryBody | null {
+  if (!summaryMemo) return null
+  if (Date.now() - summaryMemo.at >= SUMMARY_STALE_MS) return null
+  return summaryMemo.body
+}
+
+function rememberSummary(body: SummaryBody): void {
   try {
-    summaryMemo.set(db, { at: Date.now(), body })
+    summaryMemo = { at: Date.now(), body }
   } catch {
     // A memo is best-effort; it must never fail the response.
   }
+}
+
+/**
+ * Single-flight: 100 tabs that all miss the cache at the same moment await
+ * one D1 refresh instead of starting 100 of them.
+ */
+let summaryFlightTask: Promise<SummaryBody> | null = null
+
+function summaryFlight(db: D1Database): Promise<SummaryBody> {
+  if (summaryFlightTask) return summaryFlightTask
+  // One D1 batch is one round trip: the cold summary no longer waits for four
+  // separate responses from the database.
+  // `first-unconstrained` sends the read to the closest D1 replica once read
+  // replication is on; today it simply reads the primary.
+  const reader = db.withSession ? db.withSession('first-unconstrained') : db
+  const query = () =>
+    reader.batch([
+      reader
+        .prepare(
+          'SELECT COUNT(DISTINCT member_id) AS n FROM visits WHERE checked_out_at IS NULL AND checked_in_at >= ?',
+        )
+        .bind(Date.now() - OPEN_MS),
+      reader
+        .prepare('SELECT COUNT(*) AS n FROM visits WHERE checked_in_at >= ?')
+        .bind(Date.now() - 7 * 24 * 60 * 60 * 1000),
+      reader.prepare('SELECT COUNT(*) AS n FROM members WHERE active = 1'),
+      leaderboardStatement(reader),
+    ])
+  const task = (async (): Promise<SummaryBody> => {
+    // A live database already has its tables. Only a first-ever request pays
+    // for the schema check, and then it retries once after creating them.
+    let rows: Awaited<ReturnType<typeof query>>
+    try {
+      rows = await query()
+    } catch {
+      await ensureSchema(db)
+      rows = await query()
+    }
+    const first = <T,>(index: number) =>
+      rows[index]?.results?.[0] as T | undefined
+    const body: SummaryBody = {
+      occupancy: first<{ n: number }>(0)?.n ?? 0,
+      members: first<{ n: number }>(2)?.n ?? 0,
+      sessionsWeek: first<{ n: number }>(1)?.n ?? 0,
+      leaderboard: rankLeaderboard(
+        (rows[3]?.results ?? []) as Parameters<typeof rankLeaderboard>[0],
+        50,
+      ),
+    }
+    rememberSummary(body)
+    return body
+  })()
+  summaryFlightTask = task
+  const clear = () => {
+    if (summaryFlightTask === task) summaryFlightTask = null
+  }
+  task.then(clear, clear)
+  return task
+}
+
+type FloorBody = {
+  live_count: number
+  capacity: number
+  status: string
+  last_updated: number
+}
+
+let floorMemo: { at: number; body: FloorBody } | null = null
+const FLOOR_TTL_MS = 5_000
+let floorFlightTask: Promise<FloorBody> | null = null
+
+const FLOOR_STALE_MS = 60_000
+
+function floorCached(): FloorBody | null {
+  if (!floorMemo) return null
+  if (Date.now() - floorMemo.at >= FLOOR_TTL_MS) return null
+  return floorMemo.body
+}
+
+function floorStale(): FloorBody | null {
+  if (!floorMemo) return null
+  if (Date.now() - floorMemo.at >= FLOOR_STALE_MS) return null
+  return floorMemo.body
+}
+
+function floorFlight(db: D1Database): Promise<FloorBody> {
+  if (floorFlightTask) return floorFlightTask
+  const reader = db.withSession ? db.withSession('first-unconstrained') : db
+  const query = () =>
+    reader
+      .prepare(
+        'SELECT COUNT(*) AS n, MAX(updated_at) AS last FROM gym_presence WHERE is_inside = 1',
+      )
+      .first<{ n: number; last: number | null }>()
+  const task = (async (): Promise<FloorBody> => {
+    let row: Awaited<ReturnType<typeof query>>
+    try {
+      row = await query()
+    } catch {
+      await ensureSchema(db)
+      row = await query()
+    }
+    const live = row?.n ?? 0
+    const capacity = GYM.capacity
+    const fill = capacity > 0 ? live / capacity : 0
+    const body: FloorBody = {
+      live_count: live,
+      capacity,
+      status: fill >= 0.85 ? 'peak' : fill >= 0.45 ? 'moderate' : 'calm',
+      last_updated: row?.last ?? Date.now(),
+    }
+    floorMemo = { at: Date.now(), body }
+    return body
+  })()
+  floorFlightTask = task
+  const clear = () => {
+    if (floorFlightTask === task) floorFlightTask = null
+  }
+  task.then(clear, clear)
+  return task
 }
 
 /** Constant-time compare, so the shared device secret leaks no timing signal. */
@@ -325,7 +662,16 @@ export function createApp(authenticate: Authenticate = currentUser) {
     headers.set('X-Frame-Options', 'DENY')
     headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')
     headers.set('Permissions-Policy', 'camera=(), geolocation=(), microphone=(self)')
-    headers.set('Content-Security-Policy', CSP_POLICY)
+    // Vite's dev server injects an inline React refresh preamble.
+    headers.set(
+      'Content-Security-Policy',
+      isLocalPreview(c.req.raw, c.env)
+        ? CSP_POLICY.replace(
+            "script-src 'self'",
+            "script-src 'self' 'unsafe-inline'",
+          )
+        : CSP_POLICY,
+    )
     if (c.req.url.startsWith('https://')) {
       headers.set('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload')
     }
@@ -334,6 +680,57 @@ export function createApp(authenticate: Authenticate = currentUser) {
       statusText: c.res.statusText,
       headers,
     })
+  })
+  /**
+   * Public read budget per IP. A dashboard that polls every few seconds stays
+   * far under it; a single-IP flood gets a fast 429 before any D1 work.
+   */
+  const PUBLIC_READ_PATHS = new Set([
+    '/api/public/summary',
+    '/api/floor/live-count',
+    '/api/health',
+  ])
+  app.use('/api/*', async (c, next) => {
+    if (c.req.method !== 'GET' && c.req.method !== 'HEAD') return next()
+    const isPublic = PUBLIC_READ_PATHS.has(c.req.path)
+    const key = `read:ip:${clientIp(c)}`
+    let limit: RateResult
+    if (isPublic) {
+      // Memory is the fast local gate. The Durable Object is one shared
+      // counter per IP, so a burst that spreads over several locations still
+      // hits the same limit. The edge binding is the fallback when the object
+      // is not reachable yet.
+      const local = memoryRate(key, RATE_PUBLIC_MAX)
+      if (!local.ok) limit = local
+      else {
+        const shared = await sharedPublicRate(c.env, key, RATE_PUBLIC_MAX)
+        if (shared) limit = shared
+        else {
+          const edge = await edgeRate(c.env, 'RATE_LIMITER_PUBLIC', key)
+          limit = edge === false ? { ...local, ok: false, remaining: 0 } : local
+        }
+      }
+    } else limit = memoryRate(key, RATE_READ_MAX)
+    c.header(
+      'X-RateLimit-Limit',
+      String(PUBLIC_READ_PATHS.has(c.req.path) ? RATE_PUBLIC_MAX : RATE_READ_MAX),
+    )
+    c.header('X-RateLimit-Remaining', String(limit.remaining))
+    if (!limit.ok) return rateLimited(c, limit)
+    return next()
+  })
+  /** Sign-in checks have their own tight budget. */
+  app.use('/api/session', async (c, next) => {
+    const limit = await takeRate(
+      c.env,
+      'RATE_LIMITER_PUBLIC',
+      `auth:ip:${clientIp(c)}`,
+      RATE_AUTH_MAX,
+    )
+    c.header('X-RateLimit-Limit', String(RATE_AUTH_MAX))
+    c.header('X-RateLimit-Remaining', String(limit.remaining))
+    if (!limit.ok) return rateLimited(c, limit)
+    return next()
   })
   app.get('/api/health', (c) => c.json({ ok: true }))
   app.use('/api/*', async (c, next) => {
@@ -344,8 +741,10 @@ export function createApp(authenticate: Authenticate = currentUser) {
   app.use('/api/*', async (c, next) => {
     await next()
     const db = c.env.DB
-    if (db && !['GET', 'HEAD', 'OPTIONS'].includes(c.req.method))
-      summaryMemo.delete(db)
+    if (db && !['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) {
+      summaryMemo = null
+      floorMemo = null
+    }
   })
   /**
    * Only exact production and Capacitor origins may receive CORS headers, and
@@ -377,6 +776,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
     '/api/routines',
     '/api/routines/*',
     '/api/admin/*',
+    '/api/suggestions',
   ]) {
     app.use(protectedPath, async (c, next) => {
       if (c.req.method === 'OPTIONS') return next()
@@ -391,17 +791,19 @@ export function createApp(authenticate: Authenticate = currentUser) {
     // The eSSL device is secret-authenticated and can punch well past the
     // per-IP write budget at peak; its ingestion is not IP rate limited.
     if (c.req.path === '/api/essl/punch') return next()
-    if (!c.env.DB) return next()
     const user = c.get('verifiedUser')
-    const ip = c.req.header('CF-Connecting-IP') ?? c.req.header('X-Forwarded-For') ?? 'unknown'
-    const bucketKey = user ? `write:u:${user.sub}` : `write:ip:${ip}`
-    const writeLimit = await checkRateLimit(c.env.DB, bucketKey, RATE_WRITE_MAX)
+    const bucketKey = user
+      ? `write:u:${user.sub}`
+      : `write:ip:${clientIp(c)}`
+    const writeLimit = await takeRate(
+      c.env,
+      'RATE_LIMITER_WRITE',
+      bucketKey,
+      RATE_WRITE_MAX,
+    )
     c.header('X-RateLimit-Limit', String(RATE_WRITE_MAX))
     c.header('X-RateLimit-Remaining', String(writeLimit.remaining))
-    if (!writeLimit.ok) {
-      c.header('Retry-After', String(writeLimit.retryAfter))
-      return c.json({ error: 'Too many write requests. Please slow down.' }, 429)
-    }
+    if (!writeLimit.ok) return rateLimited(c, writeLimit)
     return next()
   })
   app.use('/api/*', async (c, next) => {
@@ -452,7 +854,10 @@ export function createApp(authenticate: Authenticate = currentUser) {
     if (c.req.query('include') === 'me' && user && c.env.DB) {
       await ensureSchema(c.env.DB)
       if (isLocalPreview(c.req.raw, c.env)) await ensureLocalDemo(c.env.DB, user.sub)
-      const member = await bootstrapMember(c.env.DB, user)
+      const member = await bootstrapMember(c.env.DB, user, {
+        emailVerified: user.emailVerified === true,
+      })
+      notifyAdminsOfNewMember(c, member)
       const [me, progress] = await Promise.all([
         toMe(c.env.DB, member),
         memberProgress(c.env.DB, member.id),
@@ -485,23 +890,28 @@ export function createApp(authenticate: Authenticate = currentUser) {
     c.header('Cache-Control', 'public, max-age=10, stale-while-revalidate=60')
     // A write anywhere in the last 10s already dropped the memo, so this read
     // is either fresh or at most one write behind.
-    const memo = summaryCached(db)
-    if (memo) return c.json(memo)
-    await ensureSchema(db)
-    const [inside, board, week, total] = await Promise.all([
-      occupancy(db),
-      leaderboard(db, 50),
-      sessionsThisWeek(db),
-      db.prepare('SELECT COUNT(*) AS n FROM members WHERE active = 1').first<{ n: number }>(),
-    ])
-    const body: SummaryBody = {
-      occupancy: inside,
-      members: total?.n ?? 0,
-      sessionsWeek: week,
-      leaderboard: board,
+    const memo = summaryCached()
+    if (memo) {
+      c.header('Server-Timing', 'cache;dur=0')
+      return c.json(memo)
     }
-    rememberSummary(db, body)
-    return c.json(body)
+    // A slightly old body answers at once while one refresh runs in the
+    // background, so a cold isolate never holds the caller for the D1 trip.
+    const stale = summaryStale()
+    if (stale) {
+      c.header('Server-Timing', 'stale;dur=0')
+      runAfter(c, summaryFlight(db).then(() => undefined))
+      return c.json(stale)
+    }
+    const started = performance.now()
+    return withHeavySlot(c, async () => {
+      const body = await summaryFlight(db)
+      c.header(
+        'Server-Timing',
+        `db;dur=${Math.round(performance.now() - started)}`,
+      )
+      return c.json(body)
+    })
   })
 
   /**
@@ -515,22 +925,22 @@ export function createApp(authenticate: Authenticate = currentUser) {
         { error: 'This app is still being set up. Please try again later.' },
         503,
       )
-    await ensureSchema(db)
-    const row = await db
-      .prepare(
-        'SELECT COUNT(*) AS n, MAX(updated_at) AS last FROM gym_presence WHERE is_inside = 1',
-      )
-      .first<{ n: number; last: number | null }>()
-    const live = row?.n ?? 0
-    const capacity = GYM.capacity
-    const fill = capacity > 0 ? live / capacity : 0
-    const status = fill >= 0.85 ? 'peak' : fill >= 0.45 ? 'moderate' : 'calm'
     c.header('Cache-Control', 'public, max-age=5, stale-while-revalidate=15')
-    return c.json({
-      live_count: live,
-      capacity,
-      status,
-      last_updated: row?.last ?? Date.now(),
+    const memo = floorCached()
+    if (memo) return c.json(memo)
+    const stale = floorStale()
+    if (stale) {
+      runAfter(c, floorFlight(db).then(() => undefined))
+      return c.json(stale)
+    }
+    const started = performance.now()
+    return withHeavySlot(c, async () => {
+      const body = await floorFlight(db)
+      c.header(
+        'Server-Timing',
+        `db;dur=${Math.round(performance.now() - started)}`,
+      )
+      return c.json(body)
     })
   })
 
@@ -781,8 +1191,9 @@ export function createApp(authenticate: Authenticate = currentUser) {
   app.get('/api/me/sets', async (c) => {
     const base = await resolve(c, authenticate)
     if ('error' in base) return base.error
-    const exerciseId = text(c.req.query('exerciseId'), 120)
+    const exerciseId = text(c.req.query('exerciseId'), EXERCISE_ID_MAX)
     if (!exerciseId) return bad(c, 'Choose an exercise.')
+    if (!isExerciseId(exerciseId)) return bad(c, 'Invalid exerciseId format.')
     return c.json({
       exerciseId,
       ...(await bestSet(base.db, base.member.id, exerciseId)),
@@ -821,7 +1232,9 @@ export function createApp(authenticate: Authenticate = currentUser) {
     }
     const workout = text(raw.workout, 120)
     const note = text(raw.note, 500)
-    const exerciseId = text(raw.exerciseId, 120) || null
+    if (raw.exerciseId !== undefined && raw.exerciseId !== null && !isExerciseId(raw.exerciseId))
+      return bad(c, 'Invalid exerciseId format.')
+    const exerciseId = text(raw.exerciseId, EXERCISE_ID_MAX) || null
     let weight: number | null = null
     if (raw.weightKg !== undefined && raw.weightKg !== null) {
       if (
@@ -909,7 +1322,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
    * The suggestion box. A member tells the staff about a flaw or a feature they
    * want; the staff answers on the same note.
    */
-  app.get('/api/me/suggestions', async (c) => {
+  const listSuggestions = async (c: Ctx) => {
     const base = await resolve(c, authenticate)
     if ('error' in base) return base.error
     const rows = await base.db
@@ -920,16 +1333,18 @@ export function createApp(authenticate: Authenticate = currentUser) {
       .bind(base.member.id)
       .all<SuggestionRow>()
     return c.json({ suggestions: rows.results.map(toSuggestion) })
-  })
+  }
+  app.get('/api/me/suggestions', listSuggestions)
+  app.get('/api/suggestions', listSuggestions)
 
-  app.post('/api/me/suggestions', async (c) => {
+  const createSuggestion = async (c: Ctx) => {
     const base = await resolve(c, authenticate)
     if ('error' in base) return base.error
     const body: unknown = await c.req.json().catch(() => null)
     if (!body || typeof body !== 'object' || Array.isArray(body))
       return bad(c, 'Write your suggestion first.')
     const raw = body as Record<string, unknown>
-    const message = text(raw.message, 1000)
+    const message = plainText(raw.message, 1000)
     if (message.length < 5) return bad(c, 'Write at least 5 characters.')
     const category = isSuggestionCategory(raw.category) ? raw.category : 'other'
     const now = Date.now()
@@ -949,8 +1364,18 @@ export function createApp(authenticate: Authenticate = currentUser) {
       .bind(id)
       .first<SuggestionRow>()
     if (!row) return c.json({ error: 'Could not save your suggestion.' }, 500)
+    waitPush(
+      c,
+      pushToRole(base.db, c.env, 'admin', {
+        title: 'New gym suggestion',
+        body: `${base.member.name}: "${message.slice(0, 140)}"`,
+        url: '/admin',
+      }),
+    )
     return c.json({ suggestion: toSuggestion(row) }, 201)
-  })
+  }
+  app.post('/api/me/suggestions', createSuggestion)
+  app.post('/api/suggestions', createSuggestion)
 
   /** Web Push (VAPID). Public key is open so the browser can subscribe. */
   app.get('/api/push/vapid-public-key', (c) => {
@@ -977,19 +1402,172 @@ export function createApp(authenticate: Authenticate = currentUser) {
     const now = Date.now()
     const id = crypto.randomUUID()
     const userAgent = c.req.header('User-Agent')?.slice(0, 200) ?? ''
+    const deviceLabel = text(raw.deviceLabel, 60)
+    const role = base.member.role === 'admin' ? 'admin' : 'member'
     await base.db
       .prepare(
-        `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, user_agent, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, user_agent, role, device_label, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(endpoint) DO UPDATE SET
            user_id = excluded.user_id,
            p256dh = excluded.p256dh,
            auth = excluded.auth,
-           user_agent = excluded.user_agent`,
+           user_agent = excluded.user_agent,
+           role = excluded.role,
+           device_label = excluded.device_label,
+           updated_at = excluded.updated_at`,
       )
-      .bind(id, base.member.id, endpoint, p256dh, auth, userAgent, now)
+      .bind(id, base.member.id, endpoint, p256dh, auth, userAgent, role, deviceLabel, now, now)
       .run()
     return c.json({ ok: true }, 201)
+  })
+
+  /** Turning notifications off on this device removes only its endpoint. */
+  app.delete('/api/push/subscribe', async (c) => {
+    const base = await resolve(c, authenticate)
+    if ('error' in base) return base.error
+    const body: unknown = await c.req.json().catch(() => null)
+    const endpoint =
+      body && typeof body === 'object' && !Array.isArray(body)
+        ? text((body as Record<string, unknown>).endpoint, 500)
+        : ''
+    if (endpoint) {
+      await base.db
+        .prepare('DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?')
+        .bind(endpoint, base.member.id)
+        .run()
+    } else {
+      await base.db
+        .prepare('DELETE FROM push_subscriptions WHERE user_id = ?')
+        .bind(base.member.id)
+        .run()
+    }
+    return c.json({ ok: true })
+  })
+
+  /** The Android app sends its FCM token here after the user allows alerts. */
+  app.post('/api/push/native', async (c) => {
+    const base = await resolve(c, authenticate)
+    if ('error' in base) return base.error
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return bad(c, 'Send a device token.')
+    const raw = body as Record<string, unknown>
+    const token = typeof raw.token === 'string' ? raw.token.trim() : ''
+    if (token.length < 20 || token.length > 4096)
+      return bad(c, 'That device token is not valid.')
+    const platform =
+      raw.platform === 'ios' || raw.platform === 'android'
+        ? raw.platform
+        : 'android'
+    const deviceLabel = text(raw.deviceLabel, 60)
+    const role = base.member.role === 'admin' ? 'admin' : 'member'
+    await saveNativeToken(base.db, base.member.id, role, token, platform, deviceLabel)
+    return c.json({ ok: true }, 201)
+  })
+
+  /** Turning notifications off removes this member's native tokens. */
+  app.delete('/api/push/native', async (c) => {
+    const base = await resolve(c, authenticate)
+    if ('error' in base) return base.error
+    const body: unknown = await c.req.json().catch(() => null)
+    const token =
+      body && typeof body === 'object' && !Array.isArray(body)
+        ? text((body as Record<string, unknown>).token, 4096)
+        : ''
+    await deleteNativeToken(base.db, base.member.id, token || undefined)
+    return c.json({ ok: true })
+  })
+
+  type PrefsRow = {
+    enabled: number
+    preferred_slot: string
+    missed_slot_reminders: number
+    streak_reminders: number
+    last_reminded_date: string | null
+  }
+
+  const toPrefs = (row: PrefsRow | null) => ({
+    enabled: row ? row.enabled === 1 : true,
+    preferredSlot: (row && isSlotChoice(row.preferred_slot)
+      ? row.preferred_slot
+      : 'none') as SlotChoice,
+    missedSlotReminders: row ? row.missed_slot_reminders === 1 : true,
+    streakReminders: row ? row.streak_reminders === 1 : true,
+    lastRemindedDate: row?.last_reminded_date ?? null,
+  })
+
+  app.get('/api/me/notification-prefs', async (c) => {
+    const base = await resolve(c, authenticate)
+    if ('error' in base) return base.error
+    const row = await base.db
+      .prepare(
+        `SELECT enabled, preferred_slot, missed_slot_reminders, streak_reminders, last_reminded_date
+         FROM member_notification_prefs WHERE user_id = ?`,
+      )
+      .bind(base.member.id)
+      .first<PrefsRow>()
+    return c.json({ prefs: toPrefs(row) })
+  })
+
+  app.put('/api/me/notification-prefs', async (c) => {
+    const base = await resolve(c, authenticate)
+    if ('error' in base) return base.error
+    const body: unknown = await c.req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      return bad(c, 'Send your notification settings.')
+    const raw = body as Record<string, unknown>
+    const current = await base.db
+      .prepare(
+        `SELECT enabled, preferred_slot, missed_slot_reminders, streak_reminders, last_reminded_date
+         FROM member_notification_prefs WHERE user_id = ?`,
+      )
+      .bind(base.member.id)
+      .first<PrefsRow>()
+    const enabled =
+      typeof raw.enabled === 'boolean' ? (raw.enabled ? 1 : 0) : (current?.enabled ?? 1)
+    let preferredSlot: string = current?.preferred_slot ?? 'none'
+    if (raw.preferredSlot !== undefined) {
+      if (!isSlotChoice(raw.preferredSlot))
+        return bad(c, 'Choose morning, afternoon, evening or off.')
+      preferredSlot = raw.preferredSlot
+    }
+    const missed =
+      typeof raw.missedSlotReminders === 'boolean'
+        ? (raw.missedSlotReminders ? 1 : 0)
+        : (current?.missed_slot_reminders ?? 1)
+    const streak =
+      typeof raw.streakReminders === 'boolean'
+        ? (raw.streakReminders ? 1 : 0)
+        : (current?.streak_reminders ?? 1)
+    await base.db
+      .prepare(
+        `INSERT INTO member_notification_prefs
+           (user_id, enabled, preferred_slot, missed_slot_reminders, streak_reminders, last_reminded_date)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET
+           enabled = excluded.enabled,
+           preferred_slot = excluded.preferred_slot,
+           missed_slot_reminders = excluded.missed_slot_reminders,
+           streak_reminders = excluded.streak_reminders`,
+      )
+      .bind(
+        base.member.id,
+        enabled,
+        preferredSlot,
+        missed,
+        streak,
+        current?.last_reminded_date ?? null,
+      )
+      .run()
+    const row = await base.db
+      .prepare(
+        `SELECT enabled, preferred_slot, missed_slot_reminders, streak_reminders, last_reminded_date
+         FROM member_notification_prefs WHERE user_id = ?`,
+      )
+      .bind(base.member.id)
+      .first<PrefsRow>()
+    return c.json({ prefs: toPrefs(row) })
   })
 
   /** Diet features are for signed-in members whose membership is active. */
@@ -1027,13 +1605,15 @@ export function createApp(authenticate: Authenticate = currentUser) {
     if ('error' in base) return base.error
     const rawQ = (c.req.query('q') ?? '').trim()
     if (rawQ.length > 80) return bad(c, 'Keep search queries under 80 characters.')
-    const limit = await checkRateLimit(base.db, `foods:${base.user.sub}`, RATE_SEARCH_MAX)
+    const limit = await takeRate(
+      c.env,
+      'RATE_LIMITER_SEARCH',
+      `foods:u:${base.user.sub}`,
+      RATE_SEARCH_MAX,
+    )
     c.header('X-RateLimit-Limit', String(RATE_SEARCH_MAX))
     c.header('X-RateLimit-Remaining', String(limit.remaining))
-    if (!limit.ok) {
-      c.header('Retry-After', String(limit.retryAfter))
-      return c.json({ error: 'Too many searches. Please wait a moment and try again.' }, 429)
-    }
+    if (!limit.ok) return rateLimited(c, limit)
     const term = text(rawQ, 80)
     await ensureFoods(base.db)
     return c.json(searchFoods(term))
@@ -1477,8 +2057,8 @@ export function createApp(authenticate: Authenticate = currentUser) {
   }
 
   const workoutExercise = (value: unknown) => {
-    const id = text(value, 120)
-    return id || null
+    const id = text(value, EXERCISE_ID_MAX)
+    return isExerciseId(id) ? id : null
   }
 
   /** Body of a day: sessions, movements, sets, month dots and totals. */
@@ -1603,7 +2183,8 @@ export function createApp(authenticate: Authenticate = currentUser) {
     const base = await activeMember(c)
     if ('error' in base) return base.error
     const sessionId = c.req.param('sessionId')
-    const exerciseId = decodeURIComponent(c.req.param('exerciseId')).slice(0, 120)
+    const exerciseId = decodeSegment(c.req.param('exerciseId')).slice(0, EXERCISE_ID_MAX)
+    if (!isExerciseId(exerciseId)) return bad(c, 'Invalid exerciseId format.')
     const date = await sessionDate(base.db, base.user.sub, sessionId)
     if (!date) return c.json({ error: 'That workout was not found.' }, 404)
     const body: unknown = await c.req.json().catch(() => null)
@@ -1644,6 +2225,8 @@ export function createApp(authenticate: Authenticate = currentUser) {
     if (!body || typeof body !== 'object' || Array.isArray(body))
       return bad(c, 'Send the set details.')
     const raw = body as Record<string, unknown>
+    if (raw.exerciseId !== undefined && raw.exerciseId !== null && !isExerciseId(raw.exerciseId))
+      return bad(c, 'Invalid exerciseId format.')
     const sessionId = text(raw.sessionId, 120)
     const exerciseId = workoutExercise(raw.exerciseId)
     if (!sessionId || !exerciseId)
@@ -1700,7 +2283,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
       base.db,
       base.user.sub,
       sessionId,
-      decodeURIComponent(c.req.param('exerciseId')),
+      decodeSegment(c.req.param('exerciseId')),
     )
     if (!removed) return c.json({ error: 'That workout was not found.' }, 404)
     return c.json({ ok: true, day: await dayLog(base.db, base.user.sub, date) })
@@ -1709,8 +2292,9 @@ export function createApp(authenticate: Authenticate = currentUser) {
   const historyRoute = async (c: Ctx) => {
     const base = await activeMember(c)
     if ('error' in base) return base.error
-    const exerciseId = decodeURIComponent(c.req.param('exerciseId') ?? '').slice(0, 120)
+    const exerciseId = decodeSegment(c.req.param('exerciseId') ?? '').slice(0, EXERCISE_ID_MAX)
     if (!exerciseId) return bad(c, 'Choose a movement.')
+    if (!isExerciseId(exerciseId)) return bad(c, 'Invalid exerciseId format.')
     return c.json(await exerciseHistory(base.db, base.user.sub, exerciseId))
   }
   app.get('/api/logs/exercises/:exerciseId/history', historyRoute)
@@ -1820,17 +2404,24 @@ export function createApp(authenticate: Authenticate = currentUser) {
     if ('error' in base) return base.error
     const rawQ = (c.req.query('q') ?? '').trim()
     if (rawQ.length > 80) return bad(c, 'Keep search queries under 80 characters.')
-    const ip = c.req.header('CF-Connecting-IP') ?? c.req.header('X-Forwarded-For') ?? 'unknown'
     const [userLimit, ipLimit] = await Promise.all([
-      checkRateLimit(base.db, `nut-search:u:${base.user.sub}`, RATE_SEARCH_MAX),
-      checkRateLimit(base.db, `nut-search:ip:${ip}`, RATE_SEARCH_MAX * 2),
+      takeRate(
+        c.env,
+        'RATE_LIMITER_SEARCH',
+        `nut-search:u:${base.user.sub}`,
+        RATE_SEARCH_MAX,
+      ),
+      takeRate(
+        c.env,
+        'RATE_LIMITER_SEARCH',
+        `nut-search:ip:${clientIp(c)}`,
+        RATE_SEARCH_MAX * 2,
+      ),
     ])
     c.header('X-RateLimit-Limit', String(RATE_SEARCH_MAX))
     c.header('X-RateLimit-Remaining', String(userLimit.remaining))
-    if (!userLimit.ok || !ipLimit.ok) {
-      c.header('Retry-After', String(Math.max(userLimit.retryAfter, ipLimit.retryAfter)))
-      return c.json({ error: 'Too many nutrition searches. Please wait a moment and try again.' }, 429)
-    }
+    if (!userLimit.ok || !ipLimit.ok)
+      return rateLimited(c, userLimit.ok ? ipLimit : userLimit)
     const term = text(rawQ, 80)
     if (term.trim().length < 2)
       return c.json({ foods: [], external: [], cached: false })
@@ -1855,14 +2446,23 @@ export function createApp(authenticate: Authenticate = currentUser) {
     let cached = false
     let externalAdded = 0
     if (term.trim().length >= 3) {
-      const extLimit = await checkRateLimit(base.db, `nut-ext:u:${base.user.sub}`, RATE_EXTERNAL_MAX)
+      const extLimit = await takeRate(
+        c.env,
+        'RATE_LIMITER_SEARCH',
+        `nut-ext:u:${base.user.sub}`,
+        RATE_EXTERNAL_MAX,
+      )
       if (!extLimit.ok) {
         if (forceExternal) {
           c.header('Retry-After', String(extLimit.retryAfter))
           return c.json({ error: 'External food lookup rate limit reached. Try again shortly.' }, 429)
         }
       } else {
-        const fetched = await fetchAndAutoSaveFoods(base.db, c.env.USDA_API_KEY, term)
+        const fetched = await coalescedExternalFoods(
+        base.db,
+        c.env.USDA_API_KEY,
+        term,
+      )
         external = fetched.external
         usdaFoods = fetched.usdaFoods
         cached = fetched.cached
@@ -1947,7 +2547,12 @@ export function createApp(authenticate: Authenticate = currentUser) {
     if (rawQ.length < 2 || rawQ.length > 80) {
       return bad(c, 'Enter a food name between 2 and 80 characters.')
     }
-    const extLimit = await checkRateLimit(base.db, `nut-ext:u:${base.user.sub}`, RATE_EXTERNAL_MAX)
+    const extLimit = await takeRate(
+      c.env,
+      'RATE_LIMITER_SEARCH',
+      `nut-ext:u:${base.user.sub}`,
+      RATE_EXTERNAL_MAX,
+    )
     c.header('X-RateLimit-Limit', String(RATE_EXTERNAL_MAX))
     c.header('X-RateLimit-Remaining', String(extLimit.remaining))
     if (!extLimit.ok) {
@@ -1956,9 +2561,12 @@ export function createApp(authenticate: Authenticate = currentUser) {
     }
 
     await ensureFoods(base.db)
-    const fetched = await fetchAndAutoSaveFoods(base.db, c.env.USDA_API_KEY, rawQ, {
-      refreshEmpty: true,
-    })
+    const fetched = await coalescedExternalFoods(
+      base.db,
+      c.env.USDA_API_KEY,
+      rawQ,
+      { refreshEmpty: true },
+    )
 
     const combined: Food[] = []
     const seen = new Set<string>()
@@ -2003,7 +2611,12 @@ export function createApp(authenticate: Authenticate = currentUser) {
   app.get('/api/nutrition/barcode/:code', async (c) => {
     const base = await activeMember(c)
     if ('error' in base) return base.error
-    const limit = await checkRateLimit(base.db, `nut-barcode:u:${base.user.sub}`, RATE_EXTERNAL_MAX)
+    const limit = await takeRate(
+      c.env,
+      'RATE_LIMITER_SEARCH',
+      `nut-barcode:u:${base.user.sub}`,
+      RATE_EXTERNAL_MAX,
+    )
     c.header('X-RateLimit-Limit', String(RATE_EXTERNAL_MAX))
     c.header('X-RateLimit-Remaining', String(limit.remaining))
     if (!limit.ok) {
@@ -2021,7 +2634,12 @@ export function createApp(authenticate: Authenticate = currentUser) {
   app.post('/api/nutrition/barcode', async (c) => {
     const base = await activeMember(c)
     if ('error' in base) return base.error
-    const limit = await checkRateLimit(base.db, `nut-barcode:u:${base.user.sub}`, RATE_EXTERNAL_MAX)
+    const limit = await takeRate(
+      c.env,
+      'RATE_LIMITER_SEARCH',
+      `nut-barcode:u:${base.user.sub}`,
+      RATE_EXTERNAL_MAX,
+    )
     c.header('X-RateLimit-Limit', String(RATE_EXTERNAL_MAX))
     c.header('X-RateLimit-Remaining', String(limit.remaining))
     if (!limit.ok) {
@@ -2603,17 +3221,26 @@ export function createApp(authenticate: Authenticate = currentUser) {
     const body: unknown = await c.req.json().catch(() => null)
     if (!body || typeof body !== 'object' || Array.isArray(body))
       return bad(c, 'Write a reply first.')
-    const reply = text((body as Record<string, unknown>).reply, 1000)
+    const reply = plainText((body as Record<string, unknown>).reply, 1000)
     if (reply.length < 2) return bad(c, 'Write a reply first.')
     const now = Date.now()
     const updated = await base.db
       .prepare(
         `UPDATE suggestions SET reply = ?, status = 'replied', replied_at = ?, updated_at = ?
-         WHERE id = ? RETURNING id`,
+         WHERE id = ? RETURNING id, member_id`,
       )
       .bind(reply, now, now, c.req.param('id'))
-      .first()
+      .first<{ id: string; member_id: string }>()
     if (!updated) return c.json({ error: 'Suggestion not found.' }, 404)
+    // The member gets a push, and their open Me page polls the same reply.
+    waitPush(
+      c,
+      pushToMember(base.db, c.env, updated.member_id, {
+        title: 'The gym replied to your suggestion',
+        body: reply.slice(0, 140),
+        url: '/me',
+      }),
+    )
     return c.json({ ok: true })
   })
 
@@ -2645,14 +3272,27 @@ export function createApp(authenticate: Authenticate = currentUser) {
     return c.json({ ok: true })
   })
 
-  /** Staff sends a Web Push notification to all subscribed members. */
+  /** Sends a test alert to this admin's own subscribed devices. */
+  app.post('/api/admin/push/test', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    const result = await pushToMember(base.db, c.env, base.member.id, {
+      title: 'IRONHOUSE admin alerts are on',
+      body: 'This is a test alert from your gym app.',
+      url: '/admin',
+    })
+    return c.json(result)
+  })
+
+  /** Staff sends an alert to every subscribed browser and Android device. */
   app.post('/api/admin/push/broadcast', async (c) => {
     const base = await adminOnly(c)
     if ('error' in base) return base.error
     const vapidPublicKey = c.env.VAPID_PUBLIC_KEY?.trim()
     const vapidPrivateKey = c.env.VAPID_PRIVATE_KEY?.trim()
     const vapidSubject = c.env.VAPID_SUBJECT?.trim()
-    if (!vapidPublicKey || !vapidPrivateKey || !vapidSubject)
+    const hasWebPush = Boolean(vapidPublicKey && vapidPrivateKey && vapidSubject)
+    if (!hasWebPush && !c.env.FCM_SERVICE_ACCOUNT?.trim())
       return c.json({ error: 'Push is not configured on the server.' }, 503)
     const body: unknown = await c.req.json().catch(() => null)
     if (!body || typeof body !== 'object' || Array.isArray(body))
@@ -2661,13 +3301,18 @@ export function createApp(authenticate: Authenticate = currentUser) {
     const title = text(raw.title, 80)
     if (!title) return bad(c, 'A title is required.')
     const message = text(raw.body, 240)
-    const url = typeof raw.url === 'string' ? raw.url.trim().slice(0, 200) : '/profile'
+    const url = typeof raw.url === 'string' ? raw.url.trim().slice(0, 200) : '/me'
     const payload = JSON.stringify({ title, body: message, url })
-    const vapid: Vapid = {
-      publicKey: vapidPublicKey,
-      privateKey: vapidPrivateKey,
-      subject: vapidSubject,
-    }
+    let sent = 0
+    let failed = 0
+    let removed = 0
+    let total = 0
+    if (vapidPublicKey && vapidPrivateKey && vapidSubject) {
+      const vapid: Vapid = {
+        publicKey: vapidPublicKey,
+        privateKey: vapidPrivateKey,
+        subject: vapidSubject,
+      }
     const rows = await base.db
       .prepare(
         'SELECT id, user_id, endpoint, p256dh, auth FROM push_subscriptions',
@@ -2679,11 +3324,9 @@ export function createApp(authenticate: Authenticate = currentUser) {
         p256dh: string
         auth: string
       }>()
-    let sent = 0
-    let failed = 0
-    let removed = 0
-    for (const row of rows.results) {
-      const sub: Subscription = {
+      total = rows.results.length
+      for (const row of rows.results) {
+        const sub: Subscription = {
         endpoint: row.endpoint,
         keys: { p256dh: row.p256dh, auth: row.auth },
       }
@@ -2701,11 +3344,18 @@ export function createApp(authenticate: Authenticate = currentUser) {
         } else {
           failed += 1
         }
-      } catch {
-        failed += 1
+        } catch {
+          failed += 1
+        }
       }
     }
-    return c.json({ sent, failed, removed, total: rows.results.length })
+    const native = await nativeToAll(base.db, c.env, { title, body: message, url })
+    return c.json({
+      sent: sent + native.sent,
+      failed: failed + native.failed,
+      removed: removed + native.removed,
+      total: total + native.total,
+    })
   })
 
   app.notFound(async (c) => {

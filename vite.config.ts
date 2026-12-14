@@ -21,6 +21,10 @@ export default defineConfig(({ mode }) => {
     plugins: [react(), cloudflare()],
     build: {
       sourcemap: false,
+      // Old asset files must not survive a release. Vite already hashes file
+      // names; an empty output folder removes the stale ones too.
+      assetsDir: 'assets',
+      emptyOutDir: true,
       rolldownOptions: prod ? prodDrop : undefined,
     },
     environments: {

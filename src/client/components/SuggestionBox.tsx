@@ -41,8 +41,20 @@ export function SuggestionBox() {
     }
   }, [me?.id])
 
+  // Keep the list fresh so a staff reply appears without a page refresh.
   useEffect(() => {
     void load()
+    const sync = () => {
+      if (document.visibilityState === 'visible') void load()
+    }
+    const timer = window.setInterval(sync, 20_000)
+    window.addEventListener('focus', sync)
+    document.addEventListener('visibilitychange', sync)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', sync)
+      document.removeEventListener('visibilitychange', sync)
+    }
   }, [load])
 
   async function submit(event: FormEvent) {

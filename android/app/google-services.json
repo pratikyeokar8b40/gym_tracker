@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1070842437611",
+    "project_id": "ironhouse-416351",
+    "storage_bucket": "ironhouse-416351.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1070842437611:android:8985b1870ca59df71b43ae",
+        "android_client_info": {
+          "package_name": "com.pratikyeokar.gymtracker"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDRWSxxCb2DTkC6YaDCmkHinx1xb-4FeTA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

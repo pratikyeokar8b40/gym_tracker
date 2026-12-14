@@ -1,8 +1,12 @@
 /* IRONHOUSE service worker: offline shell for the installed app. */
-const CACHE = 'ironhouse-shell-v3'
+const CACHE = 'ironhouse-shell-v4'
 
 self.addEventListener('install', () => {
   self.skipWaiting()
+})
+
+self.addEventListener('message', (event) => {
+  if (event.data === 'SKIP_WAITING') self.skipWaiting()
 })
 
 self.addEventListener('activate', (event) => {
@@ -32,7 +36,7 @@ self.addEventListener('push', (event) => {
   }
   const title = (msg && msg.title) || 'IRONHOUSE'
   const body = (msg && msg.body) || 'You have a new update.'
-  const url = (msg && msg.url) || '/profile'
+  const url = (msg && msg.url) || '/me'
   event.waitUntil(
     self.registration.showNotification(title, {
       body,

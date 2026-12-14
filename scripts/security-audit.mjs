@@ -107,7 +107,9 @@ async function secretScan() {
     for (const m of text.matchAll(/sb_secret_[A-Za-z0-9_\-]{8,}/g)) {
       findings.sbSecret.push(`${r}:${lineOf(text, m.index)}`)
     }
-    for (const m of text.matchAll(/-----BEGIN [A-Z ]*PRIVATE KEY-----/g)) {
+    // A real PEM key carries a base64 body. The bare marker alone is code that
+    // strips a header (src/worker/nativepush.ts does exactly that), not a key.
+    for (const m of text.matchAll(/-----BEGIN [A-Z ]*PRIVATE KEY-----[A-Za-z0-9+/=\s]{100,}/g)) {
       findings.privateKey.push(`${r}:${lineOf(text, m.index)}`)
     }
     if (browser) {

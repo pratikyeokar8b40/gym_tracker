@@ -1,113 +1,149 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Bell, BellOff } from 'lucide-react'
-import { api, send } from '../core'
+import { api, send, useApp } from '../core'
 import { isNative } from '../native'
+import {
+  disableNativePush,
+  enableNativePush,
+  hasNativePush,
+  nativePushError,
+} from '../nativePush'
+import {
+  disablePush,
+  enablePush,
+  hasPushSubscription,
+  isIosNotInstalled,
+  isPushSupported,
+  pushErrorMessage,
+} from '../push'
 
-function urlBase64ToUint8Array(base64String: string): Uint8Array {
-  const padding = '='.repeat((4 - (base64String.length % 4)) % 4)
-  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/')
-  const raw = atob(base64)
-  const out = new Uint8Array(raw.length)
-  for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i)
-  return out
+type SlotChoice = 'morning' | 'afternoon' | 'evening' | 'none'
+
+type Prefs = {
+  enabled: boolean
+  preferredSlot: SlotChoice
+  missedSlotReminders: boolean
+  streakReminders: boolean
 }
 
+const SLOTS: { id: SlotChoice; label: string }[] = [
+  { id: 'none', label: 'Off' },
+  { id: 'morning', label: 'Morning · 6–11 AM' },
+  { id: 'afternoon', label: 'Afternoon · 12–4 PM' },
+  { id: 'evening', label: 'Evening · 5–10 PM' },
+]
+
+/**
+ * Notifications and gym slot on the Me page. A member can turn device alerts on
+ * or off, pick the slot that gets a reminder, and choose which reminders run.
+ */
 export function NotificationsToggle() {
-  const supported =
-    typeof window !== 'undefined' &&
-    'Notification' in window &&
-    'serviceWorker' in navigator &&
-    'PushManager' in window
-  const [permission, setPermission] = useState<NotificationPermission>(
-    typeof Notification !== 'undefined' ? Notification.permission : 'default',
-  )
-  const [publicKey, setPublicKey] = useState('')
-  const [subscribed, setSubscribed] = useState(false)
+  const { me } = useApp()
+  const native = isNative()
+  const supported = native || isPushSupported()
+  const [subscribed, setSubscribed] = useState(() => hasNativePush())
+  const [prefs, setPrefs] = useState<Prefs>({
+    enabled: true,
+    preferredSlot: 'none',
+    missedSlotReminders: true,
+    streakReminders: true,
+  })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [tip, setTip] = useState('')
+  const [flash, setFlash] = useState('')
+  const busyRef = useRef(false)
 
+  useEffect(() => {
+    busyRef.current = busy
+  }, [busy])
+
+  // Sync this device and the saved prefs, so a change on another device or a
+  // staff reply shows up without a page refresh.
   useEffect(() => {
     if (!supported) return
-    api<{ publicKey: string }>('/api/push/vapid-public-key')
-      .then((data) => setPublicKey(data.publicKey))
-      .catch(() => setPublicKey(''))
-    navigator.serviceWorker.ready
-      .then((reg) => reg.pushManager.getSubscription())
-      .then((sub) => setSubscribed(Boolean(sub)))
-      .catch(() => undefined)
-  }, [supported])
-
-  useEffect(() => {
-    const ios =
-      /iPad|iPhone|iPod/.test(navigator.userAgent) && !(window as any).MSStream
-    const standalone =
-      window.matchMedia?.('(display-mode: standalone)').matches ||
-      (window.navigator as any).standalone === true
-    if (ios && !standalone) {
-      setTip(
-        'On iPhone, tap Share then "Add to Home Screen" first. Notifications work only from the installed app.',
+    let live = true
+    const sync = () => {
+      if (!live || busyRef.current || document.visibilityState !== 'visible') return
+      void (native ? Promise.resolve(hasNativePush()) : hasPushSubscription()).then(
+        (value) => {
+          if (live) setSubscribed(value)
+        },
       )
-    } else {
-      setTip('')
+      api<{ prefs: Prefs }>('/api/me/notification-prefs')
+        .then((data) => {
+          if (live && !busyRef.current) setPrefs(data.prefs)
+        })
+        .catch(() => undefined)
     }
-  }, [])
+    sync()
+    const timer = window.setInterval(sync, 30_000)
+    window.addEventListener('focus', sync)
+    document.addEventListener('visibilitychange', sync)
+    return () => {
+      live = false
+      window.clearInterval(timer)
+      window.removeEventListener('focus', sync)
+      document.removeEventListener('visibilitychange', sync)
+    }
+  }, [supported, native])
+
+  if (!me) return null
 
   if (!supported) {
     return (
       <section className="panel" aria-label="Notifications">
-        <div className="panel-head">
+        <div className="me-rank-head">
+          <Bell size={16} strokeWidth={1.6} aria-hidden="true" />
           <span className="eyebrow">Notifications</span>
-          <h2>Push alerts</h2>
         </div>
         <p className="muted small">
-          This browser does not support push notifications.
+          {native
+            ? 'This app cannot show notifications on this phone.'
+            : 'This browser does not support push notifications.'}
         </p>
       </section>
     )
   }
 
-  const enable = async () => {
-    setBusy(true)
+  async function savePrefs(patch: Partial<Prefs>) {
+    const next = { ...prefs, ...patch }
+    setPrefs(next)
     setError('')
     try {
-      const perm = await Notification.requestPermission()
-      setPermission(perm)
-      if (perm !== 'granted') {
-        setError('Notification permission was not granted.')
-        return
-      }
-      if (!publicKey) {
-        setError('Push is not set up on the server yet.')
-        return
-      }
-      const reg = await navigator.serviceWorker.ready
-      let sub = await reg.pushManager.getSubscription()
-      if (!sub) {
-        sub = await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(publicKey) as BufferSource,
-        })
-      }
-      await send('/api/push/subscribe', 'POST', sub.toJSON())
-      setSubscribed(true)
+      const data = await send<{ prefs: Prefs }>(
+        '/api/me/notification-prefs',
+        'PUT',
+        next,
+      )
+      setPrefs(data.prefs)
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not enable notifications.')
-    } finally {
-      setBusy(false)
+      setError(e instanceof Error ? e.message : 'Could not save the setting.')
     }
   }
 
-  const disable = async () => {
+  const toggle = async () => {
     setBusy(true)
     setError('')
+    setFlash('')
     try {
-      const reg = await navigator.serviceWorker.ready
-      const sub = await reg.pushManager.getSubscription()
-      if (sub) await sub.unsubscribe()
-      setSubscribed(false)
+      if (subscribed) {
+        if (native) await disableNativePush()
+        else await disablePush()
+        setSubscribed(false)
+        await savePrefs({ enabled: false })
+        setFlash('Notifications are off on this device.')
+      } else {
+        if (native) await enableNativePush()
+        else await enablePush()
+        setSubscribed(true)
+        await savePrefs({ enabled: true })
+        setFlash('Notifications are on for this device.')
+      }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not disable notifications.')
+      setError(native ? nativePushError(e) : pushErrorMessage(e))
+      // A failed subscribe can still leave a working one in place.
+      if (native) setSubscribed(hasNativePush())
+      else void hasPushSubscription().then(setSubscribed)
     } finally {
       setBusy(false)
     }
@@ -115,22 +151,27 @@ export function NotificationsToggle() {
 
   return (
     <section className="panel" aria-label="Notifications">
-      <div className="panel-head">
-        <span className="eyebrow">Notifications</span>
-        <h2>Push alerts</h2>
+      <div className="me-rank-head">
+        <Bell size={16} strokeWidth={1.6} aria-hidden="true" />
+        <span className="eyebrow">Notifications and gym slot</span>
       </div>
-      {tip && <p className="muted small">{tip}</p>}
-      <div className="row" style={{ alignItems: 'center', gap: 12 }}>
+      {!native && isIosNotInstalled() && (
+        <p className="muted small">
+          On iPhone, tap Share then "Add to Home Screen" first. Notifications
+          work only from the installed app.
+        </p>
+      )}
+      <div className="row" style={{ alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <button
           type="button"
           className="btn"
-          onClick={subscribed ? disable : enable}
-          disabled={busy || (permission === 'denied' && !subscribed)}
+          onClick={() => void toggle()}
+          disabled={busy}
         >
           {subscribed ? (
             <>
-              <BellOff size={14} strokeWidth={1.6} aria-hidden="true" /> Disable
-              notifications
+              <BellOff size={14} strokeWidth={1.6} aria-hidden="true" /> Turn off
+              on this device
             </>
           ) : (
             <>
@@ -140,19 +181,50 @@ export function NotificationsToggle() {
           )}
         </button>
         <span className="muted small">
-          {permission === 'denied'
-            ? 'Blocked in browser settings.'
-            : subscribed
-              ? 'Notifications are on.'
-              : 'Tap to allow alerts.'}
+          {subscribed ? 'Notifications are on.' : 'Tap to allow alerts.'}
         </span>
       </div>
+
+      <label className="field" style={{ marginTop: 14 }}>
+        <span>My gym time slot</span>
+        <select
+          className="input"
+          value={prefs.preferredSlot}
+          onChange={(event) =>
+            void savePrefs({ preferredSlot: event.target.value as SlotChoice })
+          }
+        >
+          {SLOTS.map((slot) => (
+            <option key={slot.id} value={slot.id}>
+              {slot.label}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <label className="check-row">
+        <input
+          type="checkbox"
+          checked={prefs.missedSlotReminders}
+          onChange={(event) =>
+            void savePrefs({ missedSlotReminders: event.target.checked })
+          }
+        />
+        <span>Remind me if I have not visited in my slot</span>
+      </label>
+      <label className="check-row">
+        <input
+          type="checkbox"
+          checked={prefs.streakReminders}
+          onChange={(event) =>
+            void savePrefs({ streakReminders: event.target.checked })
+          }
+        />
+        <span>Send streak nudges</span>
+      </label>
+
+      {flash && <p className="notice small">{flash}</p>}
       {error && <p className="error small">{error}</p>}
-      {isNative() && (
-        <p className="muted small">
-          On the phone, notifications also need permission in system settings.
-        </p>
-      )}
     </section>
   )
 }

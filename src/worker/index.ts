@@ -1,5 +1,9 @@
 import { createApp } from './app'
 import { getAuth, type Env } from './auth'
+import { ensureSchema } from './db'
+import { runMissedSlotReminders } from './notify'
+
+export { IpLimiter } from './limiter'
 
 const app = createApp()
 export default {
@@ -23,5 +27,22 @@ export default {
         },
       )
     }
+  },
+
+  /** Cloudflare Cron Trigger: gentle missed-slot reminders, once per member a day. */
+  async scheduled(
+    event: ScheduledEvent,
+    env: Env,
+    ctx: ExecutionContext,
+  ): Promise<void> {
+    const db = env.DB
+    if (!db) return
+    ctx.waitUntil(
+      ensureSchema(db)
+        .then(() =>
+          runMissedSlotReminders(db, env, event.scheduledTime || Date.now()),
+        )
+        .catch(() => undefined),
+    )
   },
 }

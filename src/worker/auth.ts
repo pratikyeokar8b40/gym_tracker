@@ -2,8 +2,25 @@ import { createFreebuffAuth } from '@freebuff/auth'
 import type { FreebuffAuth, FreebuffUser } from '@freebuff/auth'
 import { projectUrl } from '../shared/env'
 
+type EdgeRateLimiter = {
+  limit(input: { key: string }): Promise<{ success: boolean }>
+}
+
+type LimiterNamespace = {
+  idFromName(name: string): DurableObjectId
+  get(id: DurableObjectId): {
+    fetch(input: string, init?: RequestInit): Promise<Response>
+  }
+}
+
 export type Env = {
   ASSETS: Fetcher
+  /** Cloudflare Rate Limiting bindings; optional in local dev. */
+  RATE_LIMITER_PUBLIC?: EdgeRateLimiter
+  RATE_LIMITER_SEARCH?: EdgeRateLimiter
+  RATE_LIMITER_WRITE?: EdgeRateLimiter
+  /** Shared per-key counter, exact across isolates and locations. */
+  IP_LIMITER?: LimiterNamespace
   DB?: D1Database
   FREEBUFF_CLIENT_ID?: string
   FREEBUFF_ISSUER?: string
@@ -19,6 +36,8 @@ export type Env = {
   VAPID_PUBLIC_KEY?: string
   VAPID_PRIVATE_KEY?: string
   VAPID_SUBJECT?: string
+  /** Firebase service-account JSON for native Android push. */
+  FCM_SERVICE_ACCOUNT?: string
 }
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]'])
@@ -115,8 +134,18 @@ export function sessionMode(
 type SupabaseUserBody = {
   id?: string
   email?: string
+  /** Set only after the address is proven; null/absent means unverified. */
+  email_confirmed_at?: string | null
+  confirmed_at?: string | null
   user_metadata?: { full_name?: string; name?: string }
 }
+
+/**
+ * The signed-in account. `emailVerified` is the provider's own statement that
+ * the address is confirmed, so it is the only thing that may unlock a member
+ * row pre-created with that email.
+ */
+export type AppUser = FreebuffUser & { emailVerified?: boolean }
 
 /**
  * Verified tokens are remembered for a few minutes. A signed-in page makes
@@ -126,7 +155,7 @@ type SupabaseUserBody = {
  */
 const VERIFY_TTL_MS = 5 * 60 * 1000
 const VERIFY_MAX = 500
-const verified = new Map<string, { user: FreebuffUser; until: number }>()
+const verified = new Map<string, { user: AppUser; until: number }>()
 
 function tokenExpiryMs(token: string): number | null {
   try {
@@ -150,7 +179,7 @@ function tokenExpiryMs(token: string): number | null {
 async function supabaseUser(
   request: Request,
   env: Env,
-): Promise<FreebuffUser | null> {
+): Promise<AppUser | null> {
   if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) return null
   const header = request.headers.get('Authorization')
   if (!header || !header.startsWith('Bearer ')) return null
@@ -178,10 +207,12 @@ async function supabaseUser(
     if (!body.id) return null
     const meta = body.user_metadata ?? {}
     const name = meta.full_name ?? meta.name
-    const user: FreebuffUser = {
+    const confirmed = Boolean(body.email_confirmed_at || body.confirmed_at)
+    const user: AppUser = {
       sub: body.id,
       ...(body.email ? { email: body.email } : {}),
       ...(name ? { name } : {}),
+      ...(confirmed ? { emailVerified: true } : {}),
     }
     const expMs = tokenExpiryMs(token)
     const until =
@@ -202,12 +233,12 @@ async function supabaseUser(
 export async function currentUser(
   request: Request,
   env: Env,
-): Promise<FreebuffUser | null> {
+): Promise<AppUser | null> {
   const auth = getAuth(env)
   if (auth) {
     try {
       const user = await auth.getUser(request)
-      if (user) return user
+      if (user) return user as AppUser
     } catch {
       // A gym Supabase token is not a Freebuff token; it is not an error, so
       // fall through to the Supabase check instead of failing the request.
