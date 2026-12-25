@@ -44,3 +44,14 @@ if (existsSync(webApp)) {
     if (stripped !== code) writeFileSync(path, stripped)
   }
 }
+
+// Emit a tiny build stamp so BOTH Web/PWA and Capacitor Android detect every
+// live deploy automatically (even when sw.js or versionCode didn't change).
+const clientDir = fileURLToPath(new URL('../dist/client', import.meta.url))
+if (existsSync(clientDir)) {
+  const builtAt = Date.now()
+  writeFileSync(
+    join(clientDir, 'version.json'),
+    JSON.stringify({ buildId: String(builtAt), builtAt }),
+  )
+}

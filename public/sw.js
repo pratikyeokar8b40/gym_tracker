@@ -64,8 +64,13 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return
   const url = new URL(request.url)
   if (url.origin !== self.location.origin) return
-  // API responses are private and always live.
-  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/auth/')) return
+  // API responses and build-version checks are always live.
+  if (
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/auth/') ||
+    url.pathname === '/version.json'
+  )
+    return
 
   if (request.mode === 'navigate') {
     event.respondWith(
