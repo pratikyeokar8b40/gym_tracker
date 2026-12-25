@@ -135,6 +135,59 @@ export const INDIAN_EXERCISE_ALIASES: Record<string, ExerciseAliasEntry> = {
 
 export const QUICK_PRACTICE_SPLITS: QuickPracticeSplit[] = [
   {
+    id: 'chest-triceps',
+    label: 'Chest & Triceps',
+    exerciseIds: [
+      'Barbell_Bench_Press_-_Medium_Grip',
+      'Incline_Dumbbell_Press',
+      'Butterfly',
+      'Dumbbell_Flyes',
+      'Triceps_Pushdown',
+      'Triceps_Pushdown_-_Rope_Attachment',
+      'Cable_Rope_Overhead_Triceps_Extension',
+    ],
+  },
+  {
+    id: 'back-biceps',
+    label: 'Back & Biceps',
+    exerciseIds: [
+      'Wide-Grip_Lat_Pulldown',
+      'Seated_Cable_Rows',
+      'Bent_Over_Barbell_Row',
+      'Pullups',
+      'Barbell_Curl',
+      'Hammer_Curls',
+      'Preacher_Curl',
+    ],
+  },
+  {
+    id: 'legs-shoulders',
+    label: 'Legs & Shoulders',
+    exerciseIds: [
+      'Barbell_Squat',
+      'Leg_Press',
+      'Romanian_Deadlift',
+      'Leg_Extensions',
+      'Lying_Leg_Curls',
+      'Standing_Calf_Raises',
+      'Dumbbell_Shoulder_Press',
+      'Side_Lateral_Raise',
+      'Barbell_Shrug',
+    ],
+  },
+  {
+    id: 'abs-core',
+    label: 'Abs & Core',
+    exerciseIds: [
+      'Hanging_Leg_Raise',
+      'Cable_Seated_Crunch',
+      'Decline_Crunch',
+      'Russian_Twist',
+      'Reverse_Crunch',
+      'Ab_Roller',
+    ],
+  },
+  {
     id: 'back-triceps',
     label: 'Back & Triceps',
     exerciseIds: [
@@ -142,7 +195,7 @@ export const QUICK_PRACTICE_SPLITS: QuickPracticeSplit[] = [
       'Seated_Cable_Rows',
       'Pullups',
       'Bent_Over_Barbell_Row',
-      'Hyperextensions_Back_Extensions',
+      'One-Arm_Dumbbell_Row',
       'Triceps_Pushdown',
       'Cable_Rope_Overhead_Triceps_Extension',
     ],
@@ -154,20 +207,9 @@ export const QUICK_PRACTICE_SPLITS: QuickPracticeSplit[] = [
       'Barbell_Bench_Press_-_Medium_Grip',
       'Incline_Dumbbell_Press',
       'Butterfly',
-      'Dumbbell_Bicep_Curl',
+      'Dumbbell_Flyes',
+      'Barbell_Curl',
       'Hammer_Curls',
-    ],
-  },
-  {
-    id: 'legs-shoulders',
-    label: 'Legs & Shoulders',
-    exerciseIds: [
-      'Barbell_Full_Squat',
-      'Leg_Press',
-      'Leg_Extensions',
-      'Lying_Leg_Curls',
-      'Dumbbell_Shoulder_Press',
-      'Side_Lateral_Raise',
     ],
   },
 ]
