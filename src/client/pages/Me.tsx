@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ArrowUpRight, LogIn, LogOut, Save, X } from 'lucide-react'
 import { GOALS, GYM } from '../../shared/config'
@@ -33,11 +33,15 @@ function Spark({ values }: { values: number[] }) {
 }
 
 export function MePage() {
-  const { session, me, progress, reload } = useApp()
+  const { session, me, progress, reload, patchMe } = useApp()
   const [weight, setWeight] = useState('')
   const [workout, setWorkout] = useState('')
   const [note, setNote] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [checkingIn, setCheckingIn] = useState(false)
+  const [savingEntry, setSavingEntry] = useState(false)
+  const [removingId, setRemovingId] = useState<string | null>(null)
+  const checkInFlightRef = useRef(false)
+  const saveInFlightRef = useRef(false)
   const [error, setError] = useState('')
   const [flash, setFlash] = useState('')
   const [, setTick] = useState(0)
@@ -48,29 +52,39 @@ export function MePage() {
   }, [])
 
   async function toggle() {
-    if (!me || busy) return
-    setBusy(true)
+    if (!me || checkInFlightRef.current) return
+    checkInFlightRef.current = true
+    setCheckingIn(true)
     setError('')
     setFlash('')
+    const wasInside = me.inside
+    const prevSince = me.since
+    const nextInside = !wasInside
+    patchMe?.((prev) =>
+      prev ? { ...prev, inside: nextInside, since: nextInside ? Date.now() : null } : prev,
+    )
     try {
-      await send(me.inside ? '/api/me/checkout' : '/api/me/checkin', 'POST')
-      await reload()
+      await send(wasInside ? '/api/me/checkout' : '/api/me/checkin', 'POST')
+      void reload()
     } catch (e) {
+      patchMe?.((prev) => (prev ? { ...prev, inside: wasInside, since: prevSince } : prev))
       setError(e instanceof Error ? e.message : 'Could not update your visit.')
     } finally {
-      setBusy(false)
+      checkInFlightRef.current = false
+      setCheckingIn(false)
     }
   }
 
   async function save(event: FormEvent) {
     event.preventDefault()
-    if (busy) return
+    if (saveInFlightRef.current) return
     const bodyweightKg = weight.trim() ? Number(weight) : null
     if (bodyweightKg !== null && (!Number.isFinite(bodyweightKg) || bodyweightKg < 20))
       return setError('Enter a bodyweight in kg, or leave it blank.')
     if (bodyweightKg === null && !workout.trim() && !note.trim())
       return setError('Add a bodyweight, a workout or a note.')
-    setBusy(true)
+    saveInFlightRef.current = true
+    setSavingEntry(true)
     setError('')
     setFlash('')
     try {
@@ -82,27 +96,28 @@ export function MePage() {
       setWeight('')
       setWorkout('')
       setNote('')
-      await reload()
+      void reload()
       setFlash('Saved.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save that entry.')
     } finally {
-      setBusy(false)
+      saveInFlightRef.current = false
+      setSavingEntry(false)
     }
   }
 
   async function removeProgress(id: string) {
-    if (busy) return
-    setBusy(true)
+    if (removingId === id) return
+    setRemovingId(id)
     setError('')
     setFlash('')
     try {
       await send(`/api/me/progress/${id}`, 'DELETE')
-      await reload()
+      void reload()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not remove that entry.')
     } finally {
-      setBusy(false)
+      setRemovingId((cur) => (cur === id ? null : cur))
     }
   }
 
@@ -192,14 +207,14 @@ export function MePage() {
         <button
           className={me.inside ? 'btn ghost' : 'btn'}
           onClick={() => void toggle()}
-          disabled={busy}
+          disabled={checkingIn}
         >
           {me.inside ? (
             <LogOut size={16} strokeWidth={1.5} aria-hidden="true" />
           ) : (
             <LogIn size={16} strokeWidth={1.5} aria-hidden="true" />
           )}
-          {busy ? 'Working…' : me.inside ? 'Check out' : 'Check in'}
+          {checkingIn ? 'Working…' : me.inside ? 'Check out' : 'Check in'}
         </button>
       </header>
 
@@ -254,9 +269,9 @@ export function MePage() {
                 onChange={(event) => setNote(event.target.value)}
               />
             </label>
-            <button className="btn" disabled={busy}>
+            <button className="btn" disabled={savingEntry}>
               <Save size={16} strokeWidth={1.5} aria-hidden="true" />
-              {busy ? 'Saving…' : 'Save entry'}
+              {savingEntry ? 'Saving…' : 'Save entry'}
             </button>
           </form>
         </section>
@@ -291,7 +306,7 @@ export function MePage() {
                   <button
                     type="button"
                     className="icon-btn"
-                    disabled={busy}
+                    disabled={removingId === entry.id}
                     onClick={() => void removeProgress(entry.id)}
                     aria-label="Remove entry"
                     title="Remove entry"

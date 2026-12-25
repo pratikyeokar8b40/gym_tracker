@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
   ArrowUpRight,
@@ -13,12 +13,13 @@ import type { PublicSummary } from '../../shared/types'
 import { Link, api, readCached, send, useApp, writeCached } from '../core'
 
 export function HomePage() {
-  const { me, session, reload } = useApp()
+  const { me, session, reload, patchMe } = useApp()
   const [summary, setSummary] = useState<PublicSummary | null>(() =>
     readCached<PublicSummary>('public-summary-v1'),
   )
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
+  const visitInFlightRef = useRef(false)
   const [visitError, setVisitError] = useState('')
 
   const load = useCallback(
@@ -40,15 +41,35 @@ export function HomePage() {
   }, [load])
 
   async function toggleVisit() {
-    if (!me?.active || busy) return
+    if (!me?.active || visitInFlightRef.current) return
+    visitInFlightRef.current = true
     setBusy(true)
     setVisitError('')
+    const wasInside = me.inside
+    const nextInside = !wasInside
+    const delta = nextInside ? 1 : -1
+    const prevSummary = summary
+    patchMe?.((prev) =>
+      prev ? { ...prev, inside: nextInside, since: nextInside ? Date.now() : null } : prev,
+    )
+    setSummary((prev) => {
+      if (!prev) return prev
+      const next = { ...prev, occupancy: Math.max(0, prev.occupancy + delta) }
+      writeCached('public-summary-v1', next)
+      return next
+    })
     try {
-      await send(me.inside ? '/api/me/checkout' : '/api/me/checkin', 'POST')
-      await Promise.all([reload(), load()])
+      await send(wasInside ? '/api/me/checkout' : '/api/me/checkin', 'POST')
+      void Promise.all([reload(), load()])
     } catch (e) {
+      patchMe?.((prev) => (prev ? { ...prev, inside: wasInside, since: me.since } : prev))
+      if (prevSummary) {
+        setSummary(prevSummary)
+        writeCached('public-summary-v1', prevSummary)
+      }
       setVisitError(e instanceof Error ? e.message : 'Could not update your visit.')
     } finally {
+      visitInFlightRef.current = false
       setBusy(false)
     }
   }

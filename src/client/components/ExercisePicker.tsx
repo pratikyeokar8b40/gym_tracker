@@ -12,6 +12,8 @@ import { useCatalog } from '../catalog'
 import { hasHasaneyGif, resolveExerciseGifUrl } from '../../utils/exerciseMedia'
 import { ExerciseThumbnail } from './ExerciseThumbnail'
 
+const EMPTY_FALLBACKS: string[] = []
+
 const GROUPS = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Legs', 'Core']
 
 const GROUP_MUSCLES: Record<string, string[]> = {
@@ -51,9 +53,15 @@ export function ExercisePicker({
 }) {
   const catalog = useCatalog()
   const [query, setQuery] = useState('')
+  const [debouncedQuery, setDebouncedQuery] = useState('')
   const [group, setGroup] = useState<string | null>(null)
   const [equipment, setEquipment] = useState<string | null>(null)
   const [picked, setPicked] = useState<string[]>([])
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQuery(query), 120)
+    return () => window.clearTimeout(timer)
+  }, [query])
 
   useEffect(() => {
     if (!open) {
@@ -92,9 +100,9 @@ export function ExercisePicker({
         return false
       return true
     })
-    if (!query.trim()) return sortByPopularity(base).slice(0, 80)
-    return searchExercises(base, query).items.slice(0, 80)
-  }, [all, group, equipment, query])
+    if (!debouncedQuery.trim()) return sortByPopularity(base).slice(0, 80)
+    return searchExercises(base, debouncedQuery).items.slice(0, 80)
+  }, [all, group, equipment, debouncedQuery])
 
   if (!open) return null
 
@@ -226,7 +234,7 @@ export function ExercisePicker({
                   <ExerciseThumbnail
                     name={label.primary}
                     gifUrl={resolveExerciseGifUrl(exercise)}
-                    fallbackImages={[]}
+                    fallbackImages={EMPTY_FALLBACKS}
                     muscle={exercise.primaryMuscles[0]}
                     size="sm"
                   />

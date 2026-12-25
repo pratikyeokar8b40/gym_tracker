@@ -28,6 +28,7 @@ export type Env = {
   SUPABASE_URL?: string
   SUPABASE_ANON_KEY?: string
   USDA_API_KEY?: string
+  GEMINI_API_KEY?: string
   TURNSTILE_SECRET_KEY?: string
   /** Shared secret the eSSL biometric device sends with IN/OUT punches. */
   ESSL_WEBHOOK_SECRET?: string

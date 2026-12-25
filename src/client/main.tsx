@@ -1,8 +1,11 @@
 import {
   Suspense,
   lazy,
+  memo,
   useCallback,
   useEffect,
+  useMemo,
+  useRef,
   useState,
   type ComponentType,
 } from 'react'
@@ -54,6 +57,7 @@ import {
 } from './floorState'
 import { MEDIA_CREDITS } from '../utils/exerciseMedia'
 import { ForceUpdateModal } from './components/ForceUpdateModal'
+import { WebUpdateBanner } from './components/WebUpdateBanner'
 import { NotificationPrompt } from './components/NotificationPrompt'
 import { InstallButton } from './components/InstallButton'
 import {
@@ -158,7 +162,7 @@ const NAV = [
   { href: '/profile', label: 'Me', short: 'Me', icon: CircleUser },
 ]
 
-function MobileNav({ path }: { path: string }) {
+const MobileNav = memo(function MobileNav({ path }: { path: string }) {
   return (
     <nav className="tabbar" aria-label="Sections">
       {NAV.map((item) => {
@@ -180,7 +184,7 @@ function MobileNav({ path }: { path: string }) {
       })}
     </nav>
   )
-}
+})
 
 const KEEPALIVE_TABS = new Set(['/', '/library', '/leaderboard', '/diet', '/me', '/profile'])
 
@@ -300,7 +304,7 @@ function FloatingFloorBar({ path }: { path: string }) {
           </button>
           <span
             className="floating-rest-progress"
-            style={{ width: `${pct}%` }}
+            style={{ transform: `scaleX(${pct / 100})`, transformOrigin: 'left center' }}
             aria-hidden="true"
           />
         </div>
@@ -383,59 +387,87 @@ function App() {
     setVisitedTabs((prev) => (prev.includes(path) ? prev : [...prev, path]))
   }, [path])
 
-  // Single-roundtrip bootstrap (`?include=me`) + instant SWR cache hydration.
-  const reload = useCallback(async () => {
-    try {
-      const current = await api<
-        Session & { me?: Me; progress?: ProgressEntry[] }
-      >('/api/session?include=me')
-      const nextSession: Session = {
-        user: current.user,
-        mode: current.mode,
-        database: current.database,
-        ...(current.authCheck ? { authCheck: current.authCheck } : {}),
+  const reloadFlightRef = useRef<Promise<void> | null>(null)
+
+  const patchMe = useCallback((updater: (prev: Me | null) => Me | null) => {
+    setMe((prev) => {
+      const next = updater(prev)
+      if (next !== prev) {
+        const cached = readCached<BootstrapSnapshot>('bootstrap-v1')
+        if (cached) writeCached<BootstrapSnapshot>('bootstrap-v1', { ...cached, me: next })
       }
-      setSession(nextSession)
-      if (current.user && current.database) {
-        if (current.me) {
-          setMe(current.me)
-          setProgress(current.progress ?? [])
-          writeCached<BootstrapSnapshot>('bootstrap-v1', {
-            session: nextSession,
-            me: current.me,
-            progress: current.progress ?? [],
-          })
+      return next
+    })
+  }, [])
+
+  // Single-roundtrip bootstrap (`?include=me`) + instant SWR cache hydration + deduplication.
+  const reload = useCallback(async () => {
+    if (reloadFlightRef.current) return reloadFlightRef.current
+    const task = (async () => {
+      try {
+        const current = await api<
+          Session & { me?: Me; progress?: ProgressEntry[] }
+        >('/api/session?include=me')
+        const nextSession: Session = {
+          user: current.user,
+          mode: current.mode,
+          database: current.database,
+          ...(current.authCheck ? { authCheck: current.authCheck } : {}),
+        }
+        setSession(nextSession)
+        if (current.user && current.database) {
+          if (current.me) {
+            setMe(current.me)
+            setProgress(current.progress ?? [])
+            writeCached<BootstrapSnapshot>('bootstrap-v1', {
+              session: nextSession,
+              me: current.me,
+              progress: current.progress ?? [],
+            })
+          } else {
+            const mine = await api<{ me: Me; progress: ProgressEntry[] }>('/api/me')
+            setMe(mine.me)
+            setProgress(mine.progress)
+            writeCached<BootstrapSnapshot>('bootstrap-v1', {
+              session: nextSession,
+              me: mine.me,
+              progress: mine.progress,
+            })
+          }
         } else {
-          const mine = await api<{ me: Me; progress: ProgressEntry[] }>('/api/me')
-          setMe(mine.me)
-          setProgress(mine.progress)
+          setMe(null)
+          setProgress([])
           writeCached<BootstrapSnapshot>('bootstrap-v1', {
             session: nextSession,
-            me: mine.me,
-            progress: mine.progress,
+            me: null,
+            progress: [],
           })
         }
-      } else {
-        setMe(null)
-        setProgress([])
-        writeCached<BootstrapSnapshot>('bootstrap-v1', {
-          session: nextSession,
-          me: null,
-          progress: [],
-        })
+      } catch {
+        // Keep any cached UI state usable even on a transient network hiccup.
+      } finally {
+        setReady(true)
+        reloadFlightRef.current = null
       }
-    } catch {
-      // Keep any cached UI state usable even on a transient network hiccup.
-    } finally {
-      setReady(true)
-    }
+    })()
+    reloadFlightRef.current = task
+    return task
   }, [])
 
   useEffect(() => {
-    // Warm the other tab bundles after the first screen has settled. Doing
-    // this at 250 ms competed with the session call on a phone. The 1.3 MB
-    // exercise catalog is left to the library page, which caches it itself.
-    const timer = window.setTimeout(() => {
+    // Warm the main tab bundles during idle time after the first screen settles.
+    // Secondary routes (admin, auth screens) follow in a later idle slice.
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+      cancelIdleCallback?: (id: number) => void
+    }
+    let cancelled = false
+    let idleId: number | null = null
+    let fallbackTimer: number | null = null
+    let secondaryTimer: number | null = null
+
+    const runPrimary = () => {
+      if (cancelled) return
       void Promise.allSettled([
         loadHome(),
         loadLibrary(),
@@ -443,15 +475,27 @@ function App() {
         loadDiet(),
         loadMe(),
         loadProfile(),
-        // Small chunks that are needed at the worst moment: the sign-out
-        // screen and the admin desk.
-        loadWelcome(),
-        loadLogin(),
-        loadSignup(),
-        loadAdmin(),
       ])
-    }, 1500)
-    return () => window.clearTimeout(timer)
+      secondaryTimer = window.setTimeout(() => {
+        if (cancelled) return
+        void Promise.allSettled([loadWelcome(), loadLogin(), loadSignup(), loadAdmin()])
+      }, 2000)
+    }
+
+    if (typeof w.requestIdleCallback === 'function') {
+      idleId = w.requestIdleCallback(runPrimary, { timeout: 2500 })
+    } else {
+      fallbackTimer = window.setTimeout(runPrimary, 1500)
+    }
+
+    return () => {
+      cancelled = true
+      if (idleId !== null && typeof w.cancelIdleCallback === 'function') {
+        w.cancelIdleCallback(idleId)
+      }
+      if (fallbackTimer !== null) window.clearTimeout(fallbackTimer)
+      if (secondaryTimer !== null) window.clearTimeout(secondaryTimer)
+    }
   }, [])
 
   // Android keeps its own push token. When the member already allowed alerts,
@@ -522,7 +566,10 @@ function App() {
     navigate('/signup')
   }, [ready, me, path, session?.mode])
 
-  const state: AppState = { session, me, progress, reload }
+  const state = useMemo<AppState>(
+    () => ({ session, me, progress, reload, patchMe }),
+    [session, me, progress, reload, patchMe],
+  )
   const isAdmin = me?.role === 'admin'
 
   if (forcedUpdate) {
@@ -726,6 +773,7 @@ function App() {
       <FloatingFloorBar path={path} />
       <MobileNav path={path} />
 
+      <WebUpdateBanner />
       <NotificationPrompt />
 
       <footer className="footer">

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
   Activity,
@@ -47,6 +47,8 @@ import type {
   SavedMeal,
 } from '../../shared/types'
 import { BarcodeScanner } from '../components/BarcodeScanner'
+import { AiFoodPanel } from '../components/AiFoodPanel'
+import { aiLookupFood, type AiFoodItem } from '../ai'
 import { Link, api, navigate, readCached, send, useApp, writeCached } from '../core'
 import { localDay, shiftDay } from '../logApi'
 import {
@@ -133,7 +135,7 @@ function MealIcon({ meal }: { meal: Meal }) {
   return <Moon size={20} strokeWidth={1.8} className="fs-icon-snack" aria-hidden="true" />
 }
 
-function CalorieWaffleGrid({ pct, over }: { pct: number; over: boolean }) {
+const CalorieWaffleGrid = memo(function CalorieWaffleGrid({ pct, over }: { pct: number; over: boolean }) {
   const filled = Math.max(0, Math.min(100, Math.round(pct)))
   return (
     <div className="fs-waffle" aria-hidden="true">
@@ -148,9 +150,9 @@ function CalorieWaffleGrid({ pct, over }: { pct: number; over: boolean }) {
       })}
     </div>
   )
-}
+})
 
-function DiaryWeekStrip({
+const DiaryWeekStrip = memo(function DiaryWeekStrip({
   date,
   today,
   loggedDays,
@@ -168,7 +170,7 @@ function DiaryWeekStrip({
     return Array.from({ length: 7 }, (_, i) => shiftDay(monday, i))
   }, [date])
 
-  const loggedSet = new Set(loggedDays)
+  const loggedSet = useMemo(() => new Set(loggedDays), [loggedDays])
 
   return (
     <div className="fs-week-circles" role="group" aria-label="Diary week">
@@ -197,7 +199,7 @@ function DiaryWeekStrip({
       })}
     </div>
   )
-}
+})
 
 export function DietPage() {
   const { session, me } = useApp()
@@ -386,6 +388,73 @@ export function DietPage() {
       window.clearTimeout(timer)
     }
   }, [builderQuery, builderOpen])
+
+  async function searchAiFood() {
+    const term = query.trim()
+    if (term.length < 2 || searching || fetchingWeb) return
+    setFetchingWeb(true)
+    setError('')
+    setWebNote('')
+    try {
+      const res = await aiLookupFood(term)
+      setResults(res.matches?.length ? res.matches : [res.food])
+      setSimilar(false)
+      setFallback(false)
+      setSuggestions([])
+      setExternal([])
+      setWebNote(
+        res.cached
+          ? `Found "${res.food.name}" in the database.`
+          : `Added "${res.food.name}" via AI and saved to database for everyone.`,
+      )
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not verify that food item.')
+    } finally {
+      setFetchingWeb(false)
+    }
+  }
+
+  async function logAiItems(aiItems: AiFoodItem[]) {
+    if (!aiItems.length) return
+    setError('')
+    setFlash('')
+    let latestDay: DietDay | null = null
+    for (const item of aiItems) {
+      const safeGrams = Math.max(1, item.grams)
+      const scale = 100 / safeGrams
+      const created = await send<{ customFood: CustomFood }>(
+        '/api/diet/custom-foods',
+        'POST',
+        {
+          name: item.name,
+          servingUnit: 'g',
+          servingGrams: safeGrams,
+          calories: Math.min(950, Math.round(item.calories * scale)),
+          protein: Math.min(100, Math.round(item.protein * scale * 10) / 10),
+          carbs: Math.min(100, Math.round(item.carbs * scale * 10) / 10),
+          fat: Math.min(100, Math.round(item.fat * scale * 10) / 10),
+          fiber: Math.min(100, Math.round(item.fiber * scale * 10) / 10),
+        },
+      )
+      const logged = await send<{ day: DietDay }>('/api/diet/logs', 'POST', {
+        date,
+        meal,
+        quantity: safeGrams,
+        unit: 'g',
+        customFoodId: created.customFood.id,
+      })
+      latestDay = logged.day
+    }
+    if (latestDay) {
+      setDay(latestDay)
+      writeCached(`diet:${date}`, latestDay)
+    }
+    haptic(25)
+    setFinderOpen(false)
+    setExpandedMeals((prev) => ({ ...prev, [meal]: true }))
+    const targetMealLabel = MEAL_ORDER.find((m) => m.id === meal)?.label ?? meal
+    setFlash(`Logged ${aiItems.length} AI ${aiItems.length === 1 ? 'item' : 'items'} to ${targetMealLabel}.`)
+  }
 
   async function searchGlobal() {
     const term = query.trim()
@@ -2353,6 +2422,16 @@ export function DietPage() {
 
                 {finderTab === 'search' && (
                   <div className="fs-finder-pane">
+                    <AiFoodPanel
+                      mealLabel={MEAL_ORDER.find((m) => m.id === meal)?.label ?? meal}
+                      onAddItems={logAiItems}
+                      onOpenBarcode={() => {
+                        setBarcodeAutoScan(true)
+                        setBarcodeNotFound(null)
+                        setBarcodeMatch(null)
+                        setFinderTab('barcode')
+                      }}
+                    />
                     {query.trim().length < 2 && (
                       <>
                         {Boolean(day?.recentFoods?.length) && (
@@ -2511,13 +2590,22 @@ export function DietPage() {
                     )}
 
                     {!searching && !fetchingWeb && query.trim().length >= 2 && results.length === 0 && (
-                      <button
-                        type="button"
-                        className="btn ghost small"
-                        onClick={() => void searchGlobal()}
-                      >
-                        Not in list? Tap + Add to fetch &amp; save "{query.trim()}" from the web
-                      </button>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn small"
+                          onClick={() => void searchAiFood()}
+                        >
+                          AI lookup &amp; save "{query.trim()}"
+                        </button>
+                        <button
+                          type="button"
+                          className="btn ghost small"
+                          onClick={() => void searchGlobal()}
+                        >
+                          Fetch from web DB
+                        </button>
+                      </div>
                     )}
 
                     {external.length > 0 && (

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Check, ChevronDown, Mic, Plus, Search, X } from 'lucide-react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Camera, Check, ChevronDown, Loader2, Mic, Plus, Search, X } from 'lucide-react'
 import type { Exercise } from '../../shared/types'
 import { Link, useApp } from '../core'
 import { addExerciseToToday } from '../logApi'
@@ -13,6 +13,7 @@ import { Anatomy } from '../components/Anatomy'
 import { MovementMedia } from '../components/MovementMedia'
 import { sortByPopularity } from '../popularity'
 import { MEDIA_CREDITS, hydrateExerciseMedia } from '../../utils/exerciseMedia'
+import { aiIdentifyMachineFile } from '../ai'
 
 let cache: Exercise[] | null = null
 let pending: Promise<Exercise[]> | null = null
@@ -99,17 +100,19 @@ type VoiceWindow = {
   webkitSpeechRecognition?: new () => VoiceRecognition
 }
 
-function LibraryCard({ exercise }: { exercise: Exercise }) {
+const LibraryCard = memo(function LibraryCard({ exercise }: { exercise: Exercise }) {
   const { me } = useApp()
   const [open, setOpen] = useState(false)
   const [added, setAdded] = useState(false)
   const [adding, setAdding] = useState(false)
+  const inFlightRef = useRef(false)
   const [addError, setAddError] = useState('')
   const drawerId = `description-${exercise.id}`
   const label = exerciseDisplayName(exercise)
 
   async function addToLog() {
-    if (adding || added) return
+    if (inFlightRef.current || added) return
+    inFlightRef.current = true
     setAdding(true)
     setAddError('')
     try {
@@ -119,6 +122,7 @@ function LibraryCard({ exercise }: { exercise: Exercise }) {
       setAdded(false)
       setAddError(e instanceof Error ? e.message : 'Could not add movement.')
     } finally {
+      inFlightRef.current = false
       setAdding(false)
     }
   }
@@ -197,7 +201,7 @@ function LibraryCard({ exercise }: { exercise: Exercise }) {
       </div>
     </article>
   )
-}
+})
 
 const JEFIT_QUICK_PARTS = [
   { key: 'all', label: 'All' },
@@ -218,6 +222,7 @@ export function LibraryPage() {
   const [all, setAll] = useState<Exercise[] | null>(null)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
+  const [debouncedQuery, setDebouncedQuery] = useState('')
   const [equipment, setEquipment] = useState('all')
   const [muscle, setMuscle] = useState('all')
   const [level, setLevel] = useState('all')
@@ -227,8 +232,44 @@ export function LibraryPage() {
   )
   const [listening, setListening] = useState(false)
   const [voiceNote, setVoiceNote] = useState('')
+  const [scanningMachine, setScanningMachine] = useState(false)
+  const [machineNote, setMachineNote] = useState('')
   const recognitionRef = useRef<VoiceRecognition | null>(null)
+  const machineFileRef = useRef<HTMLInputElement | null>(null)
   const countRef = useRef<HTMLParagraphElement | null>(null)
+  const sentinelRef = useRef<HTMLDivElement | null>(null)
+
+  async function onSnapMachine(file: File | undefined) {
+    if (!file || scanningMachine) return
+    setScanningMachine(true)
+    setMachineNote('')
+    setError('')
+    try {
+      const res = await aiIdentifyMachineFile(file)
+      setMachineNote(`Detected: ${res.machineName} (${res.targetMuscles.join(', ')})`)
+      const firstQuery = res.keywords[0] || res.machineName
+      setQuery(firstQuery)
+      setDebouncedQuery(firstQuery)
+      if (res.targetMuscles[0]) {
+        const m = res.targetMuscles[0].toLowerCase()
+        if (muscleOptions.includes(m)) setMuscle(m)
+      }
+      window.setTimeout(
+        () => countRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+        80,
+      )
+    } catch (e) {
+      setMachineNote(e instanceof Error ? e.message : 'Could not identify gym machine.')
+    } finally {
+      setScanningMachine(false)
+      if (machineFileRef.current) machineFileRef.current.value = ''
+    }
+  }
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQuery(query), 130)
+    return () => window.clearTimeout(timer)
+  }, [query])
 
   useEffect(() => {
     let live = true
@@ -261,32 +302,52 @@ export function LibraryPage() {
     return [...set].sort()
   }, [all])
 
-  const search = useMemo((): ExerciseSearch & { widened?: boolean } => {
+  const sortedBase = useMemo(() => {
     const prefiltered = (all ?? []).filter((exercise) => {
       if (equipment !== 'all' && exercise.equipment !== equipment) return false
       if (level !== 'all' && exercise.level !== level) return false
       return true
     })
-    const base = filterByMuscle(sortByPopularity(prefiltered), muscle)
-    if (!query.trim())
+    return filterByMuscle(sortByPopularity(prefiltered), muscle)
+  }, [all, equipment, muscle, level])
+
+  const search = useMemo((): ExerciseSearch & { widened?: boolean } => {
+    if (!debouncedQuery.trim())
       return {
-        items: base,
+        items: sortedBase,
         exact: true,
         fallback: false,
         suggestions: [],
       }
-    const narrow = searchExercises(base, query)
-    if (narrow.items.length || !base.length) return narrow
+    const narrow = searchExercises(sortedBase, debouncedQuery)
+    if (narrow.items.length || !sortedBase.length) return narrow
     // The selects emptied the list: search the whole library instead of a dead end.
-    return { ...searchExercises(all ?? [], query), widened: true }
-  }, [all, query, equipment, muscle, level])
+    return { ...searchExercises(all ?? [], debouncedQuery), widened: true }
+  }, [all, sortedBase, debouncedQuery])
 
   const filtered = search.items
 
-  useEffect(() => setVisible(24), [query, equipment, muscle, level])
+  useEffect(() => setVisible(24), [debouncedQuery, equipment, muscle, level])
 
-  const pick = (name: string) =>
-    setMuscle((current) => (current === name ? 'all' : name))
+  useEffect(() => {
+    const el = sentinelRef.current
+    if (!el || filtered.length <= visible || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible((n) => Math.min(filtered.length, n + 24))
+        }
+      },
+      { rootMargin: '400px 0px' },
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [filtered.length, visible])
+
+  const pick = useCallback(
+    (name: string) => setMuscle((current) => (current === name ? 'all' : name)),
+    [],
+  )
 
   const toggleVoice = () => {
     if (listening) {
@@ -379,8 +440,31 @@ export function LibraryPage() {
           <Mic size={16} strokeWidth={1.5} aria-hidden="true" />
           {listening ? 'Listening…' : 'Speak'}
         </button>
+        <input
+          ref={machineFileRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          hidden
+          onChange={(e) => void onSnapMachine(e.target.files?.[0])}
+        />
+        <button
+          type="button"
+          className="btn ghost"
+          disabled={scanningMachine}
+          onClick={() => machineFileRef.current?.click()}
+          aria-label="Identify gym machine from photo"
+        >
+          {scanningMachine ? (
+            <Loader2 size={16} className="spin" aria-hidden="true" />
+          ) : (
+            <Camera size={16} strokeWidth={1.5} aria-hidden="true" />
+          )}
+          {scanningMachine ? 'Scanning…' : 'Snap machine'}
+        </button>
       </form>
       {voiceNote && <p className="muted small lib-search-note">{voiceNote}</p>}
+      {machineNote && <p className="muted small lib-search-note">{machineNote}</p>}
 
       <div className="jf-muscle-bar">
         <div className="jf-muscle-rail" role="group" aria-label="Quick muscle filter">
@@ -521,12 +605,15 @@ export function LibraryPage() {
             ))}
           </div>
           {filtered.length > visible && (
-            <div className="more">
-              <button className="btn ghost" onClick={() => setVisible((n) => n + 24)}>
-                <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" />
-                Show more ({filtered.length - visible} left)
-              </button>
-            </div>
+            <>
+              <div ref={sentinelRef} aria-hidden="true" style={{ height: 1 }} />
+              <div className="more">
+                <button className="btn ghost" onClick={() => setVisible((n) => n + 24)}>
+                  <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" />
+                  Show more ({filtered.length - visible} left)
+                </button>
+              </div>
+            </>
           )}
           {!filtered.length && (
             <p className="empty">

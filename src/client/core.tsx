@@ -6,61 +6,81 @@ import { nativeVersionHeaders, triggerForcedUpdate } from './appUpdate'
 import { apiUrl } from './native'
 import { authHeaders } from './supabase'
 
+const inflightGets = new Map<string, Promise<unknown>>()
+
 export async function api<T>(url: string, init?: RequestInit): Promise<T> {
-  const headers = new Headers(init?.headers)
-  try {
-    for (const [name, value] of Object.entries(await authHeaders()))
-      headers.set(name, value)
-  } catch {
-    // Sign-in is optional; the server answers 401 when a session is required.
+  const method = (init?.method ?? 'GET').toUpperCase()
+  const isDedupable = method === 'GET' && !init?.signal
+  if (isDedupable) {
+    const existing = inflightGets.get(url)
+    if (existing) return existing as Promise<T>
   }
-  try {
-    for (const [name, value] of Object.entries(await nativeVersionHeaders()))
-      headers.set(name, value)
-  } catch {
-    // Non-native builds omit Android build headers.
-  }
-  // A phone network can leave a request open for minutes. Cap every call so the
-  // screen never waits without end and always shows a clear message.
-  const controller = new AbortController()
-  const timer = window.setTimeout(() => controller.abort(), 20_000)
-  if (init?.signal) {
-    if (init.signal.aborted) controller.abort()
-    else init.signal.addEventListener('abort', () => controller.abort(), { once: true })
-  }
-  let response: Response
-  try {
-    response = await fetch(apiUrl(url), {
-      ...init,
-      headers,
-      signal: controller.signal,
-    })
-  } catch (error) {
-    if (controller.signal.aborted)
-      throw new Error('The server took too long to answer. Check your connection and try again.')
-    throw error
-  } finally {
-    window.clearTimeout(timer)
-  }
-  const body = (await response.json().catch(() => {
-    throw new Error('Could not reach the server. Please try again.')
-  })) as T & Partial<AppVersionInfo> & { error?: string; code?: string }
-  if (response.status === 426 || body.code === 'UPDATE_REQUIRED') {
-    if (body.downloadUrl && body.latestVersion && typeof body.minBuild === 'number') {
-      triggerForcedUpdate({
-        platform: 'android',
-        minBuild: body.minBuild,
-        latestBuild: body.latestBuild ?? body.minBuild,
-        latestVersion: body.latestVersion,
-        downloadUrl: body.downloadUrl,
-        forceUpdate: true,
-        updateRequired: true,
-      })
+
+  const run = async (): Promise<T> => {
+    const headers = new Headers(init?.headers)
+    try {
+      for (const [name, value] of Object.entries(await authHeaders()))
+        headers.set(name, value)
+    } catch {
+      // Sign-in is optional; the server answers 401 when a session is required.
     }
+    try {
+      for (const [name, value] of Object.entries(await nativeVersionHeaders()))
+        headers.set(name, value)
+    } catch {
+      // Non-native builds omit Android build headers.
+    }
+    // A phone network can leave a request open for minutes. Cap every call so the
+    // screen never waits without end and always shows a clear message.
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => controller.abort(), 20_000)
+    if (init?.signal) {
+      if (init.signal.aborted) controller.abort()
+      else init.signal.addEventListener('abort', () => controller.abort(), { once: true })
+    }
+    let response: Response
+    try {
+      response = await fetch(apiUrl(url), {
+        ...init,
+        headers,
+        signal: controller.signal,
+      })
+    } catch (error) {
+      if (controller.signal.aborted)
+        throw new Error('The server took too long to answer. Check your connection and try again.')
+      throw error
+    } finally {
+      window.clearTimeout(timer)
+    }
+    const body = (await response.json().catch(() => {
+      throw new Error('Could not reach the server. Please try again.')
+    })) as T & Partial<AppVersionInfo> & { error?: string; code?: string }
+    if (response.status === 426 || body.code === 'UPDATE_REQUIRED') {
+      if (body.downloadUrl && body.latestVersion && typeof body.minBuild === 'number') {
+        triggerForcedUpdate({
+          platform: 'android',
+          minBuild: body.minBuild,
+          latestBuild: body.latestBuild ?? body.minBuild,
+          latestVersion: body.latestVersion,
+          downloadUrl: body.downloadUrl,
+          forceUpdate: true,
+          updateRequired: true,
+        })
+      }
+    }
+    if (!response.ok)
+      throw new Error(body.error || 'The request failed. Please try again.')
+    return body
   }
-  if (!response.ok)
-    throw new Error(body.error || 'The request failed. Please try again.')
-  return body
+
+  if (!isDedupable) return run()
+  const task = run()
+  inflightGets.set(url, task)
+  const cleanup = () => {
+    if (inflightGets.get(url) === task) inflightGets.delete(url)
+  }
+  task.then(cleanup, cleanup)
+  return task
 }
 
 export function send<T>(url: string, method: string, body?: unknown): Promise<T> {
@@ -76,6 +96,7 @@ export type AppState = {
   me: Me | null
   progress: ProgressEntry[]
   reload: () => Promise<void>
+  patchMe?: (updater: (prev: Me | null) => Me | null) => void
 }
 
 export const AppContext = createContext<AppState>({
@@ -125,6 +146,12 @@ export function writeCached<T>(key: string, value: T): void {
   memoryCache.set(key, { value, savedAt: Date.now() })
 }
 
+export function invalidateCached(prefix: string): void {
+  for (const key of memoryCache.keys()) {
+    if (key.startsWith(prefix)) memoryCache.delete(key)
+  }
+}
+
 export function clearCached(): void {
   memoryCache.clear()
   scrollMemory.clear()
@@ -164,8 +191,13 @@ export function navigate(to: string) {
   // which is what made a phone pause for a moment on every tab tap, so the
   // swap is instant. Other pages still get the fade.
   const bothTabs = KEEPALIVE_PATHS.has(from) && KEEPALIVE_PATHS.has(to)
+  const isTouchDevice =
+    typeof window !== 'undefined' &&
+    Boolean(window.matchMedia?.('(pointer: coarse)').matches)
   const reduceMotion =
-    bothTabs || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    bothTabs ||
+    isTouchDevice ||
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
   const transition = (
     document as Document & {
       startViewTransition?: (update: () => Promise<void> | void) => unknown
@@ -221,6 +253,7 @@ export function Link({
       className={className}
       onClick={onClick}
       onMouseEnter={onPrefetch}
+      onPointerDown={onPrefetch}
       onTouchStart={onPrefetch}
     >
       {children}

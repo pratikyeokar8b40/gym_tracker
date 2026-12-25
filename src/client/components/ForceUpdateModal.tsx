@@ -87,11 +87,9 @@ export function ForceUpdateModal({ update }: { update: AppVersionInfo }) {
           <span className="muted mono small">{GYM.name}</span>
         </div>
 
-        <h1 id="force-update-title">Update the app to continue</h1>
+        <h1 id="force-update-title">There is an update in the app</h1>
         <p className="muted">
-          The {GYM.name} platform has been updated. Your current Android build
-          cannot access the floor, workouts, or nutrition tracker until you
-          install the latest release.
+          Please tap <strong>Update</strong> to install v{update.latestVersion || APP_RELEASE.versionName} before continuing to use {GYM.name}.
         </p>
 
         <div className="update-gate-versions mono">
@@ -119,7 +117,7 @@ export function ForceUpdateModal({ update }: { update: AppVersionInfo }) {
             onClick={() => openExternal(update.downloadUrl)}
           >
             <Download size={16} strokeWidth={1.75} aria-hidden="true" />
-            Download v{update.latestVersion} APK
+            Update (v{update.latestVersion})
             <ArrowUpRight size={15} strokeWidth={1.75} aria-hidden="true" />
           </button>
           <button

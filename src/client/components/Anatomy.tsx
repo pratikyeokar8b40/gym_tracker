@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import type {
   MouseEvent as ReactMouseEvent,
   PointerEvent as ReactPointerEvent,
@@ -40,7 +40,7 @@ const VIEWS: Record<
  * The body outline. Each contour is its own path: the source data uses
  * relative moves, so concatenating paths would make them drift off the body.
  */
-function Outline({ parts }: { parts: AnatomyPart[] }) {
+const Outline = memo(function Outline({ parts }: { parts: AnatomyPart[] }) {
   return (
     <g className="anat-base" aria-hidden="true">
       {parts.map((part) => (
@@ -48,14 +48,14 @@ function Outline({ parts }: { parts: AnatomyPart[] }) {
       ))}
     </g>
   )
-}
+})
 
 /**
  * Realistic front and back anatomy. Training roles come from the exercise;
  * hovering or tapping a muscle names it, and the filter variant turns a click
  * into a database muscle name.
  */
-export function Anatomy({
+export const Anatomy = memo(function Anatomy({
   exercise,
   variant = 'detail',
   selected = [],
@@ -194,7 +194,7 @@ export function Anatomy({
       )}
     </div>
   )
-}
+})
 
 /** An athletic silhouette drawn from the same contours as the map. */
 export function AthleteSilhouette() {

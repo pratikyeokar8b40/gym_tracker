@@ -406,8 +406,7 @@
   align-items: flex-end;
   justify-content: center;
   padding: 0;
-  background: rgba(4, 6, 5, 0.72);
-  backdrop-filter: blur(2px);
+  background: rgba(4, 6, 5, 0.84);
 }
 
 .picker {

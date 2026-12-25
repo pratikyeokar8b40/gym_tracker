@@ -12,14 +12,23 @@ type BarcodeDetectorHit = { rawValue?: string }
 type NativeBarcodeDetector = {
   detect: (source: HTMLVideoElement | HTMLImageElement | ImageBitmap) => Promise<BarcodeDetectorHit[]>
 }
-type BarcodeDetectorCtor = new (opts?: { formats?: string[] }) => NativeBarcodeDetector
+type BarcodeDetectorCtor = {
+  new (opts?: { formats?: string[] }): NativeBarcodeDetector
+  getSupportedFormats?: () => Promise<string[]>
+}
 
 const FOOD_FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'itf']
 
-function getNativeDetector(): NativeBarcodeDetector | null {
+async function getNativeDetector(): Promise<NativeBarcodeDetector | null> {
   const win = window as unknown as { BarcodeDetector?: BarcodeDetectorCtor }
   if (typeof win.BarcodeDetector !== 'function') return null
   try {
+    if (typeof win.BarcodeDetector.getSupportedFormats === 'function') {
+      const supported = await win.BarcodeDetector.getSupportedFormats()
+      if (!supported.includes('ean_13') && !supported.includes('code_128')) {
+        return null
+      }
+    }
     return new win.BarcodeDetector({ formats: FOOD_FORMATS })
   } catch {
     return null
@@ -101,7 +110,7 @@ export function BarcodeScanner({ onDetected, onError, autoStart = false }: Props
     setStatusNote('Starting rear camera...')
 
     try {
-      const native = getNativeDetector()
+      const native = await getNativeDetector()
       if (native && videoRef.current) {
         const stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
@@ -179,7 +188,7 @@ export function BarcodeScanner({ onDetected, onError, autoStart = false }: Props
     setStatusNote('Reading barcode from photo...')
     const objectUrl = URL.createObjectURL(file)
     try {
-      const native = getNativeDetector()
+      const native = await getNativeDetector()
       if (native) {
         const img = new Image()
         img.src = objectUrl

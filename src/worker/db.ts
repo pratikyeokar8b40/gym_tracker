@@ -194,6 +194,13 @@ const lateSchema = [
     streak_reminders INTEGER NOT NULL DEFAULT 1,
     last_reminded_date TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS ai_usage (
+    member_id TEXT NOT NULL,
+    day TEXT NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (member_id, day)
+  )`,
   'CREATE INDEX IF NOT EXISTS push_subscriptions_role ON push_subscriptions(role)',
 ]
 

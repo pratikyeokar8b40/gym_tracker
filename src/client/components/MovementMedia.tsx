@@ -4,6 +4,8 @@ import type { Exercise } from '../../shared/types'
 import { resolveExerciseGifUrl } from '../../utils/exerciseMedia'
 import { ExerciseGifPreview } from './ExerciseGifPreview'
 
+const EMPTY_FALLBACKS: string[] = []
+
 const reduceMotion = () =>
   typeof window !== 'undefined' &&
   window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -32,7 +34,7 @@ export function MovementMedia({ exercise, variant }: Props) {
           <ExerciseGifPreview
             name={exercise.name}
             gifUrl={gif}
-            fallbackImages={[]}
+            fallbackImages={EMPTY_FALLBACKS}
             muscle={exercise.primaryMuscles[0]}
             size="xl"
             loading="lazy"
@@ -73,7 +75,7 @@ export function MovementMedia({ exercise, variant }: Props) {
         <ExerciseGifPreview
           name={exercise.name}
           gifUrl={gif}
-          fallbackImages={[]}
+          fallbackImages={EMPTY_FALLBACKS}
           muscle={exercise.primaryMuscles[0]}
           size="xl"
           loading="eager"

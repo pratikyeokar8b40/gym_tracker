@@ -35,6 +35,8 @@ import type {
 } from '../../shared/types'
 import { Link, api, readCached, send, useApp, writeCached } from '../core'
 import { localDay, shiftDay } from '../logApi'
+import { AiWorkoutVoice, type MatchedVoiceWorkout } from '../components/AiWorkoutVoice'
+import { EXERCISE_ID_RE } from '../ai'
 import {
   enqueueOfflineWrite,
   haptic,
@@ -1749,8 +1751,41 @@ export function WorkoutLog() {
 
   if (!me?.active) return null
 
+  async function logAiWorkout(match: MatchedVoiceWorkout) {
+    if (!EXERCISE_ID_RE.test(match.exercise.id)) {
+      throw new Error('Invalid exercise id.')
+    }
+    const opened = await send<{ sessionId: string; day: DayLog }>(
+      '/api/logs/sessions',
+      'POST',
+      { date },
+    )
+    const sessionId = opened.sessionId
+    await send<{ day: DayLog }>(`/api/logs/sessions/${sessionId}/exercises`, 'POST', {
+      exerciseIds: [match.exercise.id],
+    })
+    let latestDay: DayLog | null = null
+    for (const s of match.sets) {
+      const saved = await send<{ day: DayLog }>('/api/logs/sets', 'POST', {
+        sessionId,
+        exerciseId: match.exercise.id,
+        setType: s.setType,
+        weightKg: s.weightKg,
+        reps: s.reps,
+      })
+      latestDay = saved.day
+    }
+    if (latestDay) setDay(latestDay)
+    haptic(25)
+    setNotice(`Logged ${match.sets.length} sets of ${match.exercise.name} via voice.`)
+    setTab('planned')
+    setPlanView('details')
+    void reload()
+  }
+
   return (
     <section className="workout-log">
+      <AiWorkoutVoice onConfirm={logAiWorkout} />
       {/* Jefit Top Navigation Bar: Find | Planned | Instant | Progress */}
       <div className="jf-top-tabs" role="tablist" aria-label="Workout sections">
         <button

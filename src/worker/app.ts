@@ -107,6 +107,16 @@ import {
   saveNativeToken,
 } from './nativepush'
 import { verifyTurnstileRequest } from './turnstile'
+import {
+  AiConfigError,
+  AiUsageLimitError,
+  aiAnalyzeFoodPhoto,
+  aiIdentifyMachine,
+  aiLookupFood,
+  aiParseFoodVoice,
+  aiParseWorkoutVoice,
+  checkAndIncrementAiUsage,
+} from './ai'
 import { GYM } from '../shared/config'
 import { APP_RELEASE, type AppVersionInfo } from '../shared/appVersion'
 import type {
@@ -666,7 +676,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
     headers.set('X-Content-Type-Options', 'nosniff')
     headers.set('X-Frame-Options', 'DENY')
     headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')
-    headers.set('Permissions-Policy', 'camera=(), geolocation=(), microphone=(self)')
+    headers.set('Permissions-Policy', 'camera=(self), geolocation=(), microphone=(self)')
     // Vite's dev server injects an inline React refresh preamble.
     headers.set(
       'Content-Security-Policy',
@@ -782,6 +792,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
     '/api/routines/*',
     '/api/admin/*',
     '/api/suggestions',
+    '/api/ai/*',
   ]) {
     app.use(protectedPath, async (c, next) => {
       if (c.req.method === 'OPTIONS') return next()
@@ -841,13 +852,18 @@ export function createApp(authenticate: Authenticate = currentUser) {
     const clientBuild = Number.isFinite(parsed) && parsed > 0 ? parsed : null
     return c.json(androidReleaseConfig(c.env, clientBuild))
   })
-  app.use(
-    '/api/*',
-    bodyLimit({
+  app.use('/api/*', async (c, next) => {
+    if (c.req.path.startsWith('/api/ai/')) {
+      return bodyLimit({
+        maxSize: 2.5 * 1024 * 1024,
+        onError: (ctx) => ctx.json({ error: 'Request is too large.' }, 413),
+      })(c, next)
+    }
+    return bodyLimit({
       maxSize: 16 * 1024,
-      onError: (c) => c.json({ error: 'Request is too large.' }, 413),
-    }),
-  )
+      onError: (ctx) => ctx.json({ error: 'Request is too large.' }, 413),
+    })(c, next)
+  })
 
   app.get('/api/session', async (c) => {
     const gate = await turnstileGate(c)
@@ -3535,6 +3551,195 @@ export function createApp(authenticate: Authenticate = currentUser) {
       removed: removed + native.removed,
       total: total + native.total,
     })
+  })
+
+  /* ------------------ Multimodal AI Layer (/api/ai/*) ------------------ */
+
+  const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp'])
+  const ALLOWED_AUDIO_MIMES = new Set([
+    'audio/webm',
+    'audio/ogg',
+    'audio/mp4',
+    'audio/mpeg',
+    'audio/wav',
+    'audio/aac',
+    'audio/m4a',
+  ])
+
+  const stripDataUrl = (raw: string): { base64: string; mime?: string } => {
+    const match = /^data:([^;]+);base64,(.+)$/s.exec(raw.trim())
+    if (match) return { mime: match[1]!.toLowerCase(), base64: match[2]!.trim() }
+    return { base64: raw.trim() }
+  }
+
+  const aiErrorResponse = (c: Ctx, err: unknown) => {
+    if (err instanceof AiUsageLimitError) return c.json({ error: err.message }, 429)
+    if (err instanceof AiConfigError) return c.json({ error: err.message }, 503)
+    return c.json(
+      { error: err instanceof Error ? err.message : 'AI request failed. Please try again.' },
+      502,
+    )
+  }
+
+  app.post('/api/ai/food-lookup', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
+    const query = plainText(body?.query, 80)
+    if (query.length < 2) return bad(c, 'Enter a food name between 2 and 80 characters.')
+
+    await ensureFoods(base.db)
+    // Zero-cost D1 cache first.
+    const existing = await searchD1Foods(base.db, query, 5, base.member.id)
+    if (existing.length > 0) {
+      const withPortions = await attachPortions(base.db, existing)
+      return c.json({ food: withPortions[0], matches: withPortions, cached: true })
+    }
+
+    try {
+      const usage = await checkAndIncrementAiUsage(base.db, base.member.id)
+      const result = await aiLookupFood(c.env, query)
+      if (!result.is_food) {
+        return c.json({ error: result.reason || 'Please search for a valid food item.' }, 400)
+      }
+      const saved = await adminAddFood(base.db, {
+        name: result.name,
+        localName: result.localName,
+        brand: result.brand,
+        aliases: `${result.aliases}, ${query}`.replace(/^,\s*/, ''),
+        category: result.category,
+        servingUnit: result.servingUnit,
+        servingGrams: result.servingGrams,
+        calories: result.calories,
+        protein: result.protein,
+        carbs: result.carbs,
+        fat: result.fat,
+        fiber: result.fiber,
+      })
+      const withPortions = await attachPortions(base.db, [saved])
+      return c.json({ food: withPortions[0] ?? saved, matches: withPortions, cached: false, usage })
+    } catch (err) {
+      return aiErrorResponse(c, err)
+    }
+  })
+
+  app.post('/api/ai/food-photo', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
+    const rawImage = typeof body?.imageBase64 === 'string' ? body.imageBase64 : ''
+    if (!rawImage) return bad(c, 'Attach a food photo to analyze.')
+    const parsed = stripDataUrl(rawImage)
+    const mimeType = String(body?.mimeType ?? parsed.mime ?? 'image/jpeg').toLowerCase()
+    if (!ALLOWED_IMAGE_MIMES.has(mimeType)) {
+      return bad(c, 'Unsupported image format. Use JPEG, PNG, or WebP.')
+    }
+    if (parsed.base64.length > 2_000_000) {
+      return bad(c, 'Photo is too large. Please resize before uploading.')
+    }
+
+    try {
+      const usage = await checkAndIncrementAiUsage(base.db, base.member.id)
+      const result = await aiAnalyzeFoodPhoto(c.env, parsed.base64, mimeType)
+      if (!result.is_food) {
+        return c.json({ error: result.reason || 'No food detected in this photo.' }, 400)
+      }
+      return c.json({ items: result.items, usage })
+    } catch (err) {
+      return aiErrorResponse(c, err)
+    }
+  })
+
+  const readAudioInput = (
+    body: Record<string, unknown> | null,
+  ): { error: string } | { audioBase64?: string; mimeType?: string } => {
+    const rawAudio = typeof body?.audioBase64 === 'string' ? body.audioBase64 : ''
+    if (!rawAudio) return {}
+    const parsed = stripDataUrl(rawAudio)
+    const mimeType = String(body?.mimeType ?? parsed.mime ?? 'audio/webm').toLowerCase().split(';')[0]
+    if (!ALLOWED_AUDIO_MIMES.has(mimeType)) return { error: 'Unsupported audio format.' }
+    if (parsed.base64.length > 2_000_000) return { error: 'Audio clip is too long. Keep it under 15 seconds.' }
+    return { audioBase64: parsed.base64, mimeType }
+  }
+
+  app.post('/api/ai/food-voice', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
+    const transcript = plainText(body?.transcript, 300)
+    const audio = readAudioInput(body)
+    if ('error' in audio) return bad(c, audio.error)
+    if (transcript.length < 2 && !audio.audioBase64) {
+      return bad(c, 'Speak or type what you ate (e.g. "2 roti, 1 bowl dal").')
+    }
+    try {
+      const usage = await checkAndIncrementAiUsage(base.db, base.member.id)
+      const result = await aiParseFoodVoice(c.env, { transcript, ...audio })
+      if (!result.is_food) {
+        return c.json({ error: result.reason || 'No food items detected.' }, 400)
+      }
+      return c.json({ items: result.items, usage })
+    } catch (err) {
+      return aiErrorResponse(c, err)
+    }
+  })
+
+  app.post('/api/ai/workout-voice', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
+    const transcript = plainText(body?.transcript, 300)
+    const audio = readAudioInput(body)
+    if ('error' in audio) return bad(c, audio.error)
+    if (transcript.length < 2 && !audio.audioBase64) {
+      return bad(c, 'Speak or type your set (e.g. "Bench press 60 kg 3 sets of 8").')
+    }
+    try {
+      const usage = await checkAndIncrementAiUsage(base.db, base.member.id)
+      const result = await aiParseWorkoutVoice(c.env, { transcript, ...audio })
+      if (!result.is_workout) {
+        return c.json({ error: result.reason || 'No workout set detected.' }, 400)
+      }
+      return c.json({
+        exerciseQuery: result.exerciseQuery,
+        sets: result.sets,
+        usage,
+      })
+    } catch (err) {
+      return aiErrorResponse(c, err)
+    }
+  })
+
+  app.post('/api/ai/machine-photo', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
+    const rawImage = typeof body?.imageBase64 === 'string' ? body.imageBase64 : ''
+    if (!rawImage) return bad(c, 'Attach a photo of the gym machine to identify.')
+    const parsed = stripDataUrl(rawImage)
+    const mimeType = String(body?.mimeType ?? parsed.mime ?? 'image/jpeg').toLowerCase()
+    if (!ALLOWED_IMAGE_MIMES.has(mimeType)) {
+      return bad(c, 'Unsupported image format. Use JPEG, PNG, or WebP.')
+    }
+    if (parsed.base64.length > 2_000_000) {
+      return bad(c, 'Photo is too large. Please resize before uploading.')
+    }
+
+    try {
+      const usage = await checkAndIncrementAiUsage(base.db, base.member.id)
+      const result = await aiIdentifyMachine(c.env, parsed.base64, mimeType)
+      if (!result.is_gym_equipment) {
+        return c.json({ error: result.reason || 'No gym equipment detected in this photo.' }, 400)
+      }
+      return c.json({
+        machineName: result.machineName,
+        targetMuscles: result.targetMuscles,
+        keywords: result.keywords,
+        usage,
+      })
+    } catch (err) {
+      return aiErrorResponse(c, err)
+    }
   })
 
   app.notFound(async (c) => {
