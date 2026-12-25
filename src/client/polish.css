@@ -1,0 +1,542 @@
+/*
+ * IRONHOUSE — High-craft obsidian polish pass.
+ * Layered dark surfaces, crisp translucent borders, subtle inner highlights,
+ * glassmorphic sticky chrome, tabular numerals, and softened GIF framing.
+ * GPU-composited transitions only for 60fps Android WebView performance.
+ */
+
+:root {
+  --bg: #090a0b;
+  --panel: #111315;
+  --panel-2: #181b1f;
+  --line: rgba(255, 255, 255, 0.07);
+  --line-strong: rgba(255, 255, 255, 0.13);
+  --text: #f5f7f5;
+  --muted: #8e959e;
+  --accent: #9ef01a;
+  --accent-hover: #a3e635;
+  --accent-ink: #090a0b;
+  --ih-cyan: #38bdf8;
+  --ih-amber: #f59e0b;
+  --ih-inner-hi: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* ---------- Tabular numerals for live counters, timers, macros & rankings ---------- */
+.live-number,
+.mini-stats dd,
+.board-rank,
+.board-points,
+.points,
+.mono,
+.fs-sum-line strong,
+.fs-summary-line strong,
+.me-stats dd,
+.me-targets strong,
+.floating-rest-time,
+.wl-stat strong {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Glassmorphic sticky header & mobile bottom nav ---------- */
+.nav {
+  background: rgba(9, 10, 11, 0.78);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+.nav-links a.on {
+  color: var(--accent);
+  position: relative;
+}
+.nav-links a.on::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -2px;
+  height: 2px;
+  border-radius: 99px;
+  background: var(--accent);
+}
+.nav .badge {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  padding: 3px 8px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: var(--muted);
+}
+
+.tabbar {
+  background: rgba(11, 13, 15, 0.86);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding-bottom: max(6px, env(safe-area-inset-bottom, 0px));
+}
+.tabbar a.on {
+  color: var(--accent);
+}
+
+/* Ensure sticky header never clips top pills (e.g. Streak pill on Workout Plan) */
+main.wrap.section,
+.keepalive-pane > main {
+  padding-top: 24px;
+  padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+}
+
+/* ---------- 3-tier surface hierarchy + subtle inner highlight ---------- */
+.panel,
+.card,
+.lib-card,
+.fs-meal-card,
+.fs-summary-bar,
+.fs-extra-card,
+.ex-card {
+  background: var(--panel);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  box-shadow: var(--ih-inner-hi);
+}
+.lib-card:hover,
+.fs-meal-card:hover,
+.card:hover {
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+/* Subtle ambient radial lime glow behind hero & active metric cards */
+.hero-shot {
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: 0 0 80px rgba(158, 240, 26, 0.05), var(--ih-inner-hi);
+}
+.hero-overlay {
+  background: linear-gradient(
+    to top,
+    rgba(9, 10, 11, 0.94) 0%,
+    rgba(9, 10, 11, 0.72) 55%,
+    rgba(9, 10, 11, 0.25) 100%
+  );
+}
+.live-pill-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  margin-right: 6px;
+  vertical-align: middle;
+  box-shadow: 0 0 10px rgba(158, 240, 26, 0.75);
+  animation: ih-live-pulse 2s ease-in-out infinite;
+}
+@keyframes ih-live-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
+}
+
+/* ---------- Home: Today at a Glance 2-card strip ---------- */
+.glance-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+@media (max-width: 700px) {
+  .glance-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.glance-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background:
+    radial-gradient(circle at top right, rgba(158, 240, 26, 0.05), transparent 60%),
+    var(--panel);
+  box-shadow: var(--ih-inner-hi);
+  transition: transform 120ms ease, border-color 150ms ease;
+}
+.glance-card:hover {
+  border-color: rgba(158, 240, 26, 0.28);
+}
+.glance-card:active {
+  transform: scale(0.99);
+}
+.glance-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.glance-value {
+  font-family: var(--font-display);
+  font-size: 1.7rem;
+  font-weight: 700;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+}
+.glance-bar {
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.glance-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--accent);
+}
+
+/* ---------- Library: Unified Command Bar & Softened GIF Frames ---------- */
+.lib-cmd-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 6px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: var(--panel-2);
+  box-shadow: var(--ih-inner-hi);
+  transition: border-color 150ms ease;
+  margin-bottom: 12px;
+}
+.lib-cmd-bar:focus-within {
+  border-color: rgba(158, 240, 26, 0.5);
+}
+.lib-cmd-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+.lib-cmd-input-wrap input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  outline: none;
+  font-size: 14.5px;
+  color: var(--text);
+  padding: 8px 0;
+}
+.lib-cmd-divider {
+  width: 1px;
+  height: 22px;
+  background: rgba(255, 255, 255, 0.09);
+  flex: none;
+}
+.lib-cmd-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease, transform 80ms ease-out;
+}
+.lib-cmd-act:hover,
+.lib-cmd-act.is-listening {
+  background: rgba(158, 240, 26, 0.12);
+  color: var(--accent);
+}
+@media (max-width: 520px) {
+  .lib-cmd-act span {
+    display: none;
+  }
+}
+
+/* Soften harsh white GIF boxes so they blend naturally into dark cards */
+.media-frame.square,
+.ex-thumb.ex-gif-preview {
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25);
+}
+.ex-gif-img {
+  filter: brightness(0.92) contrast(1.05);
+}
+.lib-log-row .btn {
+  width: 100%;
+  justify-content: center;
+}
+.lib-log-row .btn.added-ok {
+  border-color: rgba(158, 240, 26, 0.5);
+  background: rgba(158, 240, 26, 0.12);
+  color: var(--accent);
+}
+
+/* ---------- Ranking: Top 3 Podium & Self-Row Highlight ---------- */
+.scoring {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+.scoring li {
+  padding: 6px 12px;
+  border-radius: 99px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--panel);
+  font-size: 12px;
+  color: var(--muted);
+}
+.scoring li strong {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  margin-right: 4px;
+}
+
+.podium-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+@media (max-width: 640px) {
+  .podium-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.podium-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+  padding: 18px 14px;
+  border-radius: 14px;
+  background: var(--panel);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: var(--ih-inner-hi);
+}
+.podium-card.rank-1 {
+  border-color: rgba(250, 204, 21, 0.48);
+  background: radial-gradient(circle at top, rgba(250, 204, 21, 0.08), transparent 65%), var(--panel);
+}
+.podium-card.rank-2 {
+  border-color: rgba(203, 213, 225, 0.35);
+}
+.podium-card.rank-3 {
+  border-color: rgba(217, 119, 6, 0.38);
+}
+.podium-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 16px;
+  background: var(--panel-2);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.podium-rank {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-weight: 600;
+}
+.podium-card.rank-1 .podium-rank { color: #facc15; }
+.podium-card.rank-2 .podium-rank { color: #cbd5e1; }
+.podium-card.rank-3 .podium-rank { color: #f59e0b; }
+.podium-pts {
+  font-family: var(--font-display);
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.board-table tr.is-me {
+  background: rgba(158, 240, 26, 0.06);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+/* ---------- Diet: Unified Daily Nutrition Hero Card ---------- */
+.fs-waffle {
+  display: grid !important;
+  grid-template-columns: repeat(10, minmax(0, 1fr)) !important;
+  grid-template-rows: repeat(10, minmax(0, 1fr)) !important;
+  gap: 2px !important;
+  width: 88px !important;
+  height: 88px !important;
+  padding: 5px !important;
+  border-radius: 10px !important;
+  background: #0a0c0d !important;
+  border: 1px solid rgba(255, 255, 255, 0.06) !important;
+  flex-shrink: 0 !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+}
+.fs-waffle-cell {
+  width: 100% !important;
+  height: 100% !important;
+  border-radius: 1.5px !important;
+  background: #23282e !important;
+}
+.fs-waffle-cell.on {
+  background: var(--accent) !important;
+}
+.fs-waffle-cell.over {
+  background: var(--hot) !important;
+}
+.diet-hero-card {
+  display: grid;
+  gap: 16px;
+  padding: 18px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background:
+    radial-gradient(circle at top left, rgba(158, 240, 26, 0.055), transparent 55%),
+    var(--panel);
+  box-shadow: var(--ih-inner-hi);
+  margin-bottom: 16px;
+}
+.diet-hero-top {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+.diet-hero-stats {
+  flex: 1;
+  min-width: 190px;
+  display: grid;
+  gap: 10px;
+}
+.diet-macro-bars {
+  display: grid;
+  gap: 8px;
+}
+.diet-macro-line {
+  display: grid;
+  gap: 4px;
+}
+.diet-macro-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.diet-macro-track {
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+}
+.diet-macro-track > span {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+}
+.diet-macro-track.protein > span { background: #9ef01a; }
+.diet-macro-track.carbs > span { background: #38bdf8; }
+.diet-macro-track.fat > span { background: #f59e0b; }
+.diet-hero-pills {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.diet-hero-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: transform 80ms ease-out, border-color 140ms ease, background-color 140ms ease;
+}
+.diet-hero-pill:hover {
+  border-color: rgba(158, 240, 26, 0.4);
+  color: var(--accent);
+}
+.diet-hero-pill.amber {
+  border-color: rgba(245, 158, 11, 0.35);
+  color: #fbbf24;
+}
+
+/* ---------- Workout Plan: Fix exercise card alignment & streak header ---------- */
+.ex-head {
+  display: flex !important;
+  align-items: center !important;
+  gap: 14px !important;
+}
+.ex-head > div:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+}
+.ex-head .ex-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.wl-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding-top: 6px;
+}
+.workout-log {
+  padding-bottom: 24px;
+}
+
+/* ---------- Admin: Status dots & filter pills ---------- */
+.admin-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.admin-filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tag.active-glow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent);
+  border-color: rgba(158, 240, 26, 0.35);
+  background: rgba(158, 240, 26, 0.08);
+}
+.tag.active-glow::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 8px rgba(158, 240, 26, 0.8);
+}

@@ -68,6 +68,7 @@ import {
 import './style.css'
 import './mobile.css'
 import './workout.css'
+import './polish.css'
 
 if (typeof document !== 'undefined') {
   const fontLink = document.querySelector<HTMLLinkElement>('link[data-async-font]')

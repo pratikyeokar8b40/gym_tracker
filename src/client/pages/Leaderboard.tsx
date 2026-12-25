@@ -1,9 +1,18 @@
 import { useEffect, useState } from 'react'
 import { Trophy } from 'lucide-react'
 import type { PublicSummary } from '../../shared/types'
-import { api, readCached, writeCached } from '../core'
+import { api, readCached, useApp, writeCached } from '../core'
+
+const initialsOf = (name: string) =>
+  name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() ?? '')
+    .join('') || '?'
 
 export function LeaderboardPage() {
+  const { me } = useApp()
   const [summary, setSummary] = useState<PublicSummary | null>(() =>
     readCached<PublicSummary>('public-summary-v1'),
   )
@@ -53,45 +62,90 @@ export function LeaderboardPage() {
       {!summary && !error && <p className="muted">Loading the board…</p>}
 
       {summary && (
-        <div className="table-wrap">
-          <table className="table board-table">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>Member</th>
-                <th>Visits</th>
-                <th>Logs</th>
-                <th>Protein days</th>
-                <th className="right">Points</th>
-              </tr>
-            </thead>
-            <tbody>
-              {summary.leaderboard.map((row) => (
-                <tr key={row.nickname} className={row.rank <= 3 ? 'top' : ''}>
-                  <td className={row.rank === 1 ? 'rank first' : 'rank'}>
-                    {row.rank === 1 && (
-                      <Trophy size={13} strokeWidth={1.5} aria-hidden="true" />
-                    )}
-                    {row.rank}
-                  </td>
-                  <td>
+        <>
+          {summary.leaderboard.length > 0 && (
+            <div className="podium-grid" aria-label="Top 3 members">
+              {summary.leaderboard.slice(0, 3).map((row) => (
+                <article
+                  key={row.nickname}
+                  className={`podium-card rank-${row.rank}`}
+                >
+                  <span className="podium-rank">
+                    {row.rank === 1 && <Trophy size={12} strokeWidth={1.8} aria-hidden="true" />}
+                    #{row.rank}
+                  </span>
+                  <div className="podium-avatar" aria-hidden="true">
+                    {initialsOf(row.nickname)}
+                  </div>
+                  <strong>
                     {row.nickname}
                     {row.inside && <span className="live-dot" title="Inside now" />}
-                  </td>
-                  <td>{row.visits}</td>
-                  <td>{row.logs}</td>
-                  <td>{row.proteinDays}</td>
-                  <td className="right points">{row.points}</td>
-                </tr>
+                  </strong>
+                  <div className="podium-pts">{row.points}</div>
+                  <span className="muted small">
+                    {row.visits} visits · {row.proteinDays} protein
+                  </span>
+                </article>
               ))}
-            </tbody>
-          </table>
-          {!summary.leaderboard.length && (
-            <p className="empty">
-              No sessions yet this month. The board fills as members check in.
-            </p>
+            </div>
           )}
-        </div>
+
+          <div className="table-wrap">
+            <table className="table board-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Member</th>
+                  <th>Visits</th>
+                  <th>Logs</th>
+                  <th>Protein days</th>
+                  <th className="right">Points</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(summary.leaderboard.length > 3
+                  ? summary.leaderboard.slice(3)
+                  : summary.leaderboard
+                ).map((row) => {
+                  const isMe = Boolean(me?.nickname && row.nickname === me.nickname)
+                  return (
+                    <tr
+                      key={row.nickname}
+                      className={[row.rank <= 3 ? 'top' : '', isMe ? 'is-me' : '']
+                        .filter(Boolean)
+                        .join(' ')}
+                    >
+                      <td className={row.rank === 1 ? 'rank first' : 'rank'}>
+                        {row.rank === 1 && (
+                          <Trophy size={13} strokeWidth={1.5} aria-hidden="true" />
+                        )}
+                        {row.rank}
+                      </td>
+                      <td>
+                        {row.nickname}
+                        {isMe && (
+                          <span className="muted small" style={{ marginLeft: 6 }}>
+                            (you)
+                          </span>
+                        )}
+                        {row.inside && <span className="live-dot" title="Inside now" />}
+                      </td>
+                      <td>{row.visits}</td>
+                      <td>{row.logs}</td>
+                      <td>{row.proteinDays}</td>
+                      <td className="right points">{row.points}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+            {!summary.leaderboard.length && (
+              <p className="empty">
+                No sessions yet this month. The board fills as members check in.
+              </p>
+            )}
+          </div>
+        </>
       )}
     </main>
   )

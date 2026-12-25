@@ -150,7 +150,6 @@ const LibraryCard = memo(function LibraryCard({ exercise }: { exercise: Exercise
             : titleCase(exercise.equipment ?? 'Any')}
         </p>
         <div className="chips">
-          {exercise.gifUrl && <span className="chip jf-gif-chip">GIF demo</span>}
           <span className={`chip level-${exercise.level}`}>{exercise.level}</span>
           {exercise.mechanic && (
             <span className="chip">{exercise.mechanic}</span>
@@ -162,16 +161,16 @@ const LibraryCard = memo(function LibraryCard({ exercise }: { exercise: Exercise
           {addError && <span className="error small">{addError}</span>}
           <button
             type="button"
-            className="btn ghost small"
+            className={`btn ghost small${added ? ' added-ok' : ''}`}
             onClick={() => void addToLog()}
             disabled={adding || added}
           >
             {added ? (
-              <Check size={14} strokeWidth={1.5} aria-hidden="true" />
+              <Check size={14} strokeWidth={2} aria-hidden="true" />
             ) : (
-              <Plus size={14} strokeWidth={1.5} aria-hidden="true" />
+              <Plus size={14} strokeWidth={1.6} aria-hidden="true" />
             )}
-            {added ? 'Added to today' : adding ? 'Adding…' : "Add to today's log"}
+            {added ? 'Added' : adding ? 'Adding…' : "Add to today's log"}
           </button>
         </div>
       )}
@@ -409,36 +408,34 @@ export function LibraryPage() {
       </header>
 
       <form
-        className="lib-search"
+        className="lib-cmd-bar"
         role="search"
         onSubmit={(event) => {
           event.preventDefault()
           countRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
         }}
       >
-        <label className="search-field">
-          <Search size={16} strokeWidth={1.5} aria-hidden="true" />
+        <label className="lib-cmd-input-wrap">
+          <Search size={16} strokeWidth={1.6} className="muted" aria-hidden="true" />
           <input
             type="search"
-            placeholder="Search lat pull down, rowing, bench, squat…"
+            placeholder="Search 1,325+ exercises…"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             aria-label="Search exercises"
           />
         </label>
-        <button type="submit" className="btn">
-          <Search size={15} strokeWidth={1.5} aria-hidden="true" />
-          Search
-        </button>
+        <span className="lib-cmd-divider" aria-hidden="true" />
         <button
           type="button"
-          className={`btn ghost${listening ? ' is-listening' : ''}`}
+          className={`lib-cmd-act${listening ? ' is-listening' : ''}`}
           onClick={toggleVoice}
           aria-pressed={listening}
           aria-label={listening ? 'Stop voice search' : 'Search by voice'}
+          title="Speak exercise name"
         >
-          <Mic size={16} strokeWidth={1.5} aria-hidden="true" />
-          {listening ? 'Listening…' : 'Speak'}
+          <Mic size={15} strokeWidth={1.7} aria-hidden="true" />
+          <span>{listening ? 'Listening…' : 'Speak'}</span>
         </button>
         <input
           ref={machineFileRef}
@@ -450,17 +447,18 @@ export function LibraryPage() {
         />
         <button
           type="button"
-          className="btn ghost"
+          className="lib-cmd-act"
           disabled={scanningMachine}
           onClick={() => machineFileRef.current?.click()}
           aria-label="Identify gym machine from photo"
+          title="Snap gym machine"
         >
           {scanningMachine ? (
-            <Loader2 size={16} className="spin" aria-hidden="true" />
+            <Loader2 size={15} className="spin" aria-hidden="true" />
           ) : (
-            <Camera size={16} strokeWidth={1.5} aria-hidden="true" />
+            <Camera size={15} strokeWidth={1.7} aria-hidden="true" />
           )}
-          {scanningMachine ? 'Scanning…' : 'Snap machine'}
+          <span>{scanningMachine ? 'Scanning…' : 'Snap Machine'}</span>
         </button>
       </form>
       {voiceNote && <p className="muted small lib-search-note">{voiceNote}</p>}

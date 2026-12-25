@@ -516,9 +516,9 @@
     "semantic_hash": ""
   },
   "src/worker/ai.ts": {
-    "mtime": 1798214512.5438864,
-    "seen": 1798219756.262614,
-    "ast_hash": "b6900696c987ccd16fa360b7455eb6fe",
+    "mtime": 1798221755.30855,
+    "seen": 1798228218.3001282,
+    "ast_hash": "ecdd609e71881e3e96f6cb16856dc183",
     "semantic_hash": ""
   },
   "src/worker/app.ts": {
@@ -1026,9 +1026,117 @@
     "semantic_hash": ""
   },
   "AGENTS.md": {
-    "mtime": 1798219764.8357787,
-    "seen": 1798219947.8946736,
-    "ast_hash": "3d97cb8b0f8c05808067f544cdda7a4f",
+    "mtime": 1798220311.616343,
+    "seen": 1798228218.3003626,
+    "ast_hash": "c922a89699b20f0791fed3e0325c7d74",
+    "semantic_hash": ""
+  },
+  "migrations/0002_workout_logs.sql": {
+    "mtime": 1796544309.2022262,
+    "seen": 1798228218.2996001,
+    "ast_hash": "7e5426333ce2210427e339818173d991",
+    "semantic_hash": ""
+  },
+  "migrations/0003_nutrition_tracker.sql": {
+    "mtime": 1796544309.2022262,
+    "seen": 1798228218.2996078,
+    "ast_hash": "bbb05f765d8f4d21945dd0eabc1bb72e",
+    "semantic_hash": ""
+  },
+  "migrations/0004_fatsecret_style_search.sql": {
+    "mtime": 1796803661.0148356,
+    "seen": 1798228218.2996135,
+    "ast_hash": "194cba65bda06ec11ee21591e8914150",
+    "semantic_hash": ""
+  },
+  "migrations/0005_indian_daily_diet_patch.sql": {
+    "mtime": 1796804966.360613,
+    "seen": 1798228218.2996178,
+    "ast_hash": "6c2b7a29836602e06d0cac661f5d9f70",
+    "semantic_hash": ""
+  },
+  "migrations/0006_admin_food_review_and_auto.sql": {
+    "mtime": 1796805230.3978248,
+    "seen": 1798228218.299623,
+    "ast_hash": "ab7eb3bcbbd284f027423496b11af7f8",
+    "semantic_hash": ""
+  },
+  "migrations/0007_indo_chinese_80.sql": {
+    "mtime": 1796927313.3408048,
+    "seen": 1798228218.2996278,
+    "ast_hash": "6eb1a74d93ebbff7eff4eeeb1fd86efa",
+    "semantic_hash": ""
+  },
+  "migrations/0008_indian_restaurant_87.sql": {
+    "mtime": 1796928496.8000839,
+    "seen": 1798228218.299632,
+    "ast_hash": "e9faaa3db9479b4a96bb26b2f664d885",
+    "semantic_hash": ""
+  },
+  "migrations/0009_supplements_fitness.sql": {
+    "mtime": 1796928803.0562932,
+    "seen": 1798228218.299637,
+    "ast_hash": "3f75ea6b109b1b2d0fb0992eeefd7de6",
+    "semantic_hash": ""
+  },
+  "migrations/0010_daily_home_foods.sql": {
+    "mtime": 1796929706.6675088,
+    "seen": 1798228218.2996414,
+    "ast_hash": "9659b380b43cea0455699f756d0623ef",
+    "semantic_hash": ""
+  },
+  "migrations/0011_member_body_stats.sql": {
+    "mtime": 1796994037.3430796,
+    "seen": 1798228218.299646,
+    "ast_hash": "92b74ee508617880de54f23fd55f98e0",
+    "semantic_hash": ""
+  },
+  "migrations/0012_suggestions.sql": {
+    "mtime": 1797065781.2262075,
+    "seen": 1798228218.2996502,
+    "ast_hash": "00a3ddf12399d4eb7b7eec152da7e006",
+    "semantic_hash": ""
+  },
+  "migrations/0013_essl_punches.sql": {
+    "mtime": 1797073872.750373,
+    "seen": 1798228218.299655,
+    "ast_hash": "f2c9f89374dac5f5203cb62ea3076e11",
+    "semantic_hash": ""
+  },
+  "migrations/0014_push_subscriptions.sql": {
+    "mtime": 1797095717.4791615,
+    "seen": 1798228218.2996595,
+    "ast_hash": "890e8d5f117ca20b7700ce54569dd8b3",
+    "semantic_hash": ""
+  },
+  "migrations/0015_indian_dishes_seed.sql": {
+    "mtime": 1797096318.5983481,
+    "seen": 1798228218.299664,
+    "ast_hash": "aecd859c994113d5b7364f64cdbaf9a6",
+    "semantic_hash": ""
+  },
+  "migrations/0016_notifications.sql": {
+    "mtime": 1797179648.8997447,
+    "seen": 1798228218.2996686,
+    "ast_hash": "bcdee70d4488d5ccb60c30e05bdb177b",
+    "semantic_hash": ""
+  },
+  "migrations/0017_saved_meals.sql": {
+    "mtime": 1797245103.6062465,
+    "seen": 1798228218.2996726,
+    "ast_hash": "52a31a86b02aa107307baec95e96ef35",
+    "semantic_hash": ""
+  },
+  "public/exercises.json": {
+    "mtime": 1796975190.8093333,
+    "seen": 1798228218.2996836,
+    "ast_hash": "8d001f8068ab1eed046ec1bfac0787ae",
+    "semantic_hash": ""
+  },
+  "supabase/schema.sql": {
+    "mtime": 1796296318.9771607,
+    "seen": 1798228218.3002396,
+    "ast_hash": "acb31dc83d4bb6a600dbf4a9eaa0b0c2",
     "semantic_hash": ""
   }
 }

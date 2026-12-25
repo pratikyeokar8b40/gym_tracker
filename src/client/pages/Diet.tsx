@@ -1554,26 +1554,100 @@ export function DietPage() {
         </section>
       )}
 
-      {/* FatSecret Top Calorie Summary Strip with 10x10 Waffle Grid */}
-      <section className="fs-summary-bar" aria-label="Calorie budget summary">
-        <CalorieWaffleGrid pct={calPct} over={overBudget} />
-        <div className="fs-summary-numbers">
-          <div className="fs-sum-line">
-            <span className="muted">
-              {overBudget ? 'Calories Over Goal' : 'Calories Remaining'}
-            </span>
-            <strong className={`mono${overBudget ? ' hot' : ''}`}>
-              {kcal(Math.abs(remainingKcal))}
-            </strong>
+      {/* Unified Daily Nutrition Hero Card (replaces duplicate top/bottom waffle cards) */}
+      <section className="diet-hero-card" aria-label="Calorie budget and macro summary">
+        <div className="diet-hero-top">
+          <CalorieWaffleGrid pct={calPct} over={overBudget} />
+          <div className="diet-hero-stats">
+            <div>
+              <div className="fs-sum-line">
+                <span className="muted">
+                  {overBudget ? 'Calories Over Goal' : 'Calories Remaining'}
+                </span>
+                <strong className={`mono${overBudget ? ' hot' : ''}`} style={{ fontSize: 20 }}>
+                  {kcal(Math.abs(remainingKcal))}
+                </strong>
+              </div>
+              <div className="fs-sum-foot">
+                <span className="muted small">
+                  {kcal(totals.calories)} eaten · {calPct}% of {kcal(targets.calories)}
+                </span>
+              </div>
+            </div>
+            <div className="diet-macro-bars">
+              <div className="diet-macro-line">
+                <div className="diet-macro-label">
+                  <span>Protein</span>
+                  <span>
+                    {round1(totals.protein)}g / {targets.protein}g
+                  </span>
+                </div>
+                <div className="diet-macro-track protein">
+                  <span
+                    style={{
+                      width: `${Math.min(100, targets.protein > 0 ? Math.round((totals.protein / targets.protein) * 100) : 0)}%`,
+                    }}
+                  />
+                </div>
+              </div>
+              <div className="diet-macro-line">
+                <div className="diet-macro-label">
+                  <span>Carbs</span>
+                  <span>
+                    {round1(totals.carbs)}g / {targets.carbs}g
+                  </span>
+                </div>
+                <div className="diet-macro-track carbs">
+                  <span
+                    style={{
+                      width: `${Math.min(100, targets.carbs > 0 ? Math.round((totals.carbs / targets.carbs) * 100) : 0)}%`,
+                    }}
+                  />
+                </div>
+              </div>
+              <div className="diet-macro-line">
+                <div className="diet-macro-label">
+                  <span>Fat</span>
+                  <span>
+                    {round1(totals.fat)}g / {targets.fat}g
+                  </span>
+                </div>
+                <div className="diet-macro-track fat">
+                  <span
+                    style={{
+                      width: `${Math.min(100, targets.fat > 0 ? Math.round((totals.fat / targets.fat) * 100) : 0)}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
           </div>
-          <div className="fs-sum-line">
-            <span className="muted">Calories Consumed</span>
-            <strong className="mono">{kcal(totals.calories)}</strong>
-          </div>
-          <div className="fs-sum-foot">
-            <span className="muted small">{calPct}% of Calorie Target</span>
-            <em className="mono small">{kcal(targets.calories)}</em>
-          </div>
+        </div>
+        <div className="diet-hero-pills">
+          <button
+            type="button"
+            className="diet-hero-pill"
+            onClick={() => void openMealFinder(meal, 'search')}
+          >
+            <Utensils size={14} strokeWidth={1.7} aria-hidden="true" />
+            Snap / AI
+          </button>
+          <button
+            type="button"
+            className="diet-hero-pill amber"
+            onClick={() => void openMealFinder(meal, 'search')}
+          >
+            <Search size={14} strokeWidth={1.7} aria-hidden="true" />
+            Speak Meal
+          </button>
+          <button
+            type="button"
+            className="diet-hero-pill"
+            onClick={() => void openMealFinder(meal, 'barcode')}
+          >
+            <ScanBarcode size={14} strokeWidth={1.7} aria-hidden="true" />
+            Barcode
+          </button>
         </div>
       </section>
 
@@ -1985,46 +2059,8 @@ export function DietPage() {
         </button>
       </div>
 
-      {/* Bottom Summary Card with Waffle Progress Grid & Macro Donut Graph */}
-      <section className="panel fs-bottom-summary" aria-label="Daily nutrition summary graph">
-        <div className="fs-summary-top">
-          <div className="fs-summary-metrics">
-            <strong style={{ fontSize: 16 }}>Summary</strong>
-            <div className="fs-summary-line">
-              <span className="muted">Calories Remaining</span>
-              <strong className="mono">
-                {overBudget ? `${Math.abs(remainingKcal)} over` : kcal(remainingKcal)}
-              </strong>
-            </div>
-            <div className="fs-summary-line">
-              <span className="muted">Calories Consumed</span>
-              <strong className="mono">{kcal(totals.calories)}</strong>
-            </div>
-            <div className="fs-summary-line small">
-              <span className="muted">{calPct}% of Calorie Target</span>
-              <span className="mono muted">{kcal(targets.calories)}</span>
-            </div>
-          </div>
-
-          <div
-            className="fs-waffle"
-            aria-label={`${Math.min(100, Math.max(0, calPct))}% of calorie goal`}
-          >
-            {Array.from({ length: 100 }, (_, index) => {
-              const rowFromTop = Math.floor(index / 10)
-              const col = index % 10
-              const fillOrder = (9 - rowFromTop) * 10 + col + 1
-              const filled = fillOrder <= Math.min(100, Math.max(0, calPct))
-              return (
-                <span
-                  key={index}
-                  className={filled ? 'fs-waffle-cell on' : 'fs-waffle-cell'}
-                />
-              )
-            })}
-          </div>
-        </div>
-
+      {/* Macro Split Donut Summary (deduplicated from top hero card) */}
+      <section className="panel fs-bottom-summary" aria-label="Macro split graph">
         <div className="fs-donut-row">
           <div className="fs-donut-legend">
             <span className="fs-legend-item">

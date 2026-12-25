@@ -136,7 +136,10 @@ export function HomePage() {
             alt="Loaded barbell with iron plates on the gym floor"
           />
           <div className="hero-overlay">
-            <span className="eyebrow">Floor occupancy</span>
+            <span className="eyebrow">
+              <span className="live-pill-dot" aria-hidden="true" />
+              Floor occupancy
+            </span>
             <div className="live-number">
               {failed ? '–' : inside}
               <span>/{GYM.capacity}</span>
@@ -158,11 +161,49 @@ export function HomePage() {
               </div>
               <div>
                 <dt>Movements</dt>
-                <dd>876</dd>
+                <dd>1,325</dd>
               </div>
             </dl>
           </div>
         </aside>
+      </section>
+
+      <section className="wrap section">
+        <div className="glance-grid">
+          <Link href="/me" className="glance-card">
+            <div className="glance-head">
+              <span className="eyebrow">Today&apos;s workout</span>
+              <ArrowUpRight size={15} strokeWidth={1.6} className="muted" aria-hidden="true" />
+            </div>
+            <div className="glance-value">
+              {me?.inside ? 'Session live' : 'Ready to train'}
+            </div>
+            <p className="muted small">
+              {me?.active
+                ? 'Resume your planned lifts, timers & voice logging.'
+                : 'Open your workout plan to log sets and track 1RM.'}
+            </p>
+            <span className="small" style={{ color: 'var(--accent)', fontWeight: 600 }}>
+              Resume →
+            </span>
+          </Link>
+
+          <Link href="/diet" className="glance-card">
+            <div className="glance-head">
+              <span className="eyebrow">Today&apos;s nutrition</span>
+              <ArrowUpRight size={15} strokeWidth={1.6} className="muted" aria-hidden="true" />
+            </div>
+            <div className="glance-value">
+              {me?.goal ? `${me.goal.charAt(0).toUpperCase()}${me.goal.slice(1)} goal` : 'Track macros'}
+            </div>
+            <div className="glance-bar" aria-hidden="true">
+              <span style={{ width: '100%', opacity: 0.25 }} />
+            </div>
+            <p className="muted small">
+              Snap a plate, speak Hinglish, or scan a barcode in one tap.
+            </p>
+          </Link>
+        </div>
       </section>
 
       <section className="wrap section">

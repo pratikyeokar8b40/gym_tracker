@@ -1,5 +1,5 @@
 /* IRONHOUSE service worker: offline shell for the installed app. */
-const CACHE = 'ironhouse-shell-v5'
+const CACHE = 'ironhouse-shell-v6'
 
 self.addEventListener('message', (event) => {
   if (event.data === 'SKIP_WAITING') self.skipWaiting()

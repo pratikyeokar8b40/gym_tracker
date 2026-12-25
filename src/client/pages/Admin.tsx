@@ -34,6 +34,7 @@ export function AdminPage() {
   const [members, setMembers] = useState<AdminMember[]>([])
   const [inside, setInside] = useState<Inside[]>([])
   const [query, setQuery] = useState('')
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'pending' | 'staff'>('all')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [flash, setFlash] = useState('')
@@ -106,14 +107,18 @@ export function AdminPage() {
     )
 
   const needle = query.trim().toLowerCase()
-  const shown = members.filter(
-    (member) =>
+  const shown = members.filter((member) => {
+    if (statusFilter === 'active' && !member.active) return false
+    if (statusFilter === 'pending' && member.active) return false
+    if (statusFilter === 'staff' && member.role !== 'admin') return false
+    return (
       !needle ||
       member.name.toLowerCase().includes(needle) ||
       member.nickname.toLowerCase().includes(needle) ||
       member.phone.includes(needle) ||
-      member.email.includes(needle),
-  )
+      member.email.includes(needle)
+    )
+  })
 
   return (
     <main className="wrap section">
@@ -257,9 +262,28 @@ export function AdminPage() {
       </section>
 
       <section className="panel">
-        <div className="section-head tight">
-          <h2>Directory</h2>
-          <span className="muted small">{shown.length} shown</span>
+        <div className="admin-toolbar">
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
+            <h2>Directory</h2>
+            <span className="muted small">{shown.length} shown</span>
+          </div>
+          <div className="admin-filter-pills" role="group" aria-label="Filter members by status">
+            {([
+              ['all', 'All'],
+              ['active', 'Active'],
+              ['pending', 'Pending'],
+              ['staff', 'Staff'],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className={statusFilter === key ? 'chip-btn on' : 'chip-btn'}
+                onClick={() => setStatusFilter(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="table-wrap flat">
           <table className="table">
@@ -339,9 +363,9 @@ export function AdminPage() {
                     <td className="right points">{member.points}</td>
                     <td>
                       {member.inside ? (
-                        <span className="tag on">inside</span>
+                        <span className="tag active-glow">inside</span>
                       ) : member.active ? (
-                        <span className="tag">active</span>
+                        <span className="tag active-glow">active</span>
                       ) : (
                         <span className="tag off">pending</span>
                       )}
