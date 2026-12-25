@@ -567,3 +567,140 @@ main.wrap.section,
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* ---------- Global Grid & Chip-Rail Fitting (zero overflow / compact height) ---------- */
+.picker-filters {
+  display: grid;
+  gap: 6px;
+}
+.picker-filters .chip-row,
+.jf-muscle-rail,
+.workout-log .chip-row,
+.chart-modal .chip-row {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  gap: 6px !important;
+  overflow-x: auto !important;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+.picker-filters .chip-row::-webkit-scrollbar,
+.jf-muscle-rail::-webkit-scrollbar,
+.workout-log .chip-row::-webkit-scrollbar,
+.chart-modal .chip-row::-webkit-scrollbar {
+  display: none;
+}
+.picker-filters .chip-btn,
+.jf-muscle-rail .chip-btn,
+.workout-log .chip-btn,
+.chart-modal .chip-btn {
+  flex: none;
+  white-space: nowrap;
+  padding: 5px 10px;
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+.filters {
+  display: grid !important;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  gap: 8px !important;
+}
+.filters .select {
+  width: 100%;
+  min-width: 0;
+}
+@media (max-width: 520px) {
+  .filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+  .filters .select:last-child {
+    grid-column: 1 / -1;
+  }
+}
+
+.search-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.search-chips .chip-btn {
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
+@media (max-width: 520px) {
+  .admin-filter-pills {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    width: 100%;
+    gap: 5px;
+  }
+  .admin-filter-pills .chip-btn {
+    padding: 5px 6px;
+    font-size: 11.5px;
+    text-align: center;
+    justify-content: center;
+    white-space: nowrap;
+  }
+  .diet-hero-pill {
+    padding: 8px 6px;
+    font-size: 11.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .scoring {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .scoring li {
+    padding: 5px 6px;
+    font-size: 11px;
+    text-align: center;
+    min-width: 0;
+  }
+  .podium-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .podium-card {
+    padding: 12px 6px;
+    gap: 4px;
+  }
+  .podium-avatar {
+    width: 34px;
+    height: 34px;
+    font-size: 13px;
+  }
+  .podium-pts {
+    font-size: 20px;
+  }
+  .podium-card strong {
+    font-size: 12px;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .podium-card .muted.small {
+    font-size: 10px;
+  }
+}
+
+.me-stats > *,
+.me-targets > *,
+.glance-grid > *,
+.diet-hero-top > * {
+  min-width: 0;
+}
+
+.fs-bottom-summary,
+.fs-meal-card,
+.diet-hero-card,
+.panel,
+.card {
+  overflow: hidden;
+}
