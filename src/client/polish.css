@@ -540,3 +540,30 @@ main.wrap.section,
   background: var(--accent);
   box-shadow: 0 0 8px rgba(158, 240, 26, 0.8);
 }
+
+/* ---------- Exercise Picker: Compact 2-column Quick Practice Splits grid ---------- */
+.picker-splits {
+  display: grid;
+  gap: 6px;
+}
+.picker-splits .chip-row {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 6px !important;
+  overflow: visible !important;
+  flex-wrap: unset !important;
+}
+.picker-splits .chip-btn {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  font-size: 11.5px;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
