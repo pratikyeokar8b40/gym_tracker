@@ -4,7 +4,6 @@ import { ArrowUpRight, LogIn, LogOut, Save, X } from 'lucide-react'
 import { GOALS, GYM } from '../../shared/config'
 import { Link, elapsed, send, timeAgo, useApp } from '../core'
 import { WorkoutLog } from './WorkoutLog'
-import { SuggestionBox } from '../components/SuggestionBox'
 
 function Spark({ values }: { values: number[] }) {
   if (values.length < 2) return null
@@ -231,8 +230,6 @@ export function MePage() {
       {error && <p className="error">{error}</p>}
 
       <WorkoutLog />
-
-      <SuggestionBox />
 
       <div className="two-col">
         <section className="panel">

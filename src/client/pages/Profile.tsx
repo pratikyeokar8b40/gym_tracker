@@ -6,6 +6,7 @@ import { GOALS, GYM } from '../../shared/config'
 import { Link, api, readCached, useApp, writeCached } from '../core'
 import { GENDERS, isGoalId, saveDetails } from '../profile'
 import { NotificationsToggle } from '../components/NotificationsToggle'
+import { SuggestionBox } from '../components/SuggestionBox'
 import { readProfile } from '../../shared/profile'
 import {
   calculateBodyTargets,
@@ -542,9 +543,7 @@ export function ProfilePage() {
         </form>
       </section>
 
-      
-
-      
+      <SuggestionBox />
 
       <p className="muted small me-foot">
         <Trophy size={12} strokeWidth={1.6} aria-hidden="true" /> Rank and points
