@@ -6,6 +6,7 @@ import { GOALS, GYM } from '../../shared/config'
 import { Link, api, readCached, useApp, writeCached } from '../core'
 import { GENDERS, isGoalId, saveDetails } from '../profile'
 import { NotificationsToggle } from '../components/NotificationsToggle'
+import { InstallAppCard } from '../components/InstallAppCard'
 import { SuggestionBox } from '../components/SuggestionBox'
 import { readProfile } from '../../shared/profile'
 import {
@@ -542,6 +543,8 @@ export function ProfilePage() {
           </button>
         </form>
       </section>
+
+      <InstallAppCard />
 
       <SuggestionBox />
 

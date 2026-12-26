@@ -40,7 +40,7 @@ export function AdminPushBroadcast() {
         title: title.trim(),
         body: body.trim(),
         channel,
-        ...(memberId ? { memberId } : {}),
+        ...(memberId ? { recipientId: memberId } : {}),
       })
       const parts: string[] = []
       if (channel !== 'email') {

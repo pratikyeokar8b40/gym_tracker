@@ -1,68 +1,87 @@
-import { useEffect, useState } from 'react'
-import { Download } from 'lucide-react'
-
-/** Chrome/Edge fire this, but it is not part of the DOM lib types. */
-type InstallPromptEvent = Event & {
-  prompt: () => Promise<void>
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>
-}
-
-function isIos() {
-  const ua = navigator.userAgent
-  return (
-    /iPad|iPhone|iPod/.test(ua) ||
-    // iPadOS 13+ reports a desktop Mac user agent.
-    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
-  )
-}
-
-function isStandalone() {
-  return (
-    window.matchMedia('(display-mode: standalone)').matches ||
-    (navigator as Navigator & { standalone?: boolean }).standalone === true
-  )
-}
+import { useState } from 'react'
+import { Download, Share, X } from 'lucide-react'
+import { useDeviceInstall } from '../hooks/useDeviceInstall'
 
 /**
- * Shows only when the browser has offered an install prompt, and never on iOS,
- * which has no such prompt (Safari uses Share → Add to Home Screen).
+ * Header Install button synced with the global `useDeviceInstall` hook.
+ * Automatically hidden when the app is already installed.
  */
 export function InstallButton() {
-  const [prompt, setPrompt] = useState<InstallPromptEvent | null>(null)
+  const { platform, isInstalled, canPromptPwa, triggerDesktopInstall, apkUrl } =
+    useDeviceInstall()
+  const [showHelp, setShowHelp] = useState(false)
 
-  useEffect(() => {
-    if (isIos() || isStandalone()) return
-    const onPrompt = (event: Event) => {
-      event.preventDefault()
-      setPrompt(event as InstallPromptEvent)
+  if (isInstalled) return null
+
+  async function handleClick() {
+    if (canPromptPwa) {
+      await triggerDesktopInstall()
+      return
     }
-    const onInstalled = () => setPrompt(null)
-    window.addEventListener('beforeinstallprompt', onPrompt)
-    window.addEventListener('appinstalled', onInstalled)
-    return () => {
-      window.removeEventListener('beforeinstallprompt', onPrompt)
-      window.removeEventListener('appinstalled', onInstalled)
+    if (platform === 'android') {
+      const a = document.createElement('a')
+      a.href = apkUrl
+      a.download = 'IRONHOUSE.apk'
+      a.click()
+      return
     }
-  }, [])
-
-  if (!prompt) return null
-
-  async function install() {
-    if (!prompt) return
-    await prompt.prompt()
-    await prompt.userChoice.catch(() => undefined)
-    setPrompt(null)
+    setShowHelp(true)
   }
 
   return (
-    <button
-      type="button"
-      className="btn ghost small install-btn"
-      onClick={() => void install()}
-      title="Install IRONHOUSE on this device"
-    >
-      <Download size={14} strokeWidth={1.6} aria-hidden="true" />
-      <span>Install</span>
-    </button>
+    <>
+      <button
+        type="button"
+        className="btn ghost small install-btn"
+        onClick={() => void handleClick()}
+        title="Install IRONHOUSE on this device"
+      >
+        <Download size={14} strokeWidth={1.6} aria-hidden="true" />
+        <span>Install</span>
+      </button>
+
+      {showHelp && (
+        <div
+          className="picker-scrim"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Install IRONHOUSE"
+          onClick={() => setShowHelp(false)}
+        >
+          <div className="picker" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 420 }}>
+            <header className="picker-head">
+              <div>
+                <span className="eyebrow">Add to Home Screen</span>
+                <h2>Install IRONHOUSE</h2>
+              </div>
+              <button
+                type="button"
+                className="btn ghost small icon"
+                onClick={() => setShowHelp(false)}
+                aria-label="Close install instructions"
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            </header>
+
+            {platform === 'ios' ? (
+              <ol style={{ margin: '8px 0 0', paddingLeft: 18, lineHeight: 1.7 }}>
+                <li>
+                  Tap the <strong>Share</strong> icon{' '}
+                  <Share size={13} aria-hidden="true" style={{ verticalAlign: -2 }} />{' '}
+                  (square with upward arrow) in your browser toolbar.
+                </li>
+                <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
+                <li>Keep <strong>Open as Web App</strong> on and tap <strong>Add</strong>.</li>
+              </ol>
+            ) : (
+              <p className="muted" style={{ margin: '8px 0 0' }}>
+                Click the install icon in your browser&apos;s address bar, or use File → Add to Dock in Safari.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+    </>
   )
 }

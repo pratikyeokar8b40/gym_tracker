@@ -3786,14 +3786,14 @@ export function createApp(authenticate: Authenticate = currentUser) {
     const raw = body as Record<string, unknown>
     const channel: 'push' | 'email' | 'both' =
       raw.channel === 'email' || raw.channel === 'both' ? raw.channel : 'push'
-    const memberId = typeof raw.memberId === 'string' && raw.memberId.trim() ? raw.memberId.trim().slice(0, 80) : null
+    const recipientId = typeof raw.recipientId === 'string' && raw.recipientId.trim() ? raw.recipientId.trim().slice(0, 80) : null
     const wantPush = channel === 'push' || channel === 'both'
     const wantEmail = channel === 'email' || channel === 'both'
 
-    if (memberId) {
+    if (recipientId) {
       const target = await base.db
         .prepare('SELECT id, name, email, email_opt_out FROM members WHERE id = ?')
-        .bind(memberId)
+        .bind(recipientId)
         .first<{ id: string; name: string; email: string; email_opt_out: number }>()
       if (!target) return c.json({ error: 'Member not found.' }, 404)
       const title = text(raw.title, 80)
@@ -3824,7 +3824,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
             ? { sent: 0, skipped: 1, failed: 0 }
             : { sent: 0, skipped: 0, failed: 1 }
       }
-      return c.json({ channel, memberId: target.id, ...pushRes, email })
+      return c.json({ channel, recipientId: target.id, ...pushRes, email })
     }
 
     const vapidPublicKey = c.env.VAPID_PUBLIC_KEY?.trim()

@@ -610,12 +610,9 @@ main.wrap.section,
   width: 100%;
   min-width: 0;
 }
-@media (max-width: 520px) {
+@media (max-width: 560px) {
   .filters {
-    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-  }
-  .filters .select:last-child {
-    grid-column: 1 / -1;
+    grid-template-columns: 1fr !important;
   }
 }
 
@@ -625,40 +622,47 @@ main.wrap.section,
   gap: 6px;
 }
 .search-chips .chip-btn {
-  padding: 5px 10px;
+  padding: 6px 10px;
   font-size: 12px;
 }
 
 @media (max-width: 520px) {
   .admin-filter-pills {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: wrap;
     width: 100%;
-    gap: 5px;
+    gap: 6px;
   }
   .admin-filter-pills .chip-btn {
-    padding: 5px 6px;
-    font-size: 11.5px;
+    flex: 0 0 auto;
+    padding: 6px 10px;
+    font-size: 12px;
     text-align: center;
     justify-content: center;
     white-space: nowrap;
   }
+  .diet-hero-pills {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 108px), 1fr));
+    gap: 6px;
+  }
   .diet-hero-pill {
-    padding: 8px 6px;
-    font-size: 11.5px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    padding: 8px 10px;
+    font-size: 12px;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.2;
+    min-height: 40px;
   }
   .scoring {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: 1fr;
     gap: 6px;
   }
   .scoring li {
-    padding: 5px 6px;
-    font-size: 11px;
-    text-align: center;
+    padding: 8px 12px;
+    font-size: 12px;
+    text-align: left;
     min-width: 0;
   }
   .podium-grid {
@@ -702,4 +706,261 @@ main.wrap.section,
 .panel,
 .card {
   overflow: hidden;
+}
+
+/* ==========================================================================
+   Global Anti-Overflow & Content-Aware Responsive Layout Layer
+   Covers 320px–430px phones, 768px–820px tablets, and 1024px–1440px+ desktops.
+   Uses overflow-x: clip (never hidden) so position: sticky stays intact.
+   ========================================================================== */
+
+html,
+body,
+#root {
+  overflow-x: clip;
+  max-width: 100%;
+  color-scheme: dark;
+}
+
+/* Native Android/iOS/desktop <select>, date pickers & option popups match dark theme. */
+:root,
+select,
+option,
+optgroup,
+input[type="date"],
+input[type="time"] {
+  color-scheme: dark;
+}
+
+select option,
+select optgroup {
+  background-color: var(--panel, #121614);
+  color: var(--text, #f1f4f1);
+}
+
+main,
+section,
+.wrap,
+.panel,
+.card,
+.glance-card,
+.table-wrap {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Flex & grid children shrink cleanly instead of pushing siblings off-screen. */
+.hero-copy,
+.hero-shot,
+.hero-overlay,
+.section-head > *,
+.page-head > *,
+.inside-list li > *,
+.meal-head > *,
+.fs-meal-head > *,
+.workout-head > *,
+.lib-card > *,
+.form > * {
+  min-width: 0;
+}
+
+/* Content-aware buttons & safe numeric alignment. */
+.btn,
+.chip-btn,
+.diet-hero-pill {
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.points,
+.live-number,
+.podium-pts,
+.mini-stats dd,
+.board-points {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Safe word wrapping for user-generated text (names, emails, foods, messages). */
+.table td,
+.inside-list strong,
+.inside-list span,
+.panel p,
+.notice,
+.error {
+  overflow-wrap: break-word;
+}
+
+/* Wrap button groups gracefully on every viewport. */
+.actions,
+.admin-add-actions,
+.confirm-actions,
+.section-head,
+.page-head.split,
+.inside-list li {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Clean horizontal scroll container for dense data tables (Ranking & Admin). */
+.table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.table-wrap .table {
+  min-width: max-content;
+}
+.table-wrap .table th,
+.table-wrap .table td {
+  white-space: nowrap;
+}
+.table-wrap .table .actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Top Navbar collision protection on mid-size laptops (1024px–1280px). */
+@media (max-width: 1280px) and (min-width: 761px) {
+  .nav {
+    gap: 10px;
+  }
+  .nav-links {
+    gap: 6px;
+  }
+  .nav-links a {
+    font-size: 12.5px;
+    padding-inline: 8px;
+    white-space: nowrap;
+  }
+}
+
+/* Mobile bottom bar: crisp labels that never collide on 320px–360px phones. */
+.tabbar a {
+  min-width: 0;
+  overflow: hidden;
+}
+.tabbar a span {
+  font-size: 11px;
+  line-height: 1.1;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Home floor occupancy stats: fluid sizing on 320px–375px phones. */
+.mini-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.mini-stats > div {
+  min-width: 0;
+}
+.mini-stats dt {
+  font-size: clamp(0.62rem, 2.2vw, 0.72rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mini-stats dd {
+  font-size: clamp(1rem, 4vw, 1.35rem);
+}
+
+/* Exercise Library search bar: input stays usable, buttons never squish. */
+.lib-search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.lib-search .input {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.lib-search .btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.lib-log-row .btn {
+  width: 100%;
+}
+
+/* Small-phone ergonomics (<= 480px): 44px tap height, clean button wrapping. */
+@media (max-width: 480px) {
+  .btn:not(.icon) {
+    min-height: 44px;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.2;
+  }
+  .hero .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .hero .actions .btn {
+    flex: 1 1 calc(50% - 8px);
+    min-width: min(100%, 150px);
+  }
+  .diet-hero-top {
+    flex-wrap: wrap;
+  }
+  .diet-hero-stats {
+    min-width: 0;
+    width: 100%;
+  }
+  .fs-meal-head,
+  .meal-head {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .fs-meal-head > strong,
+  .meal-head > h3 {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .admin-add-actions {
+    display: flex;
+    flex-wrap: wrap;
+    width: 100%;
+  }
+  .admin-add-actions .btn {
+    flex: 1 1 min(100%, 160px);
+  }
+}
+
+/* Workout stat cards: 2-col mobile, 4-col tablet/desktop. */
+@media (max-width: 767px) {
+  .wl-stats,
+  .workout-stats {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+}
+
+/* Me / Profile form grids: 1-col on narrow phones, 2-col on tablet+. */
+@media (max-width: 639px) {
+  .profile-grid,
+  .form-grid,
+  .form.inline {
+    grid-template-columns: 1fr !important;
+  }
+}
+
+/* Never push page wider than viewport on 320px ultra-narrow phones. */
+@media (max-width: 360px) {
+  .wrap {
+    padding-inline: 12px;
+  }
+  .panel {
+    padding: 14px 12px;
+  }
+  .podium-grid {
+    gap: 4px;
+  }
 }
