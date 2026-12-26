@@ -926,22 +926,36 @@ export function DietPage() {
     }
   }
 
-  async function updateWater(deltaMl: number) {
+  const [waterEditOpen, setWaterEditOpen] = useState(false)
+  const [waterDraftMl, setWaterDraftMl] = useState('')
+  const [waterDraftTarget, setWaterDraftTarget] = useState('')
+
+  async function saveWater(nextMl: number, nextTarget?: number) {
     if (busy) return
-    const nextMl = Math.max(0, Math.min(10000, (day?.waterMl ?? 0) + deltaMl))
+    const cleanMl = Math.max(0, Math.min(10000, Math.round(nextMl)))
+    const cleanTarget =
+      typeof nextTarget === 'number' && Number.isFinite(nextTarget)
+        ? Math.max(500, Math.min(10000, Math.round(nextTarget)))
+        : undefined
     setBusy(true)
     setError('')
     try {
       const data = await send<{ day: DietDay }>('/api/diet/water', 'PUT', {
         date,
-        ml: nextMl,
+        ml: cleanMl,
+        ...(cleanTarget !== undefined ? { targetMl: cleanTarget } : {}),
       })
       setDay(data.day)
+      setWaterEditOpen(false)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not update water intake.')
     } finally {
       setBusy(false)
     }
+  }
+
+  async function updateWater(deltaMl: number) {
+    await saveWater((day?.waterMl ?? 0) + deltaMl)
   }
 
   function exportCsv() {
@@ -1918,18 +1932,84 @@ export function DietPage() {
           <div className="fs-extra-copy">
             <div className="fs-extra-title">
               <strong>Water Tracker</strong>
-              <span className="mono small">
+              <button
+                type="button"
+                className="mono small"
+                onClick={() => {
+                  setWaterDraftMl(String(waterMl))
+                  setWaterDraftTarget(String(waterTargetMl))
+                  setWaterEditOpen((prev) => !prev)
+                }}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  padding: 0,
+                  cursor: 'pointer',
+                  textDecoration: 'underline',
+                  textDecorationColor: 'rgba(158, 240, 26, 0.5)',
+                }}
+                aria-label="Adjust water intake and daily goal"
+              >
                 {waterMl} / {waterTargetMl} ml
-              </span>
+              </button>
             </div>
             <div className="fs-macro-track">
               <span
                 className="water-fill"
-                style={{ width: `${Math.min(100, Math.round((waterMl / waterTargetMl) * 100))}%` }}
+                style={{ width: `${Math.min(100, Math.round((waterMl / Math.max(1, waterTargetMl)) * 100))}%` }}
               />
             </div>
+            {waterEditOpen && (
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: 6,
+                  marginTop: 8,
+                  alignItems: 'center',
+                }}
+              >
+                <input
+                  type="number"
+                  className="input"
+                  min={0}
+                  max={10000}
+                  step={50}
+                  value={waterDraftMl}
+                  onChange={(e) => setWaterDraftMl(e.target.value)}
+                  aria-label="Current water intake in ml"
+                  placeholder="Intake (ml)"
+                  style={{ flex: '1 1 88px', minWidth: 0, padding: '6px 8px', fontSize: 12 }}
+                />
+                <input
+                  type="number"
+                  className="input"
+                  min={500}
+                  max={10000}
+                  step={250}
+                  value={waterDraftTarget}
+                  onChange={(e) => setWaterDraftTarget(e.target.value)}
+                  aria-label="Daily water goal in ml"
+                  placeholder="Goal (ml)"
+                  style={{ flex: '1 1 88px', minWidth: 0, padding: '6px 8px', fontSize: 12 }}
+                />
+                <button
+                  type="button"
+                  className="btn small"
+                  disabled={busy}
+                  onClick={() =>
+                    void saveWater(
+                      Number(waterDraftMl || waterMl),
+                      Number(waterDraftTarget || waterTargetMl),
+                    )
+                  }
+                >
+                  Save
+                </button>
+              </div>
+            )}
           </div>
-          <div className="fs-water-btns">
+          <div className="fs-water-btns" style={{ flexWrap: 'wrap' }}>
             <button
               type="button"
               className="btn ghost small"
@@ -1947,6 +2027,15 @@ export function DietPage() {
               aria-label="Add 250 ml water"
             >
               +250 ml
+            </button>
+            <button
+              type="button"
+              className="btn ghost small"
+              disabled={busy}
+              onClick={() => void updateWater(500)}
+              aria-label="Add 500 ml water"
+            >
+              +500 ml
             </button>
           </div>
         </section>

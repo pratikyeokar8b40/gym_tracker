@@ -1122,8 +1122,24 @@ export async function setWater(
   memberId: string,
   day: string,
   ml: number,
+  targetMl?: number,
 ): Promise<{ ml: number; targetMl: number }> {
   const cleanMl = Math.max(0, Math.min(10000, Math.round(ml)))
+  const cleanTarget =
+    typeof targetMl === 'number' && Number.isFinite(targetMl)
+      ? Math.max(500, Math.min(10000, Math.round(targetMl)))
+      : null
+  if (cleanTarget !== null) {
+    await db
+      .prepare(
+        `INSERT INTO water_logs (member_id, day, ml, target_ml, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(member_id, day) DO UPDATE SET ml = excluded.ml, target_ml = excluded.target_ml, updated_at = excluded.updated_at`,
+      )
+      .bind(memberId, day, cleanMl, cleanTarget, Date.now())
+      .run()
+    return { ml: cleanMl, targetMl: cleanTarget }
+  }
   await db
     .prepare(
       `INSERT INTO water_logs (member_id, day, ml, target_ml, updated_at)
@@ -1132,7 +1148,11 @@ export async function setWater(
     )
     .bind(memberId, day, cleanMl, Date.now())
     .run()
-  return { ml: cleanMl, targetMl: 2500 }
+  const row = await db
+    .prepare('SELECT target_ml FROM water_logs WHERE member_id = ? AND day = ?')
+    .bind(memberId, day)
+    .first<{ target_ml: number }>()
+  return { ml: cleanMl, targetMl: Number(row?.target_ml ?? 2500) }
 }
 
 function shiftIsoDay(day: string, delta: number): string {

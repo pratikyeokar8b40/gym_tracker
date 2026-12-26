@@ -2337,7 +2337,10 @@ export function createApp(authenticate: Authenticate = currentUser) {
     const ml = Number(raw.ml)
     if (!Number.isFinite(ml) || ml < 0 || ml > 10000)
       return bad(c, 'Water intake must be between 0 and 10000 ml.')
-    const water = await setWater(base.db, base.member.id, day, ml)
+    const rawTarget = raw.targetMl === undefined ? undefined : Number(raw.targetMl)
+    if (rawTarget !== undefined && (!Number.isFinite(rawTarget) || rawTarget < 500 || rawTarget > 10000))
+      return bad(c, 'Water target must be between 500 and 10000 ml.')
+    const water = await setWater(base.db, base.member.id, day, ml, rawTarget)
     return c.json({
       waterMl: water.ml,
       waterTargetMl: water.targetMl,
