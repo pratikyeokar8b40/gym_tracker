@@ -48,7 +48,7 @@ import type {
 } from '../../shared/types'
 import { BarcodeScanner } from '../components/BarcodeScanner'
 import { AiFoodPanel } from '../components/AiFoodPanel'
-import { aiLookupFood, type AiFoodItem } from '../ai'
+import type { AiFoodItem } from '../ai'
 import { Link, api, navigate, readCached, send, useApp, writeCached } from '../core'
 import { localDay, shiftDay } from '../logApi'
 import {
@@ -394,20 +394,32 @@ export function DietPage() {
     if (term.length < 2 || searching || fetchingWeb) return
     setFetchingWeb(true)
     setError('')
-    setWebNote('')
+    setWebNote('Checking nutrition data...')
     try {
-      const res = await aiLookupFood(term)
-      setResults(res.matches?.length ? res.matches : [res.food])
-      setSimilar(false)
-      setFallback(false)
-      setSuggestions([])
-      setExternal([])
-      setWebNote(
-        res.cached
-          ? `Found "${res.food.name}" in the database.`
-          : `Added "${res.food.name}" via AI and saved to database for everyone.`,
-      )
+      const res = await send<{
+        status: 'found' | 'added' | 'queued'
+        message?: string
+        food?: Food
+        matches?: Food[]
+      }>('/api/foods/discover', 'POST', { query: term })
+      if (res.status === 'queued') {
+        setWebNote(res.message || "We couldn't find verified nutrition details right now. Our team will add it soon!")
+        return
+      }
+      if (res.food) {
+        setResults(res.matches?.length ? res.matches : [res.food])
+        setSimilar(false)
+        setFallback(false)
+        setSuggestions([])
+        setExternal([])
+        setWebNote(
+          res.status === 'found'
+            ? `Found "${res.food.name}" in the database.`
+            : 'Added to IRONHOUSE database!',
+        )
+      }
     } catch (e) {
+      setWebNote('')
       setError(e instanceof Error ? e.message : 'Could not verify that food item.')
     } finally {
       setFetchingWeb(false)
@@ -2721,7 +2733,7 @@ export function DietPage() {
                           className="btn small"
                           onClick={() => void searchAiFood()}
                         >
-                          AI lookup &amp; save "{query.trim()}"
+                          + Search Web &amp; Add "{query.trim()}"
                         </button>
                         <button
                           type="button"

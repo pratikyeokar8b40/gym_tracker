@@ -8,7 +8,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { Miniflare } from 'miniflare'
 import { createApp } from '../src/worker/app'
 import { autoCheckoutGhostSessions, recomputeMemberRankings } from '../src/worker/autopilot'
-import { sendEmail } from '../src/worker/email'
+import { sendEmail, signUnsubscribeToken } from '../src/worker/email'
 import type { Env } from '../src/worker/auth'
 
 const runtime = new Miniflare({
@@ -169,6 +169,8 @@ const PRIVATE: [string, string][] = [
   ['/api/admin/food-review/some-query', 'DELETE'],
   ['/api/admin/at-risk', 'GET'],
   ['/api/admin/test-email', 'POST'],
+  ['/api/admin/food-requests', 'GET'],
+  ['/api/foods/discover', 'POST'],
   ['/api/me/brief', 'GET'],
   ['/api/agent', 'POST'],
 ]
@@ -698,4 +700,149 @@ test('sendEmail skips opted-out users and handles missing Resend keys gracefully
 
   // Non-admin cannot trigger /api/admin/test-email.
   expect((await call('/api/admin/test-email', 'member-critical', 'POST')).status).toBe(403)
+})
+
+test('smart missing-food discovery handles existing, non-food, web-found, queued, and admin delete', async () => {
+  const originalFetch = globalThis.fetch
+  const prevKey = env.GEMINI_API_KEY
+  env.GEMINI_API_KEY = 'test-fake-gemini-key'
+
+  const mockGemini = (payload: Record<string, unknown>) => {
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )) as unknown as typeof fetch
+  }
+
+  try {
+    // 1. Existing DB food returns without calling Gemini.
+    let fetchCalls = 0
+    globalThis.fetch = (async () => {
+      fetchCalls += 1
+      return new Response('{}', { status: 500 })
+    }) as unknown as typeof fetch
+    const existing = await call('/api/foods/discover', 'owner-critical', 'POST', {
+      query: 'Amul Kool Protein Shake',
+    })
+    expect(existing.status).toBe(200)
+    expect((await json<{ status: string }>(existing)).status).toBe('found')
+    expect(fetchCalls).toBe(0)
+
+    // 2. Non-food input is rejected with 400 and NOT queued in food_requests.
+    mockGemini({ is_food: false, reason: "This doesn't look like a food item." })
+    const badRes = await call('/api/foods/discover', 'owner-critical', 'POST', {
+      query: 'zzqqxxyy plastic chair',
+    })
+    expect(badRes.status).toBe(400)
+    const badReq = await db()
+      .prepare('SELECT id FROM food_requests WHERE normalized_name = ?')
+      .bind('zzqqxxyy plastic chair')
+      .first()
+    expect(badReq).toBeNull()
+
+    // 3. Valid web-found food is auto-inserted into foods and returned immediately.
+    mockGemini({
+      is_food: true,
+      found_nutrition: true,
+      name: 'Kothimbir Vadi Test Dish',
+      category: 'Indian Dishes',
+      servingUnit: 'piece',
+      servingGrams: 50,
+      calories: 210,
+      protein: 7,
+      carbs: 24,
+      fat: 9,
+      fiber: 3,
+    })
+    const addedRes = await call('/api/foods/discover', 'owner-critical', 'POST', {
+      query: 'Kothimbir Vadi Test Dish',
+    })
+    expect(addedRes.status).toBe(200)
+    const addedBody = await json<{ status: string; food: { name: string } }>(addedRes)
+    expect(addedBody.status).toBe('added')
+    expect(addedBody.food.name).toBe('Kothimbir Vadi Test Dish')
+
+    // 4. Real food with missing web nutrition is queued in food_requests.
+    mockGemini({ is_food: true, found_nutrition: false })
+    const queuedRes = await call('/api/foods/discover', 'owner-critical', 'POST', {
+      query: 'Rare Grandma Chutney XYZ',
+    })
+    expect(queuedRes.status).toBe(200)
+    const queuedBody = await json<{ status: string; message: string }>(queuedRes)
+    expect(queuedBody.status).toBe('queued')
+    expect(queuedBody.message).toContain('will add it soon')
+
+    // Admin sees the pending request, resolves it -> hard-deleted from food_requests.
+    const listRes = await call('/api/admin/food-requests', 'owner-critical')
+    expect(listRes.status).toBe(200)
+    const listBody = await json<{ requests: Array<{ id: string; query: string }> }>(listRes)
+    const row = listBody.requests.find((r) => r.query === 'Rare Grandma Chutney XYZ')
+    expect(row).toBeTruthy()
+
+    const resolveRes = await call(`/api/admin/food-requests/${row!.id}/resolve`, 'owner-critical', 'POST', {
+      name: 'Rare Grandma Chutney XYZ',
+      calories: 120,
+      protein: 3,
+      carbs: 18,
+      fat: 4,
+    })
+    expect(resolveRes.status).toBe(201)
+    const gone = await db()
+      .prepare('SELECT id FROM food_requests WHERE id = ?')
+      .bind(row!.id)
+      .first()
+    expect(gone).toBeNull()
+  } finally {
+    globalThis.fetch = originalFetch
+    env.GEMINI_API_KEY = prevKey
+  }
+})
+
+test('red-team: oversized /api/agent payloads are rejected', async () => {
+  const longText = await call('/api/agent', 'owner-critical', 'POST', {
+    text: 'a'.repeat(1050),
+  })
+  expect(longText.status).toBe(400)
+
+  const hugeImg = await call('/api/agent', 'owner-critical', 'POST', {
+    imageBase64: 'A'.repeat(280_000),
+    mimeType: 'image/jpeg',
+  })
+  expect(hugeImg.status).toBe(413)
+})
+
+test('red-team: unsubscribe requires valid HMAC-SHA256 signature', async () => {
+  const prevKey = env.BREVO_API_KEY
+  env.BREVO_API_KEY = 'xkeysib_fake_hmac_test_secret_123456'
+  try {
+    const memberRow = await db()
+      .prepare('SELECT id FROM members LIMIT 1')
+      .first<{ id: string }>()
+    const mid = memberRow!.id
+
+    // Missing token -> 400
+    expect((await call(`/api/email/unsubscribe?mid=${encodeURIComponent(mid)}`)).status).toBe(400)
+
+    // Tampered token -> 403
+    const badSig = '0'.repeat(64)
+    expect(
+      (await call(`/api/email/unsubscribe?mid=${encodeURIComponent(mid)}&sig=${badSig}`)).status,
+    ).toBe(403)
+
+    // Valid HMAC token -> 200 and sets email_opt_out = 1
+    const goodSig = await signUnsubscribeToken(env, mid)
+    expect(goodSig).toBeTruthy()
+    const okRes = await call(`/api/email/unsubscribe?mid=${encodeURIComponent(mid)}&sig=${goodSig}`)
+    expect(okRes.status).toBe(200)
+    const updated = await db()
+      .prepare('SELECT email_opt_out FROM members WHERE id = ?')
+      .bind(mid)
+      .first<{ email_opt_out: number }>()
+    expect(updated?.email_opt_out).toBe(1)
+  } finally {
+    env.BREVO_API_KEY = prevKey
+  }
 })

@@ -78,7 +78,14 @@ async function readText(full) {
 /* ------------------------------------------------------------------ */
 /* 1. Secret scan                                                      */
 /* ------------------------------------------------------------------ */
-const SERVER_SECRET_NAMES = ['USDA_API_KEY', 'TURNSTILE_SECRET_KEY', 'SUPABASE_SERVICE_ROLE_KEY']
+const SERVER_SECRET_NAMES = [
+  'USDA_API_KEY',
+  'TURNSTILE_SECRET_KEY',
+  'SUPABASE_SERVICE_ROLE_KEY',
+  'BREVO_API_KEY',
+  'GEMINI_API_KEY',
+  'JWT_SECRET',
+]
 const PLACEHOLDER = /example|placeholder|changeme|your[-_]|xxx+|<[^>]+>|test[-_]?key|dummy/i
 
 async function secretScan() {

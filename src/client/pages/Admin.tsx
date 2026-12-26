@@ -15,6 +15,7 @@ import type { AdminMember, Role } from '../../shared/types'
 import { api, elapsed, send, useApp } from '../core'
 import { AdminDiet } from './AdminDiet'
 import { AdminFoodReview } from './AdminFoodReview'
+import { AdminFoodRequests } from './AdminFoodRequests'
 import { AdminSuggestions } from './AdminSuggestions'
 import { AdminPushBroadcast } from './AdminPushBroadcast'
 import { AdminAlerts } from './AdminAlerts'
@@ -454,6 +455,7 @@ export function AdminPage() {
       <AdminSuggestions />
       <AdminPushBroadcast />
       <AdminDiet />
+      <AdminFoodRequests />
       <AdminFoodReview />
 
       {deleteMemberTarget && (

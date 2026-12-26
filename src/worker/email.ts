@@ -8,15 +8,67 @@ const RESEND_ENDPOINT = 'https://api.resend.com/emails'
 const BREVO_ENDPOINT = 'https://api.brevo.com/v3/smtp/email'
 const EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/
 
+/** Strip CR/LF control chars to prevent email header injection. */
+const stripHeaderCtl = (value: string, max: number) =>
+  value.replace(/[\r\n\u0000-\u001F\u007F]+/g, ' ').trim().slice(0, max)
+
 function parseSender(raw: string): { name: string; email: string } {
   const match = /^\s*([^<]+?)\s*<([^>]+)>\s*$/.exec(raw)
   if (match) {
     return {
-      name: match[1]!.trim().replace(/^["']|["']$/g, '') || 'IRONHOUSE',
-      email: match[2]!.trim(),
+      name: stripHeaderCtl(match[1]!.replace(/^["']|["']$/g, ''), 64) || 'IRONHOUSE',
+      email: stripHeaderCtl(match[2]!, 160),
     }
   }
-  return { name: 'IRONHOUSE', email: raw.trim() }
+  return { name: 'IRONHOUSE', email: stripHeaderCtl(raw, 160) }
+}
+
+function unsubSecretFrom(env: Env): string {
+  return (env.BREVO_API_KEY || env.RESEND_API_KEY || '').trim()
+}
+
+const toHex = (buf: ArrayBuffer) =>
+  Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+
+/** Constant-time string comparison to defeat HMAC timing side-channels. */
+function timingSafeEqualStr(a: string, b: string): boolean {
+  if (a.length !== b.length) return false
+  let diff = 0
+  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
+  return diff === 0
+}
+
+/** Generates an HMAC-SHA256 unsubscribe signature for a member ID. */
+export async function signUnsubscribeToken(env: Env, memberId: string): Promise<string | null> {
+  const secret = unsubSecretFrom(env)
+  if (!secret || !memberId) return null
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  )
+  const sig = await crypto.subtle.sign(
+    'HMAC',
+    key,
+    new TextEncoder().encode(`unsub:${memberId}`),
+  )
+  return toHex(sig)
+}
+
+/** Verifies an HMAC-SHA256 unsubscribe signature in constant time. */
+export async function verifyUnsubscribeToken(
+  env: Env,
+  memberId: string,
+  token: string,
+): Promise<boolean> {
+  if (!memberId || !/^[a-f0-9]{64}$/i.test(token)) return false
+  const expected = await signUnsubscribeToken(env, memberId)
+  if (!expected) return false
+  return timingSafeEqualStr(expected.toLowerCase(), token.toLowerCase())
 }
 
 export type EmailMessage = {
@@ -133,7 +185,7 @@ export async function sendEmail(env: Env, msg: EmailMessage): Promise<EmailSendR
         body: JSON.stringify({
           sender,
           to: [{ email: to }],
-          subject: msg.subject.slice(0, 140),
+          subject: stripHeaderCtl(msg.subject, 140),
           htmlContent: msg.html,
           textContent: msg.text,
         }),
@@ -162,7 +214,7 @@ export async function sendEmail(env: Env, msg: EmailMessage): Promise<EmailSendR
       body: JSON.stringify({
         from,
         to: [to],
-        subject: msg.subject.slice(0, 140),
+        subject: stripHeaderCtl(msg.subject, 140),
         html: msg.html,
         text: msg.text,
       }),

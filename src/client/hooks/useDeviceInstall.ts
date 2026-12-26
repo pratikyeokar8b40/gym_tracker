@@ -11,6 +11,19 @@ export type BeforeInstallPromptEvent = Event & {
 
 const DEFAULT_APK_URL = '/downloads/ironhouse.apk'
 
+function safeApkUrl(raw: string | undefined): string {
+  const trimmed = raw?.trim() || ''
+  if (!trimmed) return DEFAULT_APK_URL
+  if (trimmed.startsWith('/downloads/')) return trimmed
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol === 'https:') return parsed.toString()
+  } catch {
+    // Reject invalid URLs and fall back to default relative path.
+  }
+  return DEFAULT_APK_URL
+}
+
 function detectPlatform(): InstallPlatform {
   if (typeof navigator === 'undefined') return 'desktop'
   const ua = navigator.userAgent || ''
@@ -70,8 +83,7 @@ export function useDeviceInstall() {
   const platform = detectPlatform()
   const isInstalled = installedFlag
   const canPromptPwa = Boolean(deferredPrompt)
-  const apkUrl =
-    (import.meta.env.VITE_ANDROID_APK_URL as string | undefined)?.trim() || DEFAULT_APK_URL
+  const apkUrl = safeApkUrl(import.meta.env.VITE_ANDROID_APK_URL as string | undefined)
 
   async function triggerDesktopInstall(): Promise<boolean> {
     if (!deferredPrompt) return false

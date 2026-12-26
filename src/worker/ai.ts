@@ -214,6 +214,107 @@ const FOOD_LOOKUP_SCHEMA = {
   required: ['is_food'],
 }
 
+export type AiDiscoverFoodResult =
+  | { kind: 'not_food'; reason: string }
+  | { kind: 'unfound'; reason: string }
+  | {
+      kind: 'found'
+      name: string
+      localName: string
+      brand: string
+      category: string
+      aliases: string
+      servingUnit: string
+      servingGrams: number
+      calories: number
+      protein: number
+      carbs: number
+      fat: number
+      fiber: number
+    }
+
+const DISCOVER_FOOD_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    is_food: { type: 'BOOLEAN' },
+    found_nutrition: { type: 'BOOLEAN' },
+    reason: { type: 'STRING' },
+    name: { type: 'STRING' },
+    localName: { type: 'STRING' },
+    brand: { type: 'STRING' },
+    category: { type: 'STRING' },
+    aliases: { type: 'STRING' },
+    servingUnit: { type: 'STRING' },
+    servingGrams: { type: 'NUMBER' },
+    calories: { type: 'NUMBER' },
+    protein: { type: 'NUMBER' },
+    carbs: { type: 'NUMBER' },
+    fat: { type: 'NUMBER' },
+    fiber: { type: 'NUMBER' },
+  },
+  required: ['is_food'],
+}
+
+/**
+ * Verifies whether `query` is a real edible food (English/Hindi/Marathi/Hinglish)
+ * and looks up verified per-100g nutrition. Distinguishes non-food (reject 400)
+ * from real foods with missing/unverified web nutrition (queue for admin).
+ */
+export async function aiDiscoverFood(env: Env, query: string): Promise<AiDiscoverFoodResult> {
+  const safeQuery = cleanStr(query, 80)
+  const raw = await callGeminiJson<Record<string, unknown>>(
+    env,
+    [{ text: `Verify if "${safeQuery}" is a real food/dish/drink/supplement and return nutrition PER 100g.` }],
+    DISCOVER_FOOD_SCHEMA,
+    [
+      'You are a nutrition database curator for Indian and global foods (English, Hindi, Marathi, Hinglish).',
+      '1) Decide if the query is an actual edible food, dish, drink, or supplement. If NOT food (gibberish, object, spam, person), set is_food=false.',
+      '2) If IS food but you cannot provide reliable verified nutrition data, set is_food=true and found_nutrition=false.',
+      '3) If IS food AND you have reliable nutrition values, set is_food=true, found_nutrition=true, and fill per-100g values (calories > 0).',
+    ].join(' '),
+  )
+
+  if (raw.is_food !== true) {
+    return {
+      kind: 'not_food',
+      reason: cleanStr(raw.reason, 120) || "This doesn't look like a food item. Please check the spelling.",
+    }
+  }
+
+  if (raw.found_nutrition === false) {
+    return {
+      kind: 'unfound',
+      reason: cleanStr(raw.reason, 120) || 'Verified nutrition details not found.',
+    }
+  }
+
+  const check = sanityCheckMacros({
+    calories: Number(raw.calories ?? 0),
+    protein: Number(raw.protein ?? 0),
+    carbs: Number(raw.carbs ?? 0),
+    fat: Number(raw.fat ?? 0),
+    fiber: Number(raw.fiber ?? 0),
+  })
+  if (!check.ok || check.value.calories <= 0) {
+    return {
+      kind: 'unfound',
+      reason: check.ok ? 'Missing calorie data.' : check.reason,
+    }
+  }
+
+  return {
+    kind: 'found',
+    name: cleanStr(raw.name, 100) || safeQuery,
+    localName: cleanStr(raw.localName, 100),
+    brand: cleanStr(raw.brand, 60),
+    category: cleanStr(raw.category, 50) || 'Indian Dishes',
+    aliases: cleanStr(raw.aliases, 200),
+    servingUnit: cleanStr(raw.servingUnit, 24) || 'serving',
+    servingGrams: clampNum(raw.servingGrams, 5, 1000) || 100,
+    ...check.value,
+  }
+}
+
 export async function aiLookupFood(env: Env, query: string): Promise<AiFoodLookupResult> {
   const safeQuery = cleanStr(query, 80)
   const raw = await callGeminiJson<Record<string, unknown>>(

@@ -232,6 +232,22 @@ const lateSchema = [
     created_at INTEGER NOT NULL
   )`,
   'CREATE INDEX IF NOT EXISTS sponsor_events_sponsor ON sponsor_events(sponsor_name, event_type, created_at DESC)',
+  `CREATE TABLE IF NOT EXISTS food_requests (
+    id TEXT PRIMARY KEY,
+    query TEXT NOT NULL,
+    normalized_name TEXT NOT NULL UNIQUE,
+    requested_by TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+  )`,
+  'CREATE INDEX IF NOT EXISTS food_requests_created ON food_requests(created_at DESC)',
+  `CREATE TABLE IF NOT EXISTS admin_audit_log (
+    id TEXT PRIMARY KEY,
+    admin_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target_id TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+  )`,
+  'CREATE INDEX IF NOT EXISTS admin_audit_log_created ON admin_audit_log(created_at DESC)',
   'CREATE INDEX IF NOT EXISTS push_subscriptions_role ON push_subscriptions(role)',
 ]
 
@@ -288,7 +304,7 @@ async function ensureColumns(db: D1Database): Promise<void> {
  * code ran every statement on each new request because the binding wrapper is
  * not stable, which made a cold summary take seconds.
  */
-const SCHEMA_VERSION = 'schema_v21'
+const SCHEMA_VERSION = 'schema_v23'
 
 export function ensureSchema(db: D1Database): Promise<void> {
   let pending = ready.get(db)
@@ -355,6 +371,22 @@ export async function loadMember(
     .prepare('SELECT * FROM members WHERE user_sub = ?')
     .bind(sub)
     .first<MemberRow>()
+}
+
+/** Records a sensitive admin action in `admin_audit_log` (best-effort, never leaks PII). */
+export async function writeAdminAudit(
+  db: D1Database,
+  adminId: string,
+  action: string,
+  targetId = '',
+): Promise<void> {
+  await db
+    .prepare(
+      'INSERT INTO admin_audit_log (id, admin_id, action, target_id, created_at) VALUES (?, ?, ?, ?, ?)',
+    )
+    .bind(crypto.randomUUID(), adminId, action.slice(0, 64), targetId.slice(0, 120), Date.now())
+    .run()
+    .catch(() => undefined)
 }
 
 /**

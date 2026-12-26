@@ -4,7 +4,7 @@ import { calculateBodyTargets } from '../shared/nutritionCalc'
 import type { AppUser } from './auth'
 import { AgentHttpError, executeAgentCommand } from './agent'
 import { listAtRiskMembers } from './autopilot'
-import { escapeHtml, renderEmailTemplate, sendBatchEmails, sendEmail, sendWelcomeEmail } from './email'
+import { escapeHtml, renderEmailTemplate, sendBatchEmails, sendEmail, sendWelcomeEmail, verifyUnsubscribeToken } from './email'
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import {
@@ -34,6 +34,7 @@ import {
   OPEN_MS,
   sessionsThisWeek,
   toMe,
+  writeAdminAudit,
   type MemberRow,
 } from './db'
 import {
@@ -114,6 +115,7 @@ import {
   AiConfigError,
   AiUsageLimitError,
   aiAnalyzeFoodPhoto,
+  aiDiscoverFood,
   aiIdentifyMachine,
   aiLookupFood,
   aiParseFoodVoice,
@@ -754,6 +756,23 @@ export function createApp(authenticate: Authenticate = currentUser) {
     return next()
   })
   app.get('/api/health', (c) => c.json({ ok: true }))
+
+  /** HMAC-SHA256 signed 1-click email unsubscribe (constant-time verification). */
+  app.get('/api/email/unsubscribe', async (c) => {
+    const mid = (c.req.query('mid') ?? '').trim()
+    const sig = (c.req.query('sig') ?? '').trim()
+    if (!mid || !sig) return c.json({ error: 'Missing unsubscribe token.' }, 400)
+    const valid = await verifyUnsubscribeToken(c.env, mid, sig)
+    if (!valid) return c.json({ error: 'Invalid or tampered unsubscribe token.' }, 403)
+    const db = c.env.DB
+    if (!db) return c.json({ error: 'Service unavailable.' }, 503)
+    await ensureSchema(db)
+    await db
+      .prepare('UPDATE members SET email_opt_out = 1 WHERE id = ?')
+      .bind(mid)
+      .run()
+    return c.json({ ok: true, unsubscribed: true })
+  })
   app.use('/api/*', async (c, next) => {
     c.header('Cache-Control', 'private, no-store')
     await next()
@@ -792,6 +811,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
     '/api/diet/*',
     '/api/nutrition/*',
     '/api/foods',
+    '/api/foods/*',
     '/api/workout/*',
     '/api/logs/*',
     '/api/routines',
@@ -1723,6 +1743,177 @@ export function createApp(authenticate: Authenticate = currentUser) {
     const value = c.req.query('date')
     return isDay(value) ? value : today()
   }
+
+  app.post('/api/foods/discover', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
+    const query = plainText(body?.query, 80)
+    if (query.length < 2) return bad(c, 'Enter a food name between 2 and 80 characters.')
+    const normalized = query.toLowerCase().replace(/[^a-z0-9\s]/g, '').replace(/\s+/g, ' ').trim()
+
+    await ensureFoods(base.db)
+    // Step 1: Exact normalized D1 match first (zero AI/web cost, no false substring hits like "car" -> "carrot").
+    const exactRows = await base.db
+      .prepare(
+        `SELECT id, name, local_name, brand, aliases, category, serving_unit,
+                serving_grams, calories, protein_g, carbs_g, fat_g, fiber_g, source
+         FROM foods
+         WHERE lower(name) = ? OR lower(local_name) = ?
+         LIMIT 5`,
+      )
+      .bind(query.toLowerCase(), query.toLowerCase())
+      .all<Record<string, unknown>>()
+      .catch(() => ({ results: [] as Array<Record<string, unknown>> }))
+    if (exactRows.results.length > 0) {
+      const existing = await searchD1Foods(base.db, query, 5, base.member.id)
+      if (existing.length > 0) {
+        const withPortions = await attachPortions(base.db, existing)
+        return c.json({ status: 'found', food: withPortions[0], matches: withPortions, cached: true })
+      }
+    }
+
+    try {
+      const usage = await checkAndIncrementAiUsage(base.db, base.member.id)
+      // Step 2 & 3: Verify is_food guardrail + fetch verified per-100g nutrition.
+      const discovered = await aiDiscoverFood(c.env, query)
+      if (discovered.kind === 'not_food') {
+        return c.json(
+          { error: discovered.reason || "This doesn't look like a food item. Please check the spelling." },
+          400,
+        )
+      }
+      if (discovered.kind === 'found') {
+        const saved = await adminAddFood(base.db, {
+          name: discovered.name,
+          localName: discovered.localName,
+          brand: discovered.brand,
+          aliases: `${discovered.aliases}, ${query}`.replace(/^,\s*/, ''),
+          category: discovered.category,
+          servingUnit: discovered.servingUnit,
+          servingGrams: discovered.servingGrams,
+          calories: discovered.calories,
+          protein: discovered.protein,
+          carbs: discovered.carbs,
+          fat: discovered.fat,
+          fiber: discovered.fiber,
+        })
+        await base.db
+          .prepare('DELETE FROM food_requests WHERE normalized_name = ?')
+          .bind(normalized)
+          .run()
+          .catch(() => undefined)
+        const withPortions = await attachPortions(base.db, [saved])
+        return c.json({
+          status: 'added',
+          message: 'Added to IRONHOUSE database!',
+          food: withPortions[0] ?? saved,
+          matches: withPortions,
+          cached: false,
+          usage,
+        })
+      }
+      // Step 4: Real food, but nutrition not verified on the web -> queue for admin.
+      await base.db
+        .prepare(
+          `INSERT INTO food_requests (id, query, normalized_name, requested_by, created_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(normalized_name) DO UPDATE SET created_at = excluded.created_at`,
+        )
+        .bind(crypto.randomUUID(), query, normalized, base.member.id, Date.now())
+        .run()
+      return c.json({
+        status: 'queued',
+        message: "We couldn't find verified nutrition details right now. Our team has been notified and will add it soon!",
+        usage,
+      })
+    } catch (err) {
+      return aiErrorResponse(c, err)
+    }
+  })
+
+  app.get('/api/admin/food-requests', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    const rows = await base.db
+      .prepare(
+        `SELECT r.id, r.query, r.normalized_name, r.requested_by, r.created_at,
+                COALESCE(m.name, '') AS member_name
+         FROM food_requests r
+         LEFT JOIN members m ON m.id = r.requested_by
+         ORDER BY r.created_at DESC
+         LIMIT 100`,
+      )
+      .all<{
+        id: string
+        query: string
+        normalized_name: string
+        requested_by: string
+        created_at: number
+        member_name: string
+      }>()
+    return c.json({
+      requests: rows.results.map((r) => ({
+        id: r.id,
+        query: r.query,
+        normalizedName: r.normalized_name,
+        requestedBy: r.member_name || r.requested_by,
+        createdAt: r.created_at,
+      })),
+    })
+  })
+
+  app.post('/api/admin/food-requests/:id/resolve', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    const id = c.req.param('id')
+    const reqRow = await base.db
+      .prepare('SELECT id, query, normalized_name FROM food_requests WHERE id = ?')
+      .bind(id)
+      .first<{ id: string; query: string; normalized_name: string }>()
+    if (!reqRow) return c.json({ error: 'Food request not found.' }, 404)
+
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
+    const name = plainText(body?.name ?? reqRow.query, 100)
+    const calories = Number(body?.calories ?? 0)
+    const protein = Number(body?.protein ?? 0)
+    const carbs = Number(body?.carbs ?? 0)
+    const fat = Number(body?.fat ?? 0)
+    const fiber = Number(body?.fiber ?? 0)
+    if (name.length < 2 || !Number.isFinite(calories) || calories <= 0) {
+      return bad(c, 'Provide a valid food name and calories (> 0).')
+    }
+
+    const saved = await adminAddFood(base.db, {
+      name,
+      localName: plainText(body?.localName, 100),
+      brand: plainText(body?.brand, 60),
+      aliases: reqRow.query.toLowerCase(),
+      category: plainText(body?.category, 50) || 'Indian Dishes',
+      servingUnit: plainText(body?.servingUnit, 24) || 'serving',
+      servingGrams: Number(body?.servingGrams ?? 100) || 100,
+      calories,
+      protein: Math.max(0, protein),
+      carbs: Math.max(0, carbs),
+      fat: Math.max(0, fat),
+      fiber: Math.max(0, fiber),
+    })
+    // Hard-delete completed request so /admin stays 100% clutter-free.
+    await base.db.prepare('DELETE FROM food_requests WHERE id = ?').bind(id).run()
+    return c.json({ ok: true, food: saved }, 201)
+  })
+
+  app.delete('/api/admin/food-requests/:id', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    const id = c.req.param('id')
+    const deleted = await base.db
+      .prepare('DELETE FROM food_requests WHERE id = ? RETURNING id')
+      .bind(id)
+      .first()
+    if (!deleted) return c.json({ error: 'Food request not found.' }, 404)
+    return c.json({ ok: true })
+  })
 
   app.get('/api/foods', async (c) => {
     const base = await activeMember(c)
@@ -3219,10 +3410,20 @@ export function createApp(authenticate: Authenticate = currentUser) {
     const role = raw.role === undefined ? target.role : text(raw.role, 10)
     if (role !== 'admin' && role !== 'member')
       return bad(c, 'Role must be admin or member.')
+    if (target.role === 'admin' && role !== 'admin') {
+      const admins = await base.db
+        .prepare("SELECT COUNT(*) AS n FROM members WHERE role = 'admin'")
+        .first<{ n: number }>()
+      if ((admins?.n ?? 0) <= 1) {
+        return bad(c, 'Cannot demote the last remaining admin.')
+      }
+    }
     await base.db
       .prepare('UPDATE members SET active = ?, plan = ?, role = ? WHERE id = ?')
       .bind(active, plan, role, id)
       .run()
+    if (role !== target.role) await writeAdminAudit(base.db, base.member.id, `role_${role}`, id)
+    if (plan !== target.plan) await writeAdminAudit(base.db, base.member.id, `plan_${plan}`, id)
     return c.json({ ok: true })
   })
 
@@ -4116,7 +4317,11 @@ export function createApp(authenticate: Authenticate = currentUser) {
       return bad(c, 'Send a text command, voice clip, or compressed photo.')
     }
 
-    const text = plainText(body.text, 400)
+    const text = typeof body.text === 'string' ? body.text : ''
+    if (text.length > 1000) {
+      return bad(c, 'Text command is too long (max 1,000 characters).')
+    }
+    const safeText = plainText(text, 1000)
     const tool = plainText(body.tool, 40)
     const meal = plainText(body.meal, 20)
     const daysRaw = Number(body.days)
@@ -4138,8 +4343,9 @@ export function createApp(authenticate: Authenticate = currentUser) {
       if (!ALLOWED_IMAGE_MIMES.has(mime)) {
         return bad(c, 'Unsupported image format. Use JPEG, PNG, or WebP.')
       }
-      if (parsed.base64.length > 2_000_000) {
-        return bad(c, 'Photo is too large. Please resize under 150 KB before uploading.')
+      // 200 KB decoded ≈ 275,000 base64 characters.
+      if (parsed.base64.length > 275_000) {
+        return c.json({ error: 'Photo exceeds 200 KB limit. Please compress before uploading.' }, 413)
       }
       imageBase64 = parsed.base64
       imageMimeType = mime
@@ -4151,7 +4357,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
     await ensureFoods(base.db)
     try {
       const result = await executeAgentCommand(base.db, c.env, base.member, {
-        text: text || undefined,
+        text: safeText || undefined,
         tool: tool || undefined,
         meal: meal || undefined,
         days,
