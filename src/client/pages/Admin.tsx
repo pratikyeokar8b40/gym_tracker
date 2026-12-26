@@ -18,6 +18,9 @@ import { AdminFoodReview } from './AdminFoodReview'
 import { AdminSuggestions } from './AdminSuggestions'
 import { AdminPushBroadcast } from './AdminPushBroadcast'
 import { AdminAlerts } from './AdminAlerts'
+import { AdminAtRisk } from './AdminAtRisk'
+import { AdminSponsors } from './AdminSponsors'
+import { AdminQrStickers } from './AdminQrStickers'
 
 type Inside = {
   visitId: string
@@ -444,6 +447,9 @@ export function AdminPage() {
         </div>
       </section>
 
+      <AdminAtRisk />
+      <AdminSponsors />
+      <AdminQrStickers />
       <AdminAlerts />
       <AdminSuggestions />
       <AdminPushBroadcast />

@@ -1,6 +1,12 @@
 import { createApp } from './app'
 import { getAuth, type Env } from './auth'
 import { ensureSchema } from './db'
+import {
+  autoCheckoutGhostSessions,
+  generateWeeklyAiBriefs,
+  recomputeMemberRankings,
+  runChurnAndExpiryWatchdog,
+} from './autopilot'
 import { runMissedSlotReminders } from './notify'
 
 export { IpLimiter } from './limiter'
@@ -29,7 +35,7 @@ export default {
     }
   },
 
-  /** Cloudflare Cron Trigger: gentle missed-slot reminders, once per member a day. */
+  /** Cloudflare Cron Trigger router for Layer 1 autopilot and reminders. */
   async scheduled(
     event: ScheduledEvent,
     env: Env,
@@ -37,12 +43,33 @@ export default {
   ): Promise<void> {
     const db = env.DB
     if (!db) return
-    ctx.waitUntil(
-      ensureSchema(db)
-        .then(() =>
-          runMissedSlotReminders(db, env, event.scheduledTime || Date.now()),
-        )
-        .catch(() => undefined),
-    )
+    const now = event.scheduledTime || Date.now()
+    const run = async () => {
+      await ensureSchema(db)
+      switch (event.cron) {
+        case '*/30 * * * *':
+          await autoCheckoutGhostSessions(db, now)
+          return
+        case '30 14 * * *':
+          await runChurnAndExpiryWatchdog(db, env, now)
+          return
+        case '30 18 * * *':
+          await recomputeMemberRankings(db, now)
+          return
+        case '30 15 * * *':
+          await runMissedSlotReminders(db, env, now)
+          await recomputeMemberRankings(db, now)
+          if (new Date(now).getUTCDay() === 0) {
+            await generateWeeklyAiBriefs(db, env, now)
+          }
+          return
+        case '30 15 * * SUN':
+          await generateWeeklyAiBriefs(db, env, now)
+          return
+        default:
+          await runMissedSlotReminders(db, env, now)
+      }
+    }
+    ctx.waitUntil(run().catch(() => undefined))
   },
 }

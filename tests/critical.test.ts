@@ -7,6 +7,8 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { Miniflare } from 'miniflare'
 import { createApp } from '../src/worker/app'
+import { autoCheckoutGhostSessions, recomputeMemberRankings } from '../src/worker/autopilot'
+import { sendEmail } from '../src/worker/email'
 import type { Env } from '../src/worker/auth'
 
 const runtime = new Miniflare({
@@ -165,6 +167,10 @@ const PRIVATE: [string, string][] = [
   ['/api/admin/foods/some-id', 'DELETE'],
   ['/api/admin/foods/some-id', 'PUT'],
   ['/api/admin/food-review/some-query', 'DELETE'],
+  ['/api/admin/at-risk', 'GET'],
+  ['/api/admin/test-email', 'POST'],
+  ['/api/me/brief', 'GET'],
+  ['/api/agent', 'POST'],
 ]
 
 test('every private route answers 401 signed out, and never leaks a body', async () => {
@@ -565,4 +571,131 @@ test('suggestions store plain text, never raw HTML', async () => {
   expect(stored?.message).not.toContain('<')
   expect(stored?.message).not.toContain('>')
   expect(stored?.message).toContain('the timer is slow')
+})
+
+test('autoCheckoutGhostSessions closes visits older than 150 min and keeps recent ones open', async () => {
+  const now = Date.now()
+  const oldId = `visit-old-${now}`
+  const newId = `visit-new-${now}`
+  await db()
+    .prepare(
+      'INSERT INTO visits (id, member_id, checked_in_at, checked_out_at, auto_checked_out) VALUES (?, ?, ?, NULL, 0)',
+    )
+    .bind(oldId, 'pre-member', now - 160 * 60 * 1000)
+    .run()
+  await db()
+    .prepare(
+      'INSERT INTO visits (id, member_id, checked_in_at, checked_out_at, auto_checked_out) VALUES (?, ?, ?, NULL, 0)',
+    )
+    .bind(newId, 'pre-member', now - 60 * 60 * 1000)
+    .run()
+
+  const res = await autoCheckoutGhostSessions(db(), now)
+  expect(res.checkedOut).toBeGreaterThanOrEqual(1)
+
+  const oldRow = await db()
+    .prepare('SELECT checked_out_at, auto_checked_out FROM visits WHERE id = ?')
+    .bind(oldId)
+    .first<{ checked_out_at: number | null; auto_checked_out: number }>()
+  expect(oldRow?.checked_out_at).toBe(now)
+  expect(oldRow?.auto_checked_out).toBe(1)
+
+  const newRow = await db()
+    .prepare('SELECT checked_out_at, auto_checked_out FROM visits WHERE id = ?')
+    .bind(newId)
+    .first<{ checked_out_at: number | null; auto_checked_out: number }>()
+  expect(newRow?.checked_out_at).toBeNull()
+  expect(newRow?.auto_checked_out).toBe(0)
+
+  // Verify nightly ranking recompute runs cleanly on real D1.
+  const ranked = await recomputeMemberRankings(db(), now)
+  expect(ranked.updated).toBeGreaterThanOrEqual(1)
+})
+
+test('non-admin member is blocked with 403 from admin agent tools', async () => {
+  for (const tool of ['query_expiring_members', 'draft_broadcast', 'sponsor_report']) {
+    const response = await call('/api/agent', 'member-critical', 'POST', {
+      tool,
+      text: 'run admin tool',
+    })
+    expect({ tool, status: response.status }).toEqual({ tool, status: 403 })
+  }
+})
+
+test('POST /api/agent rejects non-food inputs with 400', async () => {
+  const originalFetch = globalThis.fetch
+  const prevKey = env.GEMINI_API_KEY
+  env.GEMINI_API_KEY = 'test-fake-gemini-key'
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    is_food: false,
+                    reason: 'That is not a food item.',
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    )) as unknown as typeof fetch
+
+  try {
+    const response = await call('/api/agent', 'owner-critical', 'POST', {
+      tool: 'log_food_items',
+      text: 'iPhone 16 charger cable',
+    })
+    expect(response.status).toBe(400)
+    const body = await json<{ error: string }>(response)
+    expect(body.error).toContain('not a food')
+  } finally {
+    globalThis.fetch = originalFetch
+    env.GEMINI_API_KEY = prevKey
+  }
+})
+
+test('sendEmail skips opted-out users and handles missing Resend keys gracefully', async () => {
+  const optedOut = await sendEmail(
+    { ...env, RESEND_API_KEY: 're_fake_test_key', EMAIL_FROM: 'IRONHOUSE <alerts@example.com>' },
+    {
+      to: 'member@example.com',
+      subject: 'Hello',
+      html: '<p>Hi</p>',
+      text: 'Hi',
+      optOut: 1,
+    },
+  )
+  expect(optedOut).toEqual({ ok: false, skipped: true, reason: 'opted_out' })
+
+  const missingKey = await sendEmail(
+    { ...env, RESEND_API_KEY: undefined, EMAIL_FROM: undefined },
+    {
+      to: 'member@example.com',
+      subject: 'Hello',
+      html: '<p>Hi</p>',
+      text: 'Hi',
+    },
+  )
+  expect(missingKey).toEqual({ ok: false, skipped: true, reason: 'missing_config' })
+
+  const invalid = await sendEmail(
+    { ...env, RESEND_API_KEY: 're_fake_test_key', EMAIL_FROM: 'IRONHOUSE <alerts@example.com>' },
+    {
+      to: 'not-an-email',
+      subject: 'Hello',
+      html: '<p>Hi</p>',
+      text: 'Hi',
+    },
+  )
+  expect(invalid).toEqual({ ok: false, skipped: true, reason: 'invalid_email' })
+
+  // Non-admin cannot trigger /api/admin/test-email.
+  expect((await call('/api/admin/test-email', 'member-critical', 'POST')).status).toBe(403)
 })

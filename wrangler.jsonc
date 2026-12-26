@@ -8,10 +8,21 @@
     "run_worker_first": true,
     "not_found_handling": "single-page-application"
   },
-  // 10:00, 15:00 and 21:00 IST (UTC 04:30, 09:30, 15:30): one gentle
-  // missed-slot reminder per member per day.
+  // All Layer 1 autopilot + missed-slot reminders consolidated into 5 crons
+  // (Cloudflare Workers Free plan limit). All times UTC; IST = UTC+05:30:
+  // - */30 * * * * : auto-checkout ghost sessions older than 2.5h
+  // - 30 4 * * *   : 10:00 AM IST morning missed-slot reminders
+  // - 30 9 * * *   : 3:00 PM IST afternoon missed-slot reminders
+  // - 30 14 * * *  : 8:00 PM IST churn & expiry watchdog
+  // - 30 15 * * *  : 9:00 PM IST evening reminders + nightly rankings + Sunday AI brief
   "triggers": {
-    "crons": ["30 4 * * *", "30 9 * * *", "30 15 * * *"]
+    "crons": [
+      "*/30 * * * *",
+      "30 4 * * *",
+      "30 9 * * *",
+      "30 14 * * *",
+      "30 15 * * *"
+    ]
   },
   // Cloudflare edge rate limiting. The Worker also has an in-isolate limiter,
   // so local dev and any isolate still refuse a single-client flood.

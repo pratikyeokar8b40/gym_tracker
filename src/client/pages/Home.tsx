@@ -6,11 +6,14 @@ import {
   LogIn,
   LogOut,
   ScanLine,
+  Sparkles,
   TrendingUp,
+  X,
 } from 'lucide-react'
 import { GYM } from '../../shared/config'
 import type { PublicSummary } from '../../shared/types'
 import { Link, api, readCached, send, useApp, writeCached } from '../core'
+import { PopularTimesChart } from '../components/PopularTimesChart'
 
 export function HomePage() {
   const { me, session, reload, patchMe } = useApp()
@@ -21,6 +24,21 @@ export function HomePage() {
   const [busy, setBusy] = useState(false)
   const visitInFlightRef = useRef(false)
   const [visitError, setVisitError] = useState('')
+  const [brief, setBrief] = useState<{ id: string; weekKey: string; bullets: string[] } | null>(null)
+
+  useEffect(() => {
+    if (!me?.active) return
+    api<{ brief: { id: string; weekKey: string; bullets: string[] } | null }>('/api/me/brief')
+      .then((res) => setBrief(res.brief))
+      .catch(() => undefined)
+  }, [me?.active])
+
+  async function dismissBrief() {
+    if (!brief) return
+    const id = brief.id
+    setBrief(null)
+    await send(`/api/me/brief/${encodeURIComponent(id)}/dismiss`, 'POST').catch(() => undefined)
+  }
 
   const load = useCallback(
     () =>
@@ -168,7 +186,36 @@ export function HomePage() {
         </aside>
       </section>
 
+      <section className="wrap" style={{ marginTop: -8, marginBottom: 16 }}>
+        <PopularTimesChart />
+      </section>
+
       <section className="wrap section">
+        {brief && brief.bullets.length > 0 && (
+          <article className="panel" style={{ marginBottom: 16 }}>
+            <div className="section-head tight">
+              <span className="eyebrow">
+                <Sparkles size={13} strokeWidth={1.7} aria-hidden="true" style={{ verticalAlign: -2, marginRight: 6 }} />
+                Weekly AI Brief · {brief.weekKey}
+              </span>
+              <button
+                type="button"
+                className="btn ghost small icon"
+                onClick={() => void dismissBrief()}
+                aria-label="Dismiss weekly brief"
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            </div>
+            <ul style={{ margin: '8px 0 0', paddingLeft: 18 }}>
+              {brief.bullets.map((line, i) => (
+                <li key={i} className="small" style={{ marginBottom: 4 }}>
+                  {line}
+                </li>
+              ))}
+            </ul>
+          </article>
+        )}
         <div className="glance-grid">
           <Link href="/me" className="glance-card">
             <div className="glance-head">

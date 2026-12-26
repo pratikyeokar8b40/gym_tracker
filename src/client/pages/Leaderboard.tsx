@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Trophy } from 'lucide-react'
 import type { PublicSummary } from '../../shared/types'
 import { api, readCached, useApp, writeCached } from '../core'
+import { ShareCardButton } from '../components/ShareCardButton'
 
 const initialsOf = (name: string) =>
   name
@@ -38,7 +39,17 @@ export function LeaderboardPage() {
     <main className="wrap section">
       <header className="page-head">
         <span className="eyebrow">30-day standings · Public</span>
-        <h1>Ranking</h1>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+          <h1>Ranking</h1>
+          {me?.gymRank && me.gymRank <= 10 && (
+            <ShareCardButton
+              title={`#${me.gymRank} on the Board`}
+              stat={`${me.points} PTS`}
+              subtitle={`${me.streak}d streak · ${me.visits30} visits`}
+              label="Share Rank"
+            />
+          )}
+        </div>
         <p className="lede">
           Ten points per visit and per protein day, five per logged session. A
           protein day means meals logged and 90% of the daily protein target.

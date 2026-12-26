@@ -108,11 +108,11 @@ export function sanityCheckMacros(m: MacroCheck): { ok: true; value: MacroCheck 
   }
 }
 
-type GeminiPart =
+export type GeminiPart =
   | { text: string }
   | { inlineData: { mimeType: string; data: string } }
 
-async function callGeminiJson<T>(
+export async function callGeminiJson<T>(
   env: Env,
   parts: GeminiPart[],
   responseSchema: Record<string, unknown>,

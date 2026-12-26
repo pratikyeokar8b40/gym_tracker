@@ -39,6 +39,10 @@ export type Env = {
   VAPID_SUBJECT?: string
   /** Firebase service-account JSON for native Android push. */
   FCM_SERVICE_ACCOUNT?: string
+  /** Brevo (300/day free) or Resend REST API key and verified sender identity. */
+  BREVO_API_KEY?: string
+  RESEND_API_KEY?: string
+  EMAIL_FROM?: string
 }
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]'])

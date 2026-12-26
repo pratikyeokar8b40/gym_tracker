@@ -2,6 +2,9 @@ import { isSameOriginRequest } from '@freebuff/auth'
 import { readProfile } from '../shared/profile'
 import { calculateBodyTargets } from '../shared/nutritionCalc'
 import type { AppUser } from './auth'
+import { AgentHttpError, executeAgentCommand } from './agent'
+import { listAtRiskMembers } from './autopilot'
+import { escapeHtml, renderEmailTemplate, sendBatchEmails, sendEmail, sendWelcomeEmail } from './email'
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import {
@@ -202,6 +205,9 @@ async function resolve(c: Ctx, authenticate: Authenticate): Promise<Resolved> {
     emailVerified: user.emailVerified === true,
   })
   notifyAdminsOfNewMember(c, member)
+  if (member.created && member.email && db) {
+    waitPush(c, sendWelcomeEmail(c.env, db, member))
+  }
   return { user, db, member }
 }
 
@@ -793,6 +799,8 @@ export function createApp(authenticate: Authenticate = currentUser) {
     '/api/admin/*',
     '/api/suggestions',
     '/api/ai/*',
+    '/api/agent',
+    '/api/sponsors/event',
   ]) {
     app.use(protectedPath, async (c, next) => {
       if (c.req.method === 'OPTIONS') return next()
@@ -853,7 +861,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
     return c.json(androidReleaseConfig(c.env, clientBuild))
   })
   app.use('/api/*', async (c, next) => {
-    if (c.req.path.startsWith('/api/ai/')) {
+    if (c.req.path.startsWith('/api/ai/') || c.req.path === '/api/agent') {
       return bodyLimit({
         maxSize: 2.5 * 1024 * 1024,
         onError: (ctx) => ctx.json({ error: 'Request is too large.' }, 413),
@@ -879,6 +887,9 @@ export function createApp(authenticate: Authenticate = currentUser) {
         emailVerified: user.emailVerified === true,
       })
       notifyAdminsOfNewMember(c, member)
+      if (member.created && member.email) {
+        waitPush(c, sendWelcomeEmail(c.env, c.env.DB, member))
+      }
       const [me, progress] = await Promise.all([
         toMe(c.env.DB, member),
         memberProgress(c.env.DB, member.id),
@@ -939,6 +950,42 @@ export function createApp(authenticate: Authenticate = currentUser) {
    * Live floor count derived from the biometric punch stream. Aggregate only:
    * no member id, name, badge number or any other PII leaves this route.
    */
+  app.get('/api/public/popular-times', async (c) => {
+    const db = c.env.DB
+    if (!db) return c.json({ hours: [], quietest: null, peak: null })
+    await ensureSchema(db)
+    const since = Date.now() - 30 * 24 * 60 * 60 * 1000
+    const rows = await db
+      .prepare(
+        `SELECT CAST(strftime('%H', (checked_in_at / 1000) + 19800, 'unixepoch') AS INTEGER) AS hr,
+                COUNT(*) AS cnt
+         FROM visits
+         WHERE checked_in_at >= ?
+         GROUP BY hr`,
+      )
+      .bind(since)
+      .all<{ hr: number; cnt: number }>()
+      .catch(() => ({ results: [] as Array<{ hr: number; cnt: number }> }))
+
+    const byHour = new Map<number, number>()
+    for (const r of rows.results) byHour.set(Number(r.hr), Number(r.cnt))
+    const fmt = (h: number) => `${((h + 11) % 12) + 1} ${h >= 12 ? 'PM' : 'AM'}`
+    const hours = []
+    for (let h = 5; h <= 22; h += 1) {
+      const total = byHour.get(h) ?? 0
+      hours.push({ hour: h, label: fmt(h), count: total, avg: Math.round((total / 30) * 10) / 10 })
+    }
+    const active = hours.filter((h) => h.count > 0)
+    const peak = active.length ? active.reduce((a, b) => (b.count > a.count ? b : a)) : null
+    const quietest = active.length ? active.reduce((a, b) => (b.count < a.count ? b : a)) : null
+    c.header('Cache-Control', 'public, max-age=300')
+    return c.json({
+      hours,
+      quietest: quietest ? { hour: quietest.hour, label: quietest.label } : null,
+      peak: peak ? { hour: peak.hour, label: peak.label } : null,
+    })
+  })
+
   app.get('/api/floor/live-count', async (c) => {
     const db = c.env.DB
     if (!db)
@@ -1111,6 +1158,62 @@ export function createApp(authenticate: Authenticate = currentUser) {
     const base = await resolve(c, authenticate)
     if ('error' in base) return base.error
     return c.json(await memberOverview(base.db, base.member))
+  })
+
+  app.get('/api/me/brief', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const row = await base.db
+      .prepare(
+        `SELECT id, week_key, bullets_json, stats_json, created_at
+         FROM member_briefs
+         WHERE member_id = ? AND dismissed = 0
+         ORDER BY created_at DESC LIMIT 1`,
+      )
+      .bind(base.member.id)
+      .first<{
+        id: string
+        week_key: string
+        bullets_json: string
+        stats_json: string
+        created_at: number
+      }>()
+    if (!row) return c.json({ brief: null })
+    let bullets: string[] = []
+    let stats: Record<string, unknown> = {}
+    try {
+      const parsed = JSON.parse(row.bullets_json)
+      if (Array.isArray(parsed)) bullets = parsed.filter((b): b is string => typeof b === 'string')
+    } catch {
+      bullets = []
+    }
+    try {
+      const parsed = JSON.parse(row.stats_json)
+      if (parsed && typeof parsed === 'object') stats = parsed as Record<string, unknown>
+    } catch {
+      stats = {}
+    }
+    return c.json({
+      brief: {
+        id: row.id,
+        weekKey: row.week_key,
+        bullets,
+        stats,
+        createdAt: row.created_at,
+      },
+    })
+  })
+
+  app.post('/api/me/brief/:id/dismiss', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const id = c.req.param('id')
+    if (!id || id.length > 80) return bad(c, 'Invalid brief id.')
+    await base.db
+      .prepare('UPDATE member_briefs SET dismissed = 1 WHERE id = ? AND member_id = ?')
+      .bind(id, base.member.id)
+      .run()
+    return c.json({ ok: true })
   })
 
   app.post('/api/me/profile', async (c) => {
@@ -2911,6 +3014,141 @@ export function createApp(authenticate: Authenticate = currentUser) {
     return c.json({ members: await listMembers(base.db) })
   })
 
+  app.post('/api/sponsors/event', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const raw = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
+    const sponsorName = plainText(raw?.sponsorName, 60)
+    const eventType = raw?.eventType
+    if (
+      !sponsorName ||
+      (eventType !== 'impression' && eventType !== 'click' && eventType !== 'coupon_claim')
+    ) {
+      return bad(c, 'Provide sponsorName and eventType (impression, click, or coupon_claim).')
+    }
+    await base.db
+      .prepare(
+        'INSERT INTO sponsor_events (id, sponsor_name, event_type, member_id, created_at) VALUES (?, ?, ?, ?, ?)',
+      )
+      .bind(crypto.randomUUID(), sponsorName, eventType, base.member.id, Date.now())
+      .run()
+    return c.json({ ok: true }, 201)
+  })
+
+  app.get('/api/workout/overload', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const userId = base.member.user_sub
+    if (!userId) return c.json({ suggestions: {} })
+    const rows = await base.db
+      .prepare(
+        `SELECT s.exercise_id, w.session_date, s.weight_kg, s.reps
+         FROM workout_sets s
+         JOIN workout_sessions w ON w.id = s.session_id
+         WHERE w.user_id = ? AND s.set_type != 'warmup' AND s.weight_kg > 0
+         ORDER BY w.session_date DESC, s.completed_at DESC
+         LIMIT 500`,
+      )
+      .bind(userId)
+      .all<{ exercise_id: string; session_date: string; weight_kg: number; reps: number }>()
+
+    const byEx = new Map<string, Map<string, { maxW: number; minReps: number }>>()
+    for (const r of rows.results) {
+      let sessions = byEx.get(r.exercise_id)
+      if (!sessions) {
+        sessions = new Map()
+        byEx.set(r.exercise_id, sessions)
+      }
+      if (!sessions.has(r.session_date) && sessions.size >= 3) continue
+      const cur = sessions.get(r.session_date)
+      if (!cur) sessions.set(r.session_date, { maxW: r.weight_kg, minReps: r.reps })
+      else {
+        cur.maxW = Math.max(cur.maxW, r.weight_kg)
+        cur.minReps = Math.min(cur.minReps, r.reps)
+      }
+    }
+
+    const suggestions: Record<
+      string,
+      { suggestedKg: number; deltaKg: number; lastWeightKg: number; lastReps: number; reason: string }
+    > = {}
+    for (const [exerciseId, sessions] of byEx.entries()) {
+      const list = Array.from(sessions.values())
+      if (list.length < 2) continue
+      const latest = list[0]!
+      const allClean = list.every((s) => s.minReps >= 8)
+      const deltaKg = allClean ? 2.5 : 0
+      if (deltaKg > 0) {
+        suggestions[exerciseId] = {
+          suggestedKg: Math.round((latest.maxW + deltaKg) * 10) / 10,
+          deltaKg,
+          lastWeightKg: latest.maxW,
+          lastReps: latest.minReps,
+          reason: `Hit ${latest.minReps}+ reps cleanly across last ${list.length} sessions`,
+        }
+      }
+    }
+    return c.json({ suggestions })
+  })
+
+  app.get('/api/admin/sponsors/report', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    const since = Date.now() - 30 * 24 * 60 * 60 * 1000
+    const rows = await base.db
+      .prepare(
+        `SELECT sponsor_name,
+                SUM(CASE WHEN event_type = 'impression' THEN 1 ELSE 0 END) AS impressions,
+                SUM(CASE WHEN event_type = 'click' THEN 1 ELSE 0 END) AS clicks,
+                SUM(CASE WHEN event_type = 'coupon_claim' THEN 1 ELSE 0 END) AS coupon_claims,
+                COUNT(DISTINCT CASE WHEN event_type = 'impression' THEN member_id END) AS unique_viewers
+         FROM sponsor_events
+         WHERE created_at >= ?
+         GROUP BY sponsor_name
+         ORDER BY impressions DESC, clicks DESC`,
+      )
+      .bind(since)
+      .all<{
+        sponsor_name: string
+        impressions: number
+        clicks: number
+        coupon_claims: number
+        unique_viewers: number
+      }>()
+      .catch(() => ({
+        results: [] as Array<{
+          sponsor_name: string
+          impressions: number
+          clicks: number
+          coupon_claims: number
+          unique_viewers: number
+        }>,
+      }))
+
+    const sponsors = rows.results.map((r) => {
+      const impressions = Number(r.impressions ?? 0)
+      const clicks = Number(r.clicks ?? 0)
+      const couponClaims = Number(r.coupon_claims ?? 0)
+      return {
+        name: r.sponsor_name,
+        impressions,
+        uniqueViewers: Number(r.unique_viewers ?? 0),
+        clicks,
+        couponClaims,
+        ctrPct: impressions > 0 ? Math.round((clicks / impressions) * 1000) / 10 : 0,
+      }
+    })
+    return c.json({ windowDays: 30, sponsors })
+  })
+
+  app.get('/api/admin/at-risk', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    const daysRaw = Number(c.req.query('days') ?? 3)
+    const days = Number.isFinite(daysRaw) ? Math.max(1, Math.min(90, Math.round(daysRaw))) : 3
+    return c.json(await listAtRiskMembers(base.db, Date.now(), days))
+  })
+
   app.post('/api/admin/members', async (c) => {
     const base = await adminOnly(c)
     if ('error' in base) return base.error
@@ -3479,20 +3717,122 @@ export function createApp(authenticate: Authenticate = currentUser) {
     return c.json(result)
   })
 
-  /** Staff sends an alert to every subscribed browser and Android device. */
+  /** Sends a single live test email via Brevo/Resend to the logged-in admin. */
+  app.post('/api/admin/test-email', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    const to = (base.member.email || '').trim()
+    if (!to) {
+      return c.json({ error: 'Your admin account has no email address on file.' }, 400)
+    }
+    const appUrl = c.env.APP_ORIGIN?.trim() || 'https://web-app.pratikyeokar8b40.workers.dev'
+    const result = await sendEmail(c.env, {
+      to,
+      subject: 'IRONHOUSE — Live email test',
+      text: `Live Resend email delivery is working for IRONHOUSE. Open admin: ${appUrl}/admin`,
+      html: renderEmailTemplate({
+        title: 'Live email is active',
+        bodyHtml: `<p>Hi ${escapeHtml(base.member.name)},</p><p>Your Resend REST integration is connected and delivering branded IRONHOUSE emails from Cloudflare Workers.</p>`,
+        ctaLabel: 'Open Admin Desk',
+        ctaUrl: `${appUrl}/admin`,
+      }),
+    })
+    if (result.ok) {
+      return c.json({ ok: true, id: result.id, to })
+    }
+    if (result.skipped) {
+      return c.json({ ok: false, skipped: true, reason: result.reason }, 503)
+    }
+    return c.json({ ok: false, error: result.error }, 502)
+  })
+
+  /** One-time idempotent backfill: sends the welcome email to existing members who have not received it yet. */
+  app.post('/api/admin/send-welcome-backfill', async (c) => {
+    const base = await adminOnly(c)
+    if ('error' in base) return base.error
+    const rows = await base.db
+      .prepare(
+        `SELECT id, name, email, email_opt_out, welcome_sent_at
+         FROM members
+         WHERE welcome_sent_at IS NULL AND email != '' AND email_opt_out = 0`,
+      )
+      .all<{
+        id: string
+        name: string
+        email: string
+        email_opt_out: number
+        welcome_sent_at: number | null
+      }>()
+
+    let sent = 0
+    let skipped = 0
+    let failed = 0
+    for (const m of rows.results) {
+      const outcome = await sendWelcomeEmail(c.env, base.db, m)
+      if (outcome.ok) sent += 1
+      else if (outcome.skipped) skipped += 1
+      else failed += 1
+    }
+    return c.json({ total: rows.results.length, sent, skipped, failed })
+  })
+
+  /** Staff sends an alert to every subscribed browser and Android device (and optionally email). */
   app.post('/api/admin/push/broadcast', async (c) => {
     const base = await adminOnly(c)
     if ('error' in base) return base.error
-    const vapidPublicKey = c.env.VAPID_PUBLIC_KEY?.trim()
-    const vapidPrivateKey = c.env.VAPID_PRIVATE_KEY?.trim()
-    const vapidSubject = c.env.VAPID_SUBJECT?.trim()
-    const hasWebPush = Boolean(vapidPublicKey && vapidPrivateKey && vapidSubject)
-    if (!hasWebPush && !c.env.FCM_SERVICE_ACCOUNT?.trim())
-      return c.json({ error: 'Push is not configured on the server.' }, 503)
     const body: unknown = await c.req.json().catch(() => null)
     if (!body || typeof body !== 'object' || Array.isArray(body))
       return bad(c, 'Send a title and message.')
     const raw = body as Record<string, unknown>
+    const channel: 'push' | 'email' | 'both' =
+      raw.channel === 'email' || raw.channel === 'both' ? raw.channel : 'push'
+    const memberId = typeof raw.memberId === 'string' && raw.memberId.trim() ? raw.memberId.trim().slice(0, 80) : null
+    const wantPush = channel === 'push' || channel === 'both'
+    const wantEmail = channel === 'email' || channel === 'both'
+
+    if (memberId) {
+      const target = await base.db
+        .prepare('SELECT id, name, email, email_opt_out FROM members WHERE id = ?')
+        .bind(memberId)
+        .first<{ id: string; name: string; email: string; email_opt_out: number }>()
+      if (!target) return c.json({ error: 'Member not found.' }, 404)
+      const title = text(raw.title, 80)
+      if (!title) return bad(c, 'A title is required.')
+      const message = text(raw.body, 240)
+      const url = typeof raw.url === 'string' ? raw.url.trim().slice(0, 200) : '/me'
+      const pushRes = wantPush
+        ? await pushToMember(base.db, c.env, target.id, { title, body: message, url })
+        : { sent: 0, failed: 0, removed: 0, total: 0 }
+      let email = { sent: 0, skipped: 0, failed: 0 }
+      if (wantEmail) {
+        const appUrl = c.env.APP_ORIGIN?.trim() || 'https://web-app.pratikyeokar8b40.workers.dev'
+        const outcome = await sendEmail(c.env, {
+          to: target.email,
+          optOut: target.email_opt_out,
+          subject: title,
+          text: `${title}\n\n${message}\n\n${appUrl}${url.startsWith('/') ? url : ''}`,
+          html: renderEmailTemplate({
+            title,
+            bodyHtml: `<p>${escapeHtml(message)}</p>`,
+            ctaLabel: 'Open IRONHOUSE',
+            ctaUrl: `${appUrl}${url.startsWith('/') ? url : ''}`,
+          }),
+        })
+        email = outcome.ok
+          ? { sent: 1, skipped: 0, failed: 0 }
+          : outcome.skipped
+            ? { sent: 0, skipped: 1, failed: 0 }
+            : { sent: 0, skipped: 0, failed: 1 }
+      }
+      return c.json({ channel, memberId: target.id, ...pushRes, email })
+    }
+
+    const vapidPublicKey = c.env.VAPID_PUBLIC_KEY?.trim()
+    const vapidPrivateKey = c.env.VAPID_PRIVATE_KEY?.trim()
+    const vapidSubject = c.env.VAPID_SUBJECT?.trim()
+    const hasWebPush = Boolean(vapidPublicKey && vapidPrivateKey && vapidSubject)
+    if (wantPush && !wantEmail && !hasWebPush && !c.env.FCM_SERVICE_ACCOUNT?.trim())
+      return c.json({ error: 'Push is not configured on the server.' }, 503)
     const title = text(raw.title, 80)
     if (!title) return bad(c, 'A title is required.')
     const message = text(raw.body, 240)
@@ -3502,7 +3842,7 @@ export function createApp(authenticate: Authenticate = currentUser) {
     let failed = 0
     let removed = 0
     let total = 0
-    if (vapidPublicKey && vapidPrivateKey && vapidSubject) {
+    if (wantPush && vapidPublicKey && vapidPrivateKey && vapidSubject) {
       const vapid: Vapid = {
         publicKey: vapidPublicKey,
         privateKey: vapidPrivateKey,
@@ -3544,12 +3884,33 @@ export function createApp(authenticate: Authenticate = currentUser) {
         }
       }
     }
-    const native = await nativeToAll(base.db, c.env, { title, body: message, url })
+    const native = wantPush
+      ? await nativeToAll(base.db, c.env, { title, body: message, url })
+      : { sent: 0, failed: 0, removed: 0, total: 0 }
+    let email = { sent: 0, skipped: 0, failed: 0 }
+    if (wantEmail) {
+      const appUrl = c.env.APP_ORIGIN?.trim() || 'https://web-app.pratikyeokar8b40.workers.dev'
+      const recipients = await base.db
+        .prepare('SELECT email, email_opt_out FROM members WHERE active = 1')
+        .all<{ email: string; email_opt_out: number }>()
+      email = await sendBatchEmails(c.env, recipients.results, () => ({
+        subject: title,
+        text: `${title}\n\n${message}\n\n${appUrl}${url.startsWith('/') ? url : ''}`,
+        html: renderEmailTemplate({
+          title,
+          bodyHtml: `<p>${escapeHtml(message)}</p>`,
+          ctaLabel: 'Open IRONHOUSE',
+          ctaUrl: `${appUrl}${url.startsWith('/') ? url : ''}`,
+        }),
+      }))
+    }
     return c.json({
+      channel,
       sent: sent + native.sent,
       failed: failed + native.failed,
       removed: removed + native.removed,
       total: total + native.total,
+      email,
     })
   })
 
@@ -3738,6 +4099,70 @@ export function createApp(authenticate: Authenticate = currentUser) {
         usage,
       })
     } catch (err) {
+      return aiErrorResponse(c, err)
+    }
+  })
+
+  /* ------------------ Layer 2: Unified Command Agent (/api/agent) ------------------ */
+
+  app.post('/api/agent', async (c) => {
+    const base = await activeMember(c)
+    if ('error' in base) return base.error
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
+    if (!body || typeof body !== 'object') {
+      return bad(c, 'Send a text command, voice clip, or compressed photo.')
+    }
+
+    const text = plainText(body.text, 400)
+    const tool = plainText(body.tool, 40)
+    const meal = plainText(body.meal, 20)
+    const daysRaw = Number(body.days)
+    const days = Number.isFinite(daysRaw) ? Math.max(1, Math.min(90, Math.round(daysRaw))) : undefined
+    const dietPref =
+      body.dietPref === 'veg' ||
+      body.dietPref === 'egg' ||
+      body.dietPref === 'non_veg' ||
+      body.dietPref === 'any'
+        ? body.dietPref
+        : undefined
+
+    let imageBase64: string | undefined
+    let imageMimeType: string | undefined
+    const rawImage = typeof body.imageBase64 === 'string' ? body.imageBase64 : ''
+    if (rawImage) {
+      const parsed = stripDataUrl(rawImage)
+      const mime = String(body.mimeType ?? parsed.mime ?? 'image/jpeg').toLowerCase()
+      if (!ALLOWED_IMAGE_MIMES.has(mime)) {
+        return bad(c, 'Unsupported image format. Use JPEG, PNG, or WebP.')
+      }
+      if (parsed.base64.length > 2_000_000) {
+        return bad(c, 'Photo is too large. Please resize under 150 KB before uploading.')
+      }
+      imageBase64 = parsed.base64
+      imageMimeType = mime
+    }
+
+    const audio = readAudioInput(body)
+    if ('error' in audio) return bad(c, audio.error)
+
+    await ensureFoods(base.db)
+    try {
+      const result = await executeAgentCommand(base.db, c.env, base.member, {
+        text: text || undefined,
+        tool: tool || undefined,
+        meal: meal || undefined,
+        days,
+        dietPref,
+        imageBase64,
+        imageMimeType,
+        audioBase64: audio.audioBase64,
+        audioMimeType: audio.mimeType,
+      })
+      return c.json(result)
+    } catch (err) {
+      if (err instanceof AgentHttpError) {
+        return c.json({ error: err.message }, err.status as 400 | 403 | 429 | 502)
+      }
       return aiErrorResponse(c, err)
     }
   })

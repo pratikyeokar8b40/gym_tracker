@@ -60,6 +60,8 @@ import { ForceUpdateModal } from './components/ForceUpdateModal'
 import { WebUpdateBanner } from './components/WebUpdateBanner'
 import { NotificationPrompt } from './components/NotificationPrompt'
 import { InstallButton } from './components/InstallButton'
+import { AiCommandSheet } from './components/AiCommandSheet'
+import { flushIndexedDbQueue } from './offlineDb'
 import {
   signOutNow,
   startNativeAuth,
@@ -777,6 +779,7 @@ function App() {
       <WebUpdateBanner />
       <NotificationPrompt />
 
+      <AiCommandSheet />
       <footer className="footer">
         <div className="wrap footer-inner">
           <div className="footer-brand">
@@ -809,6 +812,19 @@ function App() {
       </footer>
     </AppContext.Provider>
   )
+}
+
+// Machine QR Sticker deep-link: /m/<exerciseId> -> /exercise/<exerciseId>.
+if (typeof window !== 'undefined' && window.location.pathname.startsWith('/m/')) {
+  const id = window.location.pathname.slice(3).replace(/\/+$/, '')
+  if (id) window.history.replaceState(null, '', `/exercise/${id}`)
+}
+
+// Auto-sync IndexedDB offline workout/check-in queue whenever signal returns.
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    void flushIndexedDbQueue().catch(() => undefined)
+  })
 }
 
 createRoot(document.getElementById('root')!).render(

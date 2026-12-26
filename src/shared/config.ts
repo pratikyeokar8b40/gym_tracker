@@ -9,6 +9,8 @@ export const GYM = {
   openHours: '5:30 am - 11:00 pm',
   phone: '+91 00000 00000',
   email: 'frontdesk@ironhouse.example',
+  upiId: 'ironhouse@upi',
+  upiName: 'IRONHOUSE Gym',
 }
 
 /** Ranking weights. A visit is worth more than a logged session. */
