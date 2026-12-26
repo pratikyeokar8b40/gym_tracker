@@ -1,22 +1,22 @@
 # Graph Report - Gym tracker  (2026-12-26)
 
 ## Corpus Check
-- 154 files · ~409,293 words
+- 167 files · ~422,624 words
 - Verdict: corpus is large enough that graph structure adds value.
 
 ## Summary
-- 1396 nodes · 3018 edges · 93 communities (74 shown, 9 thin omitted)
+- 1481 nodes · 3265 edges · 94 communities (75 shown, 9 thin omitted)
 - Extraction: 99% EXTRACTED · 1% INFERRED · 0% AMBIGUOUS · INFERRED: 32 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `6ba40576`
+- Built from commit: `33b739c4`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
 - app.ts
-- send
+- isNative
 - indianFoods.ts
 - diet.ts
 - db.ts
@@ -28,31 +28,31 @@
 - Anatomy.tsx
 - security-audit.mjs
 - Signup.tsx
-- worker/ai.ts
+- agent.ts
 - WorkoutLog.tsx
 - supabase.ts
 - logs.ts
-- appUpdate.ts
-- Library.tsx
+- native.ts
+- ExercisePicker.tsx
 - floorState.ts
 - nutrition.ts
 - dependencies
 - devDependencies
 - compilerOptions
 - sync-exercise-gifs.mjs
-- MovementMedia.tsx
+- ExerciseGifPreview.tsx
 - types.ts
 - notify.ts
 - Admin.tsx
-- Diet.tsx
+- config.ts
 - build-foods.mjs
-- ExercisePicker.tsx
+- send
 - DietPage
-- Env
-- webpush.ts
-- nativepush.ts
-- tsconfig.worker.json
 - auth.ts
+- Library.tsx
+- AuthCallback.tsx
+- tsconfig.worker.json
+- shared/profile.ts
 - Architecture
 - Mobile APK, Capacitor and Supabase Google sign-in
 - scripts
@@ -61,23 +61,23 @@
 - exerciseMedia.ts
 - IRONHOUSE
 - ProgressChart.tsx
-- StreakHeatmap.tsx
+- normalizeText
 - ExerciseCard
 - BarcodeScanner.tsx
 - Design
-- enqueueOfflineWrite
+- writeCached
 - ExampleInstrumentedTest.java
 - Memory
 - make-icons.mjs
-- index.ts
+- navigate
 - turnstile.ts
 - Deploy Gym Tracker to Vercel
-- ErrorBoundary
-- scheduleUndoableDelete
-- app.test.ts
-- critical.test.ts
+- AiCommandSheet
+- FloatingFloorBar
+- offlineDb.ts
+- autopilot.ts
 - vercel.json
-- streak.ts
+- StreakHeatmap.tsx
 - workout.test.ts
 - IRONHOUSE — Agent Instructions (Antigravity & TRAE)
 - MainActivity.java
@@ -96,113 +96,114 @@
 - @cloudflare/vite-plugin
 - @supabase/supabase-js
 - vite.config.ts
-- Exercise.tsx
+- useApp
 - AdminDiet.tsx
+- useOfflineQueue
 
 ## God Nodes (most connected - your core abstractions)
-1. `createApp()` - 117 edges
-2. `send()` - 50 edges
-3. `DietPage()` - 36 edges
-4. `api()` - 32 edges
-5. `WorkoutLog()` - 31 edges
-6. `useApp()` - 30 edges
-7. `writeCached()` - 28 edges
-8. `isNative()` - 28 edges
-9. `App()` - 25 edges
-10. `ExerciseCard()` - 18 edges
+1. `createApp()` - 124 edges
+2. `send()` - 57 edges
+3. `api()` - 37 edges
+4. `DietPage()` - 36 edges
+5. `useApp()` - 34 edges
+6. `WorkoutLog()` - 31 edges
+7. `isNative()` - 28 edges
+8. `writeCached()` - 28 edges
+9. `App()` - 24 edges
+10. `searchExercises()` - 21 edges
 
 ## Surprising Connections (you probably didn't know these)
+- `confirmFood()` --calls--> `send()`  [EXTRACTED]
+  src/client/components/AiCommandSheet.tsx → src/client/core.tsx
+- `confirmBroadcast()` --calls--> `send()`  [EXTRACTED]
+  src/client/components/AiCommandSheet.tsx → src/client/core.tsx
+- `dismissBrief()` --calls--> `send()`  [EXTRACTED]
+  src/client/pages/Home.tsx → src/client/core.tsx
 - `assign()` --calls--> `send()`  [EXTRACTED]
   src/client/pages/AdminDiet.tsx → src/client/core.tsx
 - `saveTargets()` --calls--> `send()`  [EXTRACTED]
   src/client/pages/Diet.tsx → src/client/core.tsx
-- `WorkoutLog()` --indirect_call--> `hasHasaneyGif()`  [INFERRED]
-  src/client/pages/WorkoutLog.tsx → src/utils/exerciseMedia.ts
-- `aiLookupFood()` --calls--> `send()`  [EXTRACTED]
-  src/client/ai.ts → src/client/core.tsx
-- `aiAnalyzeFoodPhotoFile()` --calls--> `send()`  [EXTRACTED]
-  src/client/ai.ts → src/client/core.tsx
 
 ## Import Cycles
 - None detected.
 
-## Communities (93 total, 9 thin omitted)
+## Communities (94 total, 9 thin omitted)
 
 ### Community 0 - "app.ts"
-Cohesion: 0.05
-Nodes (71): androidReleaseConfig(), AppContext, AppVariables, Authenticate, bad(), clientIp(), coalescedExternalFoods(), createApp() (+63 more)
+Cohesion: 0.07
+Nodes (53): androidReleaseConfig(), AppContext, AppVariables, Authenticate, bad(), clientIp(), coalescedExternalFoods(), createApp() (+45 more)
 
-### Community 1 - "send"
-Cohesion: 0.12
-Nodes (39): NotificationPrompt(), NotificationsToggle(), Prefs, SlotChoice, SLOTS, submit(), send(), isNative() (+31 more)
+### Community 1 - "isNative"
+Cohesion: 0.20
+Nodes (27): NotificationPrompt(), NotificationsToggle(), Prefs, SlotChoice, SLOTS, isNative(), disableNativePush(), enableNativePush() (+19 more)
 
 ### Community 2 - "indianFoods.ts"
 Cohesion: 0.06
-Nodes (42): ManualFoodForm, AdminFoodItem, AdminFoodReviewResponse, Food, FoodPortion, DAILY_HOME_FOODS, DailyHomeFoodEntry, SeedPortion (+34 more)
+Nodes (37): DAILY_HOME_FOODS, DailyHomeFoodEntry, SeedPortion, CURATED_FOOD_PATCHES, CURATED_INDIAN_FOODS, CuratedFoodEntry, FOODS_PATCH_VERSION, SeedPortion (+29 more)
 
 ### Community 3 - "diet.ts"
-Cohesion: 0.06
-Nodes (50): readTargets(), adminAddFood(), adminDietRows(), adminFoodReview(), applyFoodPatch(), attachPortions(), createSavedMeal(), customFoods() (+42 more)
+Cohesion: 0.08
+Nodes (41): readTargets(), adminDietRows(), applyFoodPatch(), createSavedMeal(), customFoods(), defaultTargets(), deleteSavedMeal(), DIET_BONUS_POINTS (+33 more)
 
 ### Community 4 - "db.ts"
-Cohesion: 0.07
-Nodes (43): POINTS, LeaderRow, OverviewDay, OverviewStreak, SetRecord, floorFlight(), rememberSummary(), summaryFlight() (+35 more)
+Cohesion: 0.08
+Nodes (37): LeaderRow, OverviewDay, OverviewStreak, SetRecord, rememberSummary(), summaryFlight(), AdminRaw, bestSet() (+29 more)
 
 ### Community 5 - "main.tsx"
-Cohesion: 0.07
-Nodes (32): WebUpdateBanner(), clearCached(), AdminPage, App(), navigateHome(), signOut(), AuthCallbackPage, BootstrapSnapshot (+24 more)
+Cohesion: 0.05
+Nodes (37): subscribeAppUpdate(), WebUpdateBanner(), clearCached(), usePath(), ErrorBoundary, Props, State, AdminPage (+29 more)
 
 ### Community 6 - "Profile.tsx"
-Cohesion: 0.09
-Nodes (29): HeightMode, ProfilePage(), save(), GENDERS, GOAL_IDS, isGoalId(), ProfileDetails, BodyTargetBreakdown (+21 more)
+Cohesion: 0.17
+Nodes (15): HeightMode, ProfilePage(), save(), isGoalId(), BodyTargetBreakdown, calculateBodyTargets(), cmToFeetInches(), feetInchesToCm() (+7 more)
 
 ### Community 7 - "client/ai.ts"
-Cohesion: 0.10
-Nodes (24): aiAnalyzeFoodPhotoFile(), AiFoodItem, AiFoodItemsResponse, AiFoodLookupResponse, aiIdentifyMachineFile(), AiMachinePhotoResponse, aiParseFoodVoice(), aiParseWorkoutVoice() (+16 more)
+Cohesion: 0.09
+Nodes (27): aiAnalyzeFoodPhotoFile(), AiFoodItem, AiFoodItemsResponse, AiFoodLookupResponse, aiIdentifyMachineFile(), AiMachinePhotoResponse, aiParseFoodVoice(), aiParseWorkoutVoice() (+19 more)
 
 ### Community 8 - "core.tsx"
-Cohesion: 0.12
-Nodes (23): CATEGORIES, CATEGORY_LABEL, SuggestionBox(), api(), AppContext, AppState, elapsed(), inflightGets (+15 more)
+Cohesion: 0.11
+Nodes (22): HourBucket, PopularData, PopularTimesChart(), Props, ShareCardButton(), api(), AppContext, AppState (+14 more)
 
 ### Community 9 - "search.ts"
-Cohesion: 0.13
-Nodes (31): aliasMatchRank(), COMPOUND_MUSCLE_GROUPS, ExerciseSearch, naturalNameScore(), searchExercises(), bigrams(), diceSimilarity(), editSimilarity() (+23 more)
+Cohesion: 0.14
+Nodes (24): bigrams(), diceSimilarity(), editSimilarity(), EXERCISE_SYNONYMS, expandedWords(), FOOD_SYNONYMS, fuzzyScore(), rankSearch() (+16 more)
 
 ### Community 10 - "Anatomy.tsx"
 Cohesion: 0.10
-Nodes (27): Anatomy, AnatomyVariant, AthleteFallback(), Hover, Outline, titleCase(), View, VIEWS (+19 more)
+Nodes (28): Anatomy, AnatomyVariant, AthleteFallback(), Hover, Outline, titleCase(), View, VIEWS (+20 more)
 
 ### Community 11 - "security-audit.mjs"
 Cohesion: 0.13
 Nodes (26): add(), args, BASE_URL, BINARY, fail(), isBrowserZone(), lineOf(), LIVE_WRITE (+18 more)
 
 ### Community 12 - "Signup.tsx"
-Cohesion: 0.14
-Nodes (21): AUTH_POINTS, AuthBrand(), GoogleMark(), Link(), navigate(), loadSignup(), authRedirect(), openExternal() (+13 more)
+Cohesion: 0.27
+Nodes (8): AUTH_POINTS, AuthBrand(), GoogleMark(), Link(), loadSignup(), Mode, Busy, GYM
 
-### Community 13 - "worker/ai.ts"
-Cohesion: 0.11
-Nodes (25): AI_DAILY_LIMIT, aiAnalyzeFoodPhoto(), AiConfigError, AiFoodItem, AiFoodLookupResult, AiFoodPhotoResult, aiIdentifyMachine(), aiLookupFood() (+17 more)
+### Community 13 - "agent.ts"
+Cohesion: 0.06
+Nodes (50): ADMIN_TOOL_SET, ADMIN_TOOLS, AdminTool, AGENT_ADMIN_LIMIT, AGENT_MEMBER_LIMIT, AgentHttpError, AgentInput, AgentMatchedFoodItem (+42 more)
 
 ### Community 14 - "WorkoutLog.tsx"
-Cohesion: 0.11
-Nodes (16): addExerciseToToday(), localDay(), pad(), shiftDay(), CalendarStrip(), longDate(), pad(), RestTimer() (+8 more)
+Cohesion: 0.13
+Nodes (9): longDate(), pad(), RestTimer(), routinePreviewExercise(), SessionHeader(), SET_TYPE_CYCLE, volume(), WEEKDAY_NAMES (+1 more)
 
 ### Community 15 - "supabase.ts"
-Cohesion: 0.13
-Nodes (23): loadAuthCallback(), AuthCallbackPage(), Stage, detailsFromMetadata(), authHeaders(), AuthStep, completeSignIn(), describe() (+15 more)
+Cohesion: 0.20
+Nodes (16): APP_ID, authHeaders(), completeSignIn(), describe(), forceRefreshSession(), isAllowedNativeCallback(), key, mask() (+8 more)
 
 ### Community 16 - "logs.ts"
-Cohesion: 0.10
-Nodes (26): DayLog, RoutineExercise, SessionStats, SetType, WorkoutRoutine, WorkoutSession, WorkoutSet, copyLastSessionExercises() (+18 more)
+Cohesion: 0.07
+Nodes (37): PreviousSession, RoutineExercise, SessionStats, SetType, WorkoutRoutine, WorkoutSession, WorkoutSet, addExercises() (+29 more)
 
-### Community 17 - "appUpdate.ts"
-Cohesion: 0.15
-Nodes (18): checkForAppUpdate(), clearForcedUpdate(), emit(), getInstalledAppBuild(), InstalledBuildInfo, listeners, nativeVersionHeaders(), subscribeAppUpdate() (+10 more)
+### Community 17 - "native.ts"
+Cohesion: 0.17
+Nodes (18): checkForAppUpdate(), clearForcedUpdate(), emit(), getInstalledAppBuild(), InstalledBuildInfo, listeners, nativeVersionHeaders(), triggerForcedUpdate() (+10 more)
 
-### Community 18 - "Library.tsx"
-Cohesion: 0.11
-Nodes (23): catalog, useCatalog(), filterByMuscle(), fetchCatalog(), JEFIT_QUICK_PARTS, LibraryPage(), loadExercises(), VoiceEvent (+15 more)
+### Community 18 - "ExercisePicker.tsx"
+Cohesion: 0.13
+Nodes (20): EMPTY_FALLBACKS, EQUIPMENT, equipmentLabel(), ExercisePicker(), GROUP_MUSCLES, GROUPS, LibraryCard, titleCase() (+12 more)
 
 ### Community 19 - "floorState.ts"
 Cohesion: 0.15
@@ -228,57 +229,57 @@ Nodes (21): DOM, DOM.Iterable, src/client, src/utils, vite/client, vite.config.t
 Cohesion: 0.14
 Nodes (20): CANONICAL_TO_HASANEY_ID, EXERCISES_PATH, fetchWithRetry(), inferCategory(), inferForce(), inferLevel(), main(), mapEquipment() (+12 more)
 
-### Community 25 - "MovementMedia.tsx"
-Cohesion: 0.22
-Nodes (9): captureImageFrame(), ExerciseGifPreview(), ExerciseGifPreviewProps, initials(), ExerciseThumbnail(), EMPTY_FALLBACKS, MovementMedia(), Props (+1 more)
+### Community 25 - "ExerciseGifPreview.tsx"
+Cohesion: 0.43
+Nodes (5): captureImageFrame(), ExerciseGifPreview(), ExerciseGifPreviewProps, initials(), ExerciseThumbnail()
 
 ### Community 26 - "types.ts"
-Cohesion: 0.13
-Nodes (15): CATEGORY_LABEL, FILTERS, AdminSuggestion, DietPlan, DietTotals, MissingSearchRow, MySets, PreviousSession (+7 more)
+Cohesion: 0.08
+Nodes (30): ManualFoodForm, CATEGORY_LABEL, FILTERS, BuilderItem, CalorieWaffleGrid, DiaryWeekStrip, MEAL_ORDER, Selected (+22 more)
 
 ### Community 27 - "notify.ts"
-Cohesion: 0.17
-Nodes (21): deliver(), emptyResult(), isPreferredSlot(), isSlotChoice(), istDayStart(), istDayString(), istHour(), mergeResult() (+13 more)
+Cohesion: 0.07
+Nodes (50): RFC-8291, RFC-8292, accessToken(), base64Url(), deleteNativeToken(), deliverNative(), NativeRow, nativeToAll() (+42 more)
 
 ### Community 28 - "Admin.tsx"
-Cohesion: 0.19
-Nodes (11): AdminPage(), act(), add(), addWithRole(), Inside, PLANS, AdminPushBroadcast(), AdminSuggestions() (+3 more)
-
-### Community 29 - "Diet.tsx"
 Cohesion: 0.12
-Nodes (16): aiLookupFood(), BuilderItem, CalorieWaffleGrid, DiaryWeekStrip, searchAiFood(), kcal(), MEAL_ORDER, Selected (+8 more)
+Nodes (14): loadAdmin(), Inside, PLANS, AdminAtRisk(), AtRiskMember, buildUpiUrl(), buildWhatsAppUrl(), AdminPushBroadcast() (+6 more)
+
+### Community 29 - "config.ts"
+Cohesion: 0.33
+Nodes (5): GoalKey, MealKey, MEALS, POINTS, PROTEIN_TARGET_RATIO
 
 ### Community 30 - "build-foods.mjs"
 Cohesion: 0.22
 Nodes (14): RFC-4180, buildIfct(), buildOfc(), buildSangat(), CACHE, clean(), fetchText(), ifctLocalName() (+6 more)
 
-### Community 31 - "ExercisePicker.tsx"
-Cohesion: 0.26
-Nodes (12): EMPTY_FALLBACKS, EQUIPMENT, equipmentLabel(), ExercisePicker(), GROUP_MUSCLES, GROUPS, LibraryCard, titleCase() (+4 more)
+### Community 31 - "send"
+Cohesion: 0.10
+Nodes (28): CATEGORIES, CATEGORY_LABEL, SuggestionBox(), submit(), elapsed(), send(), timeAgo(), loadMe() (+20 more)
 
 ### Community 32 - "DietPage"
-Cohesion: 0.11
-Nodes (19): writeCached(), chimeRestDone(), haptic(), DietPage(), copyYesterdayMeal(), importExternal(), logAiItems(), logSavedMeal() (+11 more)
+Cohesion: 0.09
+Nodes (21): aiLookupFood(), chimeRestDone(), haptic(), DietPage(), copyYesterdayMeal(), importExternal(), logAiItems(), logSavedMeal() (+13 more)
 
-### Community 33 - "Env"
-Cohesion: 0.13
-Nodes (7): Env, env, app, runtime, TODAY, app, runtime
+### Community 33 - "auth.ts"
+Cohesion: 0.06
+Nodes (28): projectUrl(), AppUser, currentUser(), EdgeRateLimiter, Env, explainAuth(), getAuth(), isAllowedCorsOrigin() (+20 more)
 
-### Community 34 - "webpush.ts"
-Cohesion: 0.21
-Nodes (13): RFC-8291, RFC-8292, concat(), enc, encryptPayload(), fromB64u(), hkdf(), PUSH_HOSTS (+5 more)
+### Community 34 - "Library.tsx"
+Cohesion: 0.15
+Nodes (17): catalog, useCatalog(), aliasMatchRank(), COMPOUND_MUSCLE_GROUPS, ExerciseSearch, filterByMuscle(), naturalNameScore(), searchExercises() (+9 more)
 
-### Community 35 - "nativepush.ts"
-Cohesion: 0.24
-Nodes (13): accessToken(), base64Url(), deliverNative(), NativeRow, nativeToAll(), nativeToMember(), nativeToRole(), pemToBytes() (+5 more)
+### Community 35 - "AuthCallback.tsx"
+Cohesion: 0.18
+Nodes (11): loadAuthCallback(), AuthCallbackPage(), Stage, detailsFromMetadata(), GENDERS, GOAL_IDS, ProfileDetails, AuthStep (+3 more)
 
 ### Community 36 - "tsconfig.worker.json"
 Cohesion: 0.15
 Nodes (12): bun, @cloudflare/workers-types, src/worker, tests, ./tsconfig.json, compilerOptions, lib, types (+4 more)
 
-### Community 37 - "auth.ts"
-Cohesion: 0.19
-Nodes (11): projectUrl(), AppUser, EdgeRateLimiter, isNativeAppOrigin(), LimiterNamespace, LOOPBACK, PRODUCTION_ORIGINS, supabaseUser() (+3 more)
+### Community 37 - "shared/profile.ts"
+Cohesion: 0.22
+Nodes (9): GENDERS, GOALS, PROFILE_FIELDS, ProfileFields, ProfileInput, ProfileResult, readProfile(), round1() (+1 more)
 
 ### Community 38 - "Architecture"
 Cohesion: 0.17
@@ -301,8 +302,8 @@ Cohesion: 0.17
 Nodes (9): ENTRY_SUFFIXES, entryRoots, EXTS, files, fileSet, imported, orphans, ROOT (+1 more)
 
 ### Community 43 - "exerciseMedia.ts"
-Cohesion: 0.24
-Nodes (7): EXERCISE_GIF_MAP, GifSource, HAS_GYMVISUAL_GIFS, HAS_REPDB_MEDIA, HASANEY_EXERCISE_COUNT, isHasaneyGifUrl(), MEDIA_CREDITS
+Cohesion: 0.15
+Nodes (14): EMPTY_FALLBACKS, MovementMedia(), Props, reduceMotion(), EXERCISE_GIF_MAP, GifSource, HAS_GYMVISUAL_GIFS, HAS_REPDB_MEDIA (+6 more)
 
 ### Community 44 - "IRONHOUSE"
 Cohesion: 0.18
@@ -312,25 +313,25 @@ Nodes (11): API, Credits, Deploy, Documentation, Environment variables, Features
 Cohesion: 0.24
 Nodes (10): ExerciseSparkline(), Metric, METRICS, number(), ProgressPanel(), RANGES, shortDate(), TrendChart() (+2 more)
 
-### Community 46 - "StreakHeatmap.tsx"
-Cohesion: 0.46
-Nodes (7): level(), shortDate(), StreakHeatmap(), StreakPill(), StreakSheet(), weekColumns(), WEEKDAYS
+### Community 46 - "normalizeText"
+Cohesion: 0.29
+Nodes (11): normalizeText(), queryTokens(), adminAddFood(), adminFoodReview(), attachPortions(), buildFtsPrefixQuery(), logFoodSearch(), mapFoodRow() (+3 more)
 
 ### Community 47 - "ExerciseCard"
 Cohesion: 0.20
 Nodes (6): estimated(), ExerciseCard(), logSet(), nextSetType(), prevLabel(), setLabel()
 
 ### Community 48 - "BarcodeScanner.tsx"
-Cohesion: 0.24
+Cohesion: 0.28
 Nodes (8): BarcodeDetectorCtor, BarcodeDetectorHit, BarcodeScanner(), scanPhoto(), FOOD_FORMATS, getNativeDetector(), NativeBarcodeDetector, Props
 
 ### Community 49 - "Design"
 Cohesion: 0.20
 Nodes (10): Accessibility, Components, Design, Do and don't, Layout and surfaces, Layout frames, Motion, Palette (+2 more)
 
-### Community 50 - "enqueueOfflineWrite"
-Cohesion: 0.31
-Nodes (10): enqueueOfflineWrite(), flushOfflineQueue(), isNetworkError(), readQueue(), useOfflineQueue(), writeQueue(), addFood(), removeLog() (+2 more)
+### Community 50 - "writeCached"
+Cohesion: 0.33
+Nodes (12): writeCached(), enqueueOfflineWrite(), isNetworkError(), scheduleUndoableDelete(), addFood(), removeCustomFood(), removeLog(), removeExercise() (+4 more)
 
 ### Community 51 - "ExampleInstrumentedTest.java"
 Cohesion: 0.33
@@ -344,41 +345,41 @@ Nodes (8): Data facts, Decisions that should not be relitigated, Memory, Open it
 Cohesion: 0.28
 Nodes (8): BACKGROUND, chunk(), crc32(), LIME, out, png(), root, table
 
-### Community 54 - "index.ts"
-Cohesion: 0.28
-Nodes (5): getAuth(), app, fetch(), scheduled(), IpLimiter
+### Community 54 - "navigate"
+Cohesion: 0.24
+Nodes (9): navigate(), LoginPage(), emailAuth(), finish(), google(), google(), skip(), skipDetails() (+1 more)
 
 ### Community 55 - "turnstile.ts"
-Cohesion: 0.36
-Nodes (6): SiteverifyResponse, skippedResult(), TurnstileOptions, TurnstileResult, verifyTurnstileRequest(), verifyTurnstileToken()
+Cohesion: 0.31
+Nodes (7): turnstileGate(), SiteverifyResponse, skippedResult(), TurnstileOptions, TurnstileResult, verifyTurnstileRequest(), verifyTurnstileToken()
 
 ### Community 56 - "Deploy Gym Tracker to Vercel"
 Cohesion: 0.22
 Nodes (8): 1. Import the repository, 2. Add Environment Variables, 3. Update Supabase Auth URLs, 4. Test the search after deploying, 5. Deploy checklist, Deploy Gym Tracker to Vercel, Troubleshooting, What is in the repo for Vercel
 
-### Community 57 - "ErrorBoundary"
-Cohesion: 0.25
-Nodes (3): ErrorBoundary, Props, State
+### Community 57 - "AiCommandSheet"
+Cohesion: 0.32
+Nodes (8): AiCommandSheet(), confirmBroadcast(), confirmFood(), confirmWorkout(), onPickPhoto(), runAgent(), toggleVoice(), whatsappHref()
 
-### Community 58 - "scheduleUndoableDelete"
-Cohesion: 0.20
-Nodes (14): dismissUndoById(), flushEntryCommit(), flushPendingDeletes(), notifyUndo(), scheduleUndoableDelete(), undoById(), useUndoToasts(), FloatingFloorBar() (+6 more)
+### Community 58 - "FloatingFloorBar"
+Cohesion: 0.29
+Nodes (8): dismissUndoById(), flushEntryCommit(), flushPendingDeletes(), notifyUndo(), undoById(), useUndoToasts(), FloatingFloorBar(), pad2()
 
-### Community 59 - "app.test.ts"
-Cohesion: 0.25
-Nodes (5): app, Mine, runtime, TestDietDay, TestFood
+### Community 59 - "offlineDb.ts"
+Cohesion: 0.60
+Nodes (4): flushIndexedDbQueue(), OfflineWriteItem, openDb(), queueOfflineAction()
 
-### Community 60 - "critical.test.ts"
-Cohesion: 0.25
-Nodes (3): app, PRIVATE, runtime
+### Community 60 - "autopilot.ts"
+Cohesion: 0.10
+Nodes (26): floorFlight(), AUTO_CHECKOUT_MS, autoCheckoutGhostSessions(), BRIEF_SCHEMA, generateWeeklyAiBriefs(), recomputeMemberRankings(), runChurnAndExpiryWatchdog(), weekKeyFor() (+18 more)
 
 ### Community 61 - "vercel.json"
 Cohesion: 0.25
 Nodes (7): buildCommand, framework, headers, installCommand, outputDirectory, rewrites, $schema
 
-### Community 62 - "streak.ts"
-Cohesion: 0.27
-Nodes (9): HeatDay, StreakDay, WorkoutStreak, dayNumber(), DayTotals, localDay(), shiftDay(), StreakOptions (+1 more)
+### Community 62 - "StreakHeatmap.tsx"
+Cohesion: 0.18
+Nodes (16): level(), shortDate(), StreakHeatmap(), StreakPill(), StreakSheet(), weekColumns(), WEEKDAYS, HeatDay (+8 more)
 
 ### Community 63 - "workout.test.ts"
 Cohesion: 0.33
@@ -416,33 +417,37 @@ Nodes (3): assets, dist, webApp
 Cohesion: 0.83
 Nodes (3): gradlew script, die(), warn()
 
-### Community 91 - "Exercise.tsx"
-Cohesion: 0.31
-Nodes (6): loadExercise(), imageUrl(), estimated(), ExercisePage(), logSet(), PoseShot()
+### Community 91 - "useApp"
+Cohesion: 0.33
+Nodes (6): useApp(), imageUrl(), estimated(), ExercisePage(), logSet(), PoseShot()
 
 ### Community 92 - "AdminDiet.tsx"
-Cohesion: 0.29
-Nodes (5): AdminDiet(), assign(), emptyPlan, AdminDietDay, AdminDietRow
+Cohesion: 0.21
+Nodes (12): addExerciseToToday(), localDay(), pad(), shiftDay(), AdminDiet(), assign(), emptyPlan, CalendarStrip() (+4 more)
+
+### Community 93 - "useOfflineQueue"
+Cohesion: 0.67
+Nodes (4): flushOfflineQueue(), readQueue(), useOfflineQueue(), writeQueue()
 
 ## Knowledge Gaps
-- **437 isolated node(s):** `graphify`, `Ponytail — Minimal Code Discipline`, `Workflow: graphify`, `Minimal Code Discipline (Ponytail)`, `Non-Negotiable Security Rules` (+432 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 548 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **465 isolated node(s):** `AgentFoodItem`, `AgentAtRisk`, `AgentResult`, `HourBucket`, `PopularData` (+460 more)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 581 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
 - **9 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `send()` connect `send` to `DietPage`, `indianFoods.ts`, `SignupPage`, `scheduleUndoableDelete`, `Profile.tsx`, `client/ai.ts`, `core.tsx`, `WorkoutLog.tsx`, `AdminDiet.tsx`, `enqueueOfflineWrite`, `floorState.ts`, `types.ts`, `Exercise.tsx`, `Admin.tsx`, `Diet.tsx`?**
-  _High betweenness centrality (0.021) - this node is a cross-community bridge._
-- **Why does `Food` connect `indianFoods.ts` to `app.ts`, `diet.ts`, `client/ai.ts`, `nutrition.ts`, `types.ts`, `Diet.tsx`?**
-  _High betweenness centrality (0.021) - this node is a cross-community bridge._
-- **Why does `GYM` connect `Signup.tsx` to `app.ts`, `main.tsx`, `Profile.tsx`, `core.tsx`, `appUpdate.ts`, `Diet.tsx`?**
-  _High betweenness centrality (0.014) - this node is a cross-community bridge._
-- **What connects `graphify`, `Ponytail — Minimal Code Discipline`, `Workflow: graphify` to the rest of the system?**
-  _437 weakly-connected nodes found - possible documentation gaps or missing edges._
+- **Why does `createApp()` connect `app.ts` to `auth.ts`, `diet.ts`, `db.ts`, `shared/profile.ts`, `Profile.tsx`, `search.ts`, `agent.ts`, `normalizeText`, `logs.ts`, `native.ts`, `nutrition.ts`, `turnstile.ts`, `notify.ts`, `autopilot.ts`, `StreakHeatmap.tsx`, `workout.test.ts`?**
+  _High betweenness centrality (0.019) - this node is a cross-community bridge._
+- **Why does `GYM` connect `Signup.tsx` to `app.ts`, `Library.tsx`, `main.tsx`, `Profile.tsx`, `core.tsx`, `native.ts`, `types.ts`, `Admin.tsx`, `config.ts`, `send`?**
+  _High betweenness centrality (0.017) - this node is a cross-community bridge._
+- **Why does `Food` connect `types.ts` to `app.ts`, `indianFoods.ts`, `diet.ts`, `client/ai.ts`, `nutrition.ts`?**
+  _High betweenness centrality (0.016) - this node is a cross-community bridge._
+- **What connects `AgentFoodItem`, `AgentAtRisk`, `AgentResult` to the rest of the system?**
+  _465 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `app.ts` be split into smaller, more focused modules?**
-  _Cohesion score 0.0539906103286385 - nodes in this community are weakly interconnected._
-- **Should `send` be split into smaller, more focused modules?**
-  _Cohesion score 0.1211840888066605 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.07127882599580712 - nodes in this community are weakly interconnected._
 - **Should `indianFoods.ts` be split into smaller, more focused modules?**
-  _Cohesion score 0.05587808417997097 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.061979648473635525 - nodes in this community are weakly interconnected._
+- **Should `diet.ts` be split into smaller, more focused modules?**
+  _Cohesion score 0.0753045404208195 - nodes in this community are weakly interconnected._
